@@ -129,23 +129,24 @@ mod tests {
 
     #[test]
     fn linux_tunnel_address_reconciliation_removes_only_stale_owned_addresses() {
-        let state = r#"[{
-            "addr_info": [
-                {"local": "10.44.0.1", "prefixlen": 32},
-                {"local": "10.44.29.134", "prefixlen": 32},
-                {"local": "fd00::134", "prefixlen": 128},
-                {"local": "fe80::134", "prefixlen": 64}
-            ]
-        }]"#;
+        // `ip -o address show dev utun100`, the same on iproute2 before and
+        // after JSON output was added.
+        let state = "\
+5: utun100    inet 10.44.0.1/32 scope global utun100\\       valid_lft forever preferred_lft forever
+5: utun100    inet 10.44.29.134/32 scope global utun100\\       valid_lft forever preferred_lft forever
+5: utun100    inet6 fd00::134/128 scope global \\       valid_lft forever preferred_lft forever
+5: utun100    inet6 fe80::134/64 scope link stable-privacy \\       valid_lft forever preferred_lft forever
+";
         let desired = vec![
             "10.44.29.134/32".to_string(),
             "fd00::134/128".to_string(),
         ];
 
         assert_eq!(
-            stale_linux_interface_addresses_json(state, &desired).expect("stale addresses"),
+            stale_linux_interface_addresses(state, &desired),
             vec!["10.44.0.1/32"]
         );
+        assert!(stale_linux_interface_addresses("", &desired).is_empty());
     }
 
     #[test]
