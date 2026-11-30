@@ -4,6 +4,65 @@ mod tests {
     use std::net::Ipv4Addr;
 
     #[test]
+    fn wake_before_dhcp_keeps_the_endpoint_restart_on_the_new_address() {
+        use crate::diagnostics::NetworkSnapshot;
+
+        let previous = NetworkSnapshot {
+            default_interface: Some("en0".into()),
+            primary_ipv4: Some(Ipv4Addr::new(192, 0, 2, 7)),
+            ..Default::default()
+        };
+        let empty = NetworkSnapshot::default();
+        let sampled = prefer_nonself_tunnel_snapshot(
+            &CliTunnelRuntime::new("utun0"),
+            None,
+            None,
+            &previous,
+            empty.clone(),
+        );
+        let staged =
+            begin_platform_network_refresh_attempt(sampled, true, false, false, false, true);
+        assert!(platform_network_refresh_waits_for_underlay(
+            staged.as_ref(),
+            &empty
+        ));
+
+        let new_lease = NetworkSnapshot {
+            primary_ipv4: Some(Ipv4Addr::new(192, 0, 2, 9)),
+            ..previous.clone()
+        };
+        let pending = staged
+            .unwrap()
+            .pending_after_sample(&new_lease, false, false);
+        // The daemon selects an ordinary network-change action if no work remains staged.
+        let next = pending
+            .or_else(|| {
+                begin_platform_network_refresh_attempt(
+                    new_lease.clone(),
+                    true,
+                    new_lease.changed_since(&previous),
+                    false,
+                    true,
+                    false,
+                )
+            })
+            .unwrap();
+        assert!(!platform_network_refresh_waits_for_underlay(
+            Some(&next),
+            &new_lease
+        ));
+        assert_eq!(
+            next.parameters(true),
+            (
+                FipsLinkEventRefresh::RestartEndpoint,
+                "sleep/wake",
+                new_lease,
+                false,
+            )
+        );
+    }
+
+    #[test]
     fn prefer_nonself_tunnel_snapshot_ignores_tunnel_default_interface() {
         let tunnel_runtime = CliTunnelRuntime::new("utun100");
         let previous = crate::diagnostics::NetworkSnapshot {

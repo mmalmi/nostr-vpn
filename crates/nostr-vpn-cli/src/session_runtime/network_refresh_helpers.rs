@@ -16,15 +16,15 @@ fn begin_platform_network_refresh_attempt(
     if matches!(refresh, FipsLinkEventRefresh::None) {
         return None;
     }
-    let (reason, diagnostic) = if network_changed {
-        (
-            "network change",
-            "daemon: network change detected; refreshing FIPS endpoint state",
-        )
-    } else if resumed_after_sleep {
+    let (reason, diagnostic) = if resumed_after_sleep {
         (
             "sleep/wake",
             "daemon: sleep/wake detected; refreshing FIPS endpoint state",
+        )
+    } else if network_changed {
+        (
+            "network change",
+            "daemon: network change detected; refreshing FIPS endpoint state",
         )
     } else if network_state_drift {
         (

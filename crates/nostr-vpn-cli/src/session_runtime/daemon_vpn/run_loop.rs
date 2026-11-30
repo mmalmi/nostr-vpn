@@ -153,9 +153,6 @@ loop {
             );
             let now = unix_timestamp();
             let resumed_after_sleep = std::mem::take(&mut intervals.runtime_resume_pending);
-            if resumed_after_sleep {
-                eprintln!("daemon: sleep/wake detected; refreshing FIPS endpoint state");
-            }
             let wireguard_exit_interface =
                 (app.wireguard_exit.enabled && app.wireguard_exit.configured())
                     .then_some(app.wireguard_exit.interface.trim());
@@ -191,16 +188,13 @@ loop {
                 &network_snapshot,
                 sampled_network.snapshot,
             );
-            if network_refresh_attempt.as_ref().is_some_and(|attempt| {
-                attempt.is_superseded_by(
+            network_refresh_attempt = network_refresh_attempt.take().and_then(|attempt| {
+                attempt.pending_after_sample(
                     &latest_snapshot,
                     resumed_after_sleep,
                     wireguard_network_state_drift,
                 )
-            }) {
-                eprintln!("daemon: physical route changed during staged refresh");
-                network_refresh_attempt = None;
-            }
+            });
             let network_changed = latest_snapshot.changed_since(&network_snapshot);
             let platform_network_event = network_event_pending;
             network_event_pending = false;

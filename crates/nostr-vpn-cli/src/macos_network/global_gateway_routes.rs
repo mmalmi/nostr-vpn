@@ -58,15 +58,23 @@ fn macos_global_gateway_route_args(
 }
 
 #[cfg(target_os = "macos")]
+fn change_macos_global_gateway_route(target: &str, gateway: &str, interface: &str) -> Result<()> {
+    run_checked(ProcessCommand::new("route").args(macos_global_gateway_route_args(
+        "change", target, gateway, Some(interface),
+    )))
+    .with_context(|| format!("refresh macOS route {target} via {gateway} on {interface}"))
+}
+
+#[cfg(target_os = "macos")]
 pub(super) fn migrate_macos_owned_global_gateway_route(
     current: &MacosManagedRoute,
     desired: &MacosManagedRoute,
 ) -> Result<bool> {
     let before = macos_ipv4_route_table().context("inspect global macOS route before handoff")?;
     match macos_owned_global_gateway_route_transition(&before, current, desired) {
-        MacosOwnedGlobalGatewayRouteTransition::AlreadyDesired => return Ok(true),
         MacosOwnedGlobalGatewayRouteTransition::MissingOrUnowned => return Ok(false),
-        MacosOwnedGlobalGatewayRouteTransition::ChangeOwned => {}
+        MacosOwnedGlobalGatewayRouteTransition::AlreadyDesired
+        | MacosOwnedGlobalGatewayRouteTransition::ChangeOwned => {}
     }
 
     let gateway = desired
@@ -77,28 +85,15 @@ pub(super) fn migrate_macos_owned_global_gateway_route(
         .interface
         .as_deref()
         .expect("transition checked interface");
-    let mut change = ProcessCommand::new("route");
-    change.args(macos_global_gateway_route_args(
-        "change",
-        &desired.target,
-        gateway,
-        Some(interface),
-    ));
-    let change_result = run_checked(&mut change);
+    change_macos_global_gateway_route(&desired.target, gateway, interface)?;
     let after = macos_ipv4_route_table().context("verify global macOS route after handoff")?;
     if macos_owned_global_gateway_route_transition(&after, current, desired)
         == MacosOwnedGlobalGatewayRouteTransition::AlreadyDesired
     {
         return Ok(true);
     }
-    match change_result {
-        Ok(()) => Err(anyhow!(
-            "macOS route {} did not move to its requested interface after change",
-            desired.target
-        )),
-        Err(error) => Err(error.context(format!(
-            "change owned macOS route {} to interface {interface}",
-            desired.target
-        ))),
-    }
+    Err(anyhow!(
+        "macOS route {} did not move to its requested interface after change",
+        desired.target
+    ))
 }

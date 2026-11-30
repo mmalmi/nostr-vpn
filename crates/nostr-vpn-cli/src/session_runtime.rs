@@ -118,6 +118,28 @@ impl PlatformNetworkRefreshAttempt {
                 ))
     }
 
+    fn pending_after_sample(
+        self,
+        latest_snapshot: &crate::diagnostics::NetworkSnapshot,
+        resumed_after_sleep: bool,
+        network_state_drift: bool,
+    ) -> Option<Self> {
+        if !self.is_superseded_by(latest_snapshot, resumed_after_sleep, network_state_drift) {
+            return Some(self);
+        }
+        // Waking invalidates the endpoint even if DHCP completes in a later
+        // sample. Retarget that restart to the latest physical address.
+        if self.waits_for_usable_underlay() {
+            return Some(Self::new(
+                latest_snapshot.clone(),
+                self.refresh,
+                self.reason,
+            ));
+        }
+        eprintln!("daemon: physical route changed during staged refresh");
+        None
+    }
+
     pub(crate) fn needs_carrier_rebind(&self, runtime_present: bool) -> bool {
         runtime_present
             && !self.carrier_rebound

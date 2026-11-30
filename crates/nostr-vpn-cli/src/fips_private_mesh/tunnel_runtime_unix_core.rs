@@ -672,14 +672,10 @@ impl FipsPrivateTunnelRuntime {
                 None
             }
         };
-        let routes = crate::macos_network::macos_endpoint_bypass_targets_for_hosts(
-            &hosts,
-            &interfaces,
-        );
         self.reconcile_macos_endpoint_bypass_routes(
             underlay.as_ref().map_or(&[], |_| routes.as_slice()),
             underlay.as_ref(),
-            !current_routes_present,
+            force_underlay_refresh || !current_routes_present,
         )?;
         self.macos_underlay_refresh_pending = false;
         Ok((!hosts.is_empty(), underlay))

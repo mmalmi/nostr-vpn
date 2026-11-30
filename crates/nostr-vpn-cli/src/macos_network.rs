@@ -718,6 +718,12 @@ pub(super) fn apply_macos_route_spec(
         macos_managed_route_present(&existing, target, gateway, ifscope)
     };
     if already_present {
+        if let (Some(gateway), Some(interface)) = (gateway, ifscope) {
+            // An exact gateway/interface match can still hold a detached
+            // rt_ifa after DHCP renumbers the interface. RTM_CHANGE makes
+            // Darwin select the current address without removing the bypass.
+            return change_macos_global_gateway_route(target, gateway, interface);
+        }
         return Ok(());
     }
 
