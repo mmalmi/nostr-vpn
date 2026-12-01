@@ -576,7 +576,7 @@ pub extern "system" fn Java_org_nostrvpn_app_core_NativeCore_mobileTunnelAttachT
     if fd < 0 {
         return 0;
     }
-    let Some(tunnel) = tunnel_from_jlong_mut(handle) else {
+    let Some(tunnel) = tunnel_from_jlong(handle) else {
         reject_unattached_mobile_tun_fd(fd);
         return 0;
     };
@@ -620,14 +620,6 @@ fn tunnel_from_jlong<'a>(handle: jlong) -> Option<&'a NvpnMobileTunnelHandle> {
         return None;
     }
     Some(unsafe { &*(handle as *const NvpnMobileTunnelHandle) })
-}
-
-#[cfg(target_os = "android")]
-fn tunnel_from_jlong_mut<'a>(handle: jlong) -> Option<&'a mut NvpnMobileTunnelHandle> {
-    if handle == 0 {
-        return None;
-    }
-    Some(unsafe { &mut *(handle as *mut NvpnMobileTunnelHandle) })
 }
 
 fn c_string_lossy(value: *const c_char) -> String {

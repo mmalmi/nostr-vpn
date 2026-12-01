@@ -4,8 +4,10 @@ use super::{
     FipsPrivateMeshRuntime, FipsPrivateTunnelConfig, derive_mesh_tunnel_ip, normalize_nostr_pubkey,
     unix_timestamp,
 };
+use crate::fips_credit_link::{
+    self, CreditLink, InvoiceQuote, LinkPolicy, ServiceHandler, ServiceRequest,
+};
 use anyhow::{Context, Result, anyhow, ensure};
-use fips_credit_link::{CreditLink, InvoiceQuote, LinkPolicy, ServiceHandler, ServiceRequest};
 use peer_payments::{
     Account, AccountStore, Agreement, Book, Buyer, ControlMessage, Controller, Keypair, Limits,
     PurchaseIntent, SpendingLimits,
@@ -20,7 +22,7 @@ use std::{
 };
 
 #[cfg(unix)]
-use fips_credit_link::wallet::ConnectedWallet;
+use crate::fips_credit_link::wallet::ConnectedWallet;
 #[cfg(not(unix))]
 struct ConnectedWallet {
     rpc_socket: PathBuf,

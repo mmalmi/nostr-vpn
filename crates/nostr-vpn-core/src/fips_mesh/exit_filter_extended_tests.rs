@@ -227,3 +227,49 @@ fn capacity_eviction_skips_an_expired_incarnation_of_a_reopened_flow() {
     assert!(!admitter.admit_packet_cached(&oldest_reply, &mut cache));
     assert!(admitter.admit_packet_cached(&reply, &mut cache));
 }
+
+#[test]
+fn paid_exit_blocks_local_host_public_ips_and_special_exit_ranges() {
+    use std::net::{IpAddr, Ipv6Addr};
+
+    let buyer = TestPeer::generate();
+    let seller_public_ip = Ipv4Addr::new(198, 51, 100, 42);
+    let mut runtime = FipsMeshRuntime::with_local_routes_and_paid_route_admissions(
+        Vec::new(),
+        vec!["10.44.0.1/32".to_string(), "0.0.0.0/0".to_string()],
+        vec![paid_route_admission(&buyer, vec!["10.44.201.5/32"], true)],
+    );
+    runtime.set_local_host_ips(vec![IpAddr::V4(seller_public_ip)]);
+    let admitter = runtime
+        .endpoint_source_admitter(&buyer.endpoint_node_addr)
+        .unwrap();
+    let mut cache = FipsEndpointAdmissionCache::default();
+
+    // Paid buyer cannot target the seller host's own public interface IP.
+    let to_host = ipv4_udp_packet(Ipv4Addr::new(10, 44, 201, 5), seller_public_ip, 50_000, 22);
+    assert!(!admitter.admit_packet_cached(&to_host, &mut cache));
+
+    // Paid buyer cannot target RFC 2544 benchmarking (198.18.0.0/15) or Teredo wrapping loopback.
+    let to_benchmark = ipv4_udp_packet(
+        Ipv4Addr::new(10, 44, 201, 5),
+        Ipv4Addr::new(198, 18, 0, 1),
+        50_000,
+        80,
+    );
+    assert!(!admitter.admit_packet_cached(&to_benchmark, &mut cache));
+
+    // Teredo (2001:0000::/32) with XOR-inverted 127.0.0.1 = !0x7f000001 = 0x80ff_fffe.
+    let teredo_loopback = Ipv6Addr::new(0x2001, 0x0000, 0x4136, 0xe378, 0x8000, 0x63bf, 0x80ff, 0xfffe);
+    assert!(!crate::paid_route_accounting::is_public_exit_destination(IpAddr::V6(teredo_loopback)));
+    let siit_private = Ipv6Addr::new(0, 0, 0, 0, 0xffff, 0, 0x0a00, 0x0001);
+    assert!(!crate::paid_route_accounting::is_public_exit_destination(IpAddr::V6(siit_private)));
+
+    // Genuine public internet destination is still admitted.
+    let to_public = ipv4_udp_packet(
+        Ipv4Addr::new(10, 44, 201, 5),
+        Ipv4Addr::new(1, 1, 1, 1),
+        50_000,
+        443,
+    );
+    assert!(admitter.admit_packet_cached(&to_public, &mut cache));
+}

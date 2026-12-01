@@ -807,36 +807,6 @@ pub(crate) fn wait_for_daemon_control_ack(config_path: &Path, timeout: Duration)
     ))
 }
 
-#[cfg(test)]
-pub(crate) fn wait_for_daemon_vpn_enabled(
-    config_path: &Path,
-    expected_enabled: bool,
-    timeout: Duration,
-) -> Result<()> {
-    let started = Instant::now();
-    while started.elapsed() < timeout {
-        if let Ok(status) = daemon_status(config_path) {
-            let current_state = status.state.as_ref();
-            let current_enabled = current_state
-                .map(|state| state.vpn_enabled)
-                .unwrap_or(status.running);
-            let resumed_waiting_for_participants = expected_enabled
-                && current_state
-                    .is_some_and(|state| state.vpn_status == WAITING_FOR_PARTICIPANTS_STATUS);
-            if current_enabled == expected_enabled || resumed_waiting_for_participants {
-                return Ok(());
-            }
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-
-    let verb = if expected_enabled { "resume" } else { "pause" };
-    Err(anyhow!(
-        "daemon acknowledged control request but did not {verb} within {}s; background service may be busy or stuck. try again, or restart/reinstall the app/service if it keeps happening",
-        timeout.as_secs()
-    ))
-}
-
 pub(crate) fn take_daemon_control_request(config_path: &Path) -> Option<DaemonControlRequest> {
     let control_file = daemon_control_file_path(config_path);
     let raw = match fs::read_to_string(&control_file) {

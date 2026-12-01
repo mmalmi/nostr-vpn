@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 const MAX_TRACKED_EXIT_FLOWS: usize = 16_384;
@@ -28,6 +28,16 @@ impl ExitFlowFilter {
 
     pub fn admits_inbound(&mut self, peer: [u8; 16], packet: &[u8]) -> bool {
         Self::inbound_key(peer, packet)
+            .is_some_and(|key| self.admits_inbound_key(key, Instant::now()))
+    }
+
+    /// Stateful outbound-initiated admission without requiring a public source IP
+    /// (e.g. WireGuard upstreams whose DNS/gateway addresses can be private).
+    pub fn admits_tracked_inbound(&mut self, peer: [u8; 16], packet: &[u8]) -> bool {
+        let Some(transport) = complete_ip_transport(packet) else {
+            return false;
+        };
+        inbound_exit_flow_key(peer, packet, transport)
             .is_some_and(|key| self.admits_inbound_key(key, Instant::now()))
     }
 
@@ -277,15 +287,18 @@ fn is_public_exit_source(address: IpAddressKey) -> bool {
                 || (a == 100 && (64..=127).contains(&b))
                 || (a == 169 && b == 254)
                 || (a == 172 && (16..=31).contains(&b))
-                || (a == 192 && matches!((b, c), (0, 0) | (168, _))))
+                || (a == 192 && matches!((b, c), (0, 0) | (88, 99) | (168, _)))
+                || (a == 198 && (18..=19).contains(&b)))
         }
         IpAddressKey::V6(bytes) => {
-            bytes != [0; 16]
-                && bytes != Ipv6Addr::LOCALHOST.octets()
+            bytes[..12] != [0; 12]
                 && bytes[0] != 0xff
                 && bytes[0] != 0xfe
                 && bytes[0] & 0xfe != 0xfc
                 && bytes[..12] != [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff]
+                && bytes[..12] != [0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0]
+                && bytes[..8] != [0x01, 0x00, 0, 0, 0, 0, 0, 0]
+                && bytes[..6] != [0x20, 0x01, 0x00, 0x02, 0x00, 0x00]
         }
     }
 }
@@ -295,13 +308,24 @@ pub(crate) fn is_public_exit_destination(address: IpAddr) -> bool {
         let bytes = ip.octets();
         // Do not let IPv4 translation/tunneling turn a public-looking IPv6
         // destination into a private IPv4 destination at the seller's uplink.
-        if bytes[..12] == [0; 12] || bytes[..6] == [0, 0x64, 0xff, 0x9b, 0, 1] {
+        if bytes[..12] == [0; 12]
+            || bytes[..6] == [0, 0x64, 0xff, 0x9b, 0, 1]
+            || bytes[..12] == [0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0, 0]
+        {
             return false;
         }
         let embedded = if bytes[..12] == [0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0] {
             Some([bytes[12], bytes[13], bytes[14], bytes[15]])
         } else if bytes[..2] == [0x20, 0x02] {
             Some([bytes[2], bytes[3], bytes[4], bytes[5]])
+        } else if bytes[..4] == [0x20, 0x01, 0x00, 0x00] {
+            // Teredo (RFC 4380) stores the target IPv4 XORed with 0xff in bytes 12..16.
+            Some([
+                bytes[12] ^ 0xff,
+                bytes[13] ^ 0xff,
+                bytes[14] ^ 0xff,
+                bytes[15] ^ 0xff,
+            ])
         } else {
             None
         };

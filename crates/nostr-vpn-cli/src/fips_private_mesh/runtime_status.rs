@@ -319,6 +319,7 @@ impl FipsPrivateMeshRuntime {
             local_allowed_ips,
             paid_route_admissions,
         );
+        mesh.set_local_host_ips(local_host_interface_ips());
         mesh.inherit_exit_flows(&previous_mesh);
         #[cfg(feature = "paid-exit")]
         {
@@ -461,11 +462,14 @@ impl FipsPrivateMeshRuntime {
             }
             _ => {}
         }
+        let mut bounded = capabilities.clone();
+        bounded.endpoint_hints.truncate(16);
+        bounded.advertised_routes.truncate(64);
         let first_received = caps
             .insert(
                 normalized,
                 PeerCapabilitiesEntry {
-                    capabilities: capabilities.clone(),
+                    capabilities: bounded,
                     received_at: now,
                 },
             )
@@ -473,6 +477,21 @@ impl FipsPrivateMeshRuntime {
         Ok(first_received)
     }
 
+}
+
+fn local_host_interface_ips() -> Vec<IpAddr> {
+    let mut ips = Vec::new();
+    for interface in netdev::get_interfaces() {
+        for network in interface.ipv4 {
+            ips.push(IpAddr::V4(network.addr()));
+        }
+        for network in interface.ipv6 {
+            ips.push(IpAddr::V6(network.addr()));
+        }
+    }
+    ips.sort_unstable();
+    ips.dedup();
+    ips
 }
 
 fn prioritize_fips_peer_pings(due: &mut [(String, Option<u64>)]) {

@@ -524,8 +524,17 @@ release_join_assert_one_android_process
 release_join_launch_ios_release
 release_join_assert_one_ios_process
 if [[ "$MACOS_JOIN_GATE" -eq 1 ]]; then
-  "$ROOT/scripts/macos-vm-release-mobile-join-e2e.sh" \
-    "${NVPN_MACOS_SSH_HOST:-}"
+  if [[ "${NVPN_MACOS_IMPORTED_RELEASE_ARTIFACT_READY:-0}" == "1" \
+    && -z "${NVPN_MACOS_RELEASE_ARTIFACT_ACTION:-}" ]]
+  then
+    NVPN_MACOS_RELEASE_ARTIFACT_ACTION=run-only \
+      NVPN_MACOS_SKIP_GIT_SYNC="${NVPN_MACOS_SKIP_GIT_SYNC:-1}" \
+      "$ROOT/scripts/macos-vm-release-mobile-join-e2e.sh" \
+      "${NVPN_MACOS_SSH_HOST:-}"
+  else
+    "$ROOT/scripts/macos-vm-release-mobile-join-e2e.sh" \
+      "${NVPN_MACOS_SSH_HOST:-}"
+  fi
 fi
 
 if [[ "$RELEASE_JOIN_PHASE_SELECTION" != full ]]; then

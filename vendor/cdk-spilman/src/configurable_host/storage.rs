@@ -247,6 +247,43 @@ impl std::fmt::Debug for SqliteStorage {
 impl SqliteStorage {
     /// Open (or create) a SQLite database at the given path.
     pub fn open(path: &str) -> Result<Self, String> {
+        #[cfg(unix)]
+        {
+            use std::fs::{self, OpenOptions};
+            use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+            let db_path = std::path::Path::new(path);
+            if let Some(parent) = db_path.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| format!("failed to create SQLite directory: {e}"))?;
+                    if let Ok(meta) = fs::symlink_metadata(parent) {
+                        if meta.file_type().is_dir() {
+                            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                        }
+                    }
+                }
+            }
+            if let Ok(meta) = fs::symlink_metadata(db_path) {
+                if !meta.file_type().is_file() {
+                    return Err(format!("SQLite path {path} is not a regular file"));
+                }
+            }
+            let file = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(db_path)
+                .map_err(|e| format!("failed to secure SQLite at {path}: {e}"))?;
+            let meta = file
+                .metadata()
+                .map_err(|e| format!("failed to stat SQLite at {path}: {e}"))?;
+            if !meta.file_type().is_file() {
+                return Err(format!("SQLite path {path} is not a regular file"));
+            }
+            file.set_permissions(fs::Permissions::from_mode(0o600))
+                .map_err(|e| format!("failed to set SQLite permissions at {path}: {e}"))?;
+        }
         let conn = rusqlite::Connection::open(path)
             .map_err(|e| format!("failed to open SQLite at {path}: {e}"))?;
         let storage = Self {
@@ -254,6 +291,19 @@ impl SqliteStorage {
             funding_cache: std::sync::Mutex::new(HashMap::new()),
         };
         storage.init_schema()?;
+        #[cfg(unix)]
+        {
+            use std::fs;
+            use std::os::unix::fs::PermissionsExt as _;
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let candidate = format!("{path}{suffix}");
+                if let Ok(meta) = fs::symlink_metadata(&candidate) {
+                    if meta.file_type().is_file() {
+                        let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o600));
+                    }
+                }
+            }
+        }
         Ok(storage)
     }
 

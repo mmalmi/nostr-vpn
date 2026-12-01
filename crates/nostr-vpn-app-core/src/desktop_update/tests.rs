@@ -492,7 +492,7 @@ mod macos_swap {
         let dir = temp("ok");
         let current = app(&dir, "Nostr VPN.app", "old");
         let staged = app(&dir, ".Nostr VPN.app.update", "new");
-        let mut running = Command::new("/bin/sleep").arg("0.6").spawn().unwrap();
+        let mut running = Command::new("/bin/sleep").arg("0.15").spawn().unwrap();
         let pid = running.id();
         // Reap the stand-in app as soon as it exits, as launchd would.
         let reaper = std::thread::spawn(move || running.wait());
@@ -509,7 +509,7 @@ mod macos_swap {
             .unwrap();
         reaper.join().unwrap().unwrap();
         assert!(status.success());
-        assert!(started.elapsed() >= Duration::from_millis(500));
+        assert!(started.elapsed() >= Duration::from_millis(100));
         assert_eq!(
             fs::read_to_string(current.join("Contents/version")).unwrap(),
             "new"

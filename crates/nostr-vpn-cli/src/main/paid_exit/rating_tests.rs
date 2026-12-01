@@ -544,17 +544,6 @@ mod paid_exit_rating_tests {
     }
 
     #[test]
-    fn rating_fact_filter_targets_rating_kind_and_since() {
-        let filter = paid_exit_rating_fact_filter(25, Some(100), "fips.peer");
-        let value = serde_json::to_value(filter).unwrap();
-
-        assert_eq!(value["kinds"], json!([RATING_FACT_KIND]));
-        assert_eq!(value["limit"], 25);
-        assert_eq!(value["since"], 100);
-        assert_eq!(value["#i"], json!(["fips.peer"]));
-    }
-
-    #[test]
     fn app_relay_config_excludes_disabled_payment_fallback_relays() {
         let mut app = AppConfig::generated();
         app.nostr.relays = vec![
@@ -656,29 +645,6 @@ mod paid_exit_rating_tests {
     }
 
     #[test]
-    fn rating_retention_policy_matches_scope_and_uses_lookup_cap() {
-        let event_value =
-            sample_rating_fact_event("npub1crawler", "npub1peer", "fips.peer", 85, 20);
-        let event: Event = serde_json::from_value(event_value).unwrap();
-        let verified = nostr_pubsub::VerifiedEvent::try_from(event).unwrap();
-
-        let accepted = paid_exit_rating_retention_policy(0, None, "fips.peer");
-        let rejected = paid_exit_rating_retention_policy(0, None, "other.scope");
-
-        assert_eq!(accepted.max_events, PAID_EXIT_RATING_EVENT_LOOKUP_LIMIT);
-        assert!(accepted.accepts(&verified));
-        assert!(!rejected.accepts(&verified));
-    }
-
-    #[test]
-    fn rating_fact_scope_filter_matches_scope_tag() {
-        let event = sample_rating_fact_event("npub1crawler", "npub1peer", "fips.peer", 85, 20);
-
-        assert!(paid_exit_rating_fact_matches_scope(&event, "fips.peer"));
-        assert!(!paid_exit_rating_fact_matches_scope(&event, "other.scope"));
-    }
-
-    #[test]
     fn paid_exit_probe_quality_maps_to_integer_rating_bounds() {
         let healthy = sample_probe_record(
             Some("198.51.100.42"),
@@ -735,14 +701,9 @@ mod paid_exit_rating_tests {
         assert_eq!(event.pubkey, rater.public_key());
 
         let value = serde_json::to_value(&event).unwrap();
-        assert!(paid_exit_rating_fact_matches_scope(&value, "fips.peer"));
-        assert!(paid_exit_fact_values(&value, "reason").contains(&"paid_exit_probe".to_string()));
-        assert!(!paid_exit_fact_tags(&value).iter().any(|tag| {
-            tag.as_array()
-                .and_then(|parts| parts.first())
-                .and_then(|value| value.as_str())
-                == Some("context")
-        }));
+        let tags = value["tags"].as_array().unwrap();
+        assert!(tags.iter().any(|tag| tag == &json!(["reason", "paid_exit_probe"])));
+        assert!(!tags.iter().any(|tag| tag.get(0).and_then(|v| v.as_str()) == Some("context")));
 
         let scores = paid_exit_rating_scores_from_value(
             &json!({"events": [value]}),
@@ -801,10 +762,6 @@ mod paid_exit_rating_tests {
         )
         .unwrap();
         let event_value = serde_json::to_value(&event).unwrap();
-        assert!(paid_exit_rating_fact_matches_scope(
-            &event_value,
-            "fips.peer"
-        ));
 
         let scores = paid_exit_rating_scores_from_value(
             &json!({"events": [event_value]}),
@@ -940,8 +897,8 @@ mod paid_exit_rating_tests {
             sample_rating_fact_tag(["i", &rater_index]),
             sample_rating_fact_tag(["i", &subject_index]),
             sample_rating_fact_tag(["i", &scope_index]),
-            sample_rating_fact_tag(["type", RATING_FACT_TYPE]),
-            sample_rating_fact_tag(["schema", RATING_FACT_SCHEMA]),
+            sample_rating_fact_tag(["type", "rating"]),
+            sample_rating_fact_tag(["schema", "1"]),
             sample_rating_fact_tag(["created_at", &created_at.to_string()]),
             sample_rating_fact_tag(["rater", rater]),
             sample_rating_fact_tag(["subject", subject]),

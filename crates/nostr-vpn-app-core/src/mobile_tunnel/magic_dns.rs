@@ -18,11 +18,15 @@ struct MobileWireGuardDnsFlow {
     client_port: u16,
 }
 
+const MOBILE_EXIT_DNS_NAT_MAX_FLOWS: usize = 1_024;
+const MOBILE_EXIT_DNS_UDP_TTL: Duration = Duration::from_secs(30);
+const MOBILE_EXIT_DNS_TCP_TTL: Duration = Duration::from_secs(120);
+
 struct MobileExitDnsNat {
     local_dns_server: Ipv4Addr,
     servers: Vec<Ipv4Addr>,
     next_server: AtomicUsize,
-    flows: Mutex<HashSet<MobileWireGuardDnsFlow>>,
+    flows: Mutex<HashMap<MobileWireGuardDnsFlow, Instant>>,
 }
 
 impl MobileExitDnsNat {
@@ -31,8 +35,16 @@ impl MobileExitDnsNat {
             local_dns_server,
             servers,
             next_server: AtomicUsize::new(0),
-            flows: Mutex::new(HashSet::new()),
+            flows: Mutex::new(HashMap::new()),
         })
+    }
+
+    fn flow_ttl(protocol: u8) -> Duration {
+        if protocol == 17 {
+            MOBILE_EXIT_DNS_UDP_TTL
+        } else {
+            MOBILE_EXIT_DNS_TCP_TTL
+        }
     }
 
     fn rewrite_query(&self, packet: &mut [u8]) -> Option<Ipv4Addr> {
@@ -44,12 +56,32 @@ impl MobileExitDnsNat {
         }
         let index = self.next_server.fetch_add(1, Ordering::Relaxed) % self.servers.len();
         let server = self.servers[index];
-        self.flows.lock().ok()?.insert(MobileWireGuardDnsFlow {
-            server,
-            protocol,
-            client_port: source_port,
-        });
-        rewrite_ipv4_destination(packet, self.local_dns_server, server);
+        let now = Instant::now();
+        {
+            let mut flows = self.flows.lock().ok()?;
+            if flows.len() >= MOBILE_EXIT_DNS_NAT_MAX_FLOWS {
+                flows.retain(|flow, seen| {
+                    now.saturating_duration_since(*seen) <= Self::flow_ttl(flow.protocol)
+                });
+                if flows.len() >= MOBILE_EXIT_DNS_NAT_MAX_FLOWS
+                    && let Some(oldest) = flows
+                        .iter()
+                        .min_by_key(|(_, seen)| **seen)
+                        .map(|(flow, _)| *flow)
+                {
+                    flows.remove(&oldest);
+                }
+            }
+            flows.insert(
+                MobileWireGuardDnsFlow {
+                    server,
+                    protocol,
+                    client_port: source_port,
+                },
+                now,
+            );
+        }
+        let _ = rewrite_ipv4_destination(packet, self.local_dns_server, server);
         nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(packet);
         Some(server)
     }
@@ -68,12 +100,22 @@ impl MobileExitDnsNat {
             protocol,
             client_port: destination_port,
         };
+        let now = Instant::now();
+        let ttl = Self::flow_ttl(protocol);
         let matched = self.flows.lock().is_ok_and(|mut flows| {
-            if protocol == 17 {
-                flows.remove(&flow)
-            } else {
-                flows.contains(&flow)
+            let Some(seen) = flows.get(&flow).copied() else {
+                return false;
+            };
+            if now.saturating_duration_since(seen) > ttl {
+                flows.remove(&flow);
+                return false;
             }
+            if protocol == 17 {
+                flows.remove(&flow);
+            } else {
+                flows.insert(flow, now);
+            }
+            true
         });
         if !matched {
             return false;

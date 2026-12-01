@@ -23,15 +23,6 @@ fn resolve_wintun_dll_path_for_layout(exe: Option<&Path>, built_path: &Path) -> 
             candidates.push(parent.join("Resources").join("wintun.dll"));
             candidates.push(parent.join("resources").join("binaries").join("wintun.dll"));
             candidates.push(parent.join("Resources").join("binaries").join("wintun.dll"));
-            if let Some(grandparent) = parent.parent() {
-                candidates.push(grandparent.join("Resources").join("wintun.dll"));
-                candidates.push(
-                    grandparent
-                        .join("Resources")
-                        .join("binaries")
-                        .join("wintun.dll"),
-                );
-            }
         }
 
         for candidate in candidates {
@@ -41,7 +32,7 @@ fn resolve_wintun_dll_path_for_layout(exe: Option<&Path>, built_path: &Path) -> 
         }
     }
 
-    if built_path.is_file() {
+    if cfg!(any(debug_assertions, test)) && built_path.is_file() {
         return Ok(built_path.to_path_buf());
     }
 
@@ -59,8 +50,20 @@ pub fn resolve_wintun_dll_path() -> Result<PathBuf> {
 
 #[cfg(target_os = "windows")]
 pub fn load_wintun() -> Result<Wintun> {
+    use sha2::{Digest as _, Sha256};
+
     let dll_path = resolve_wintun_dll_path()?;
-    // The path is constrained to a bundled wintun.dll location we control.
+    let bytes = std::fs::read(&dll_path)
+        .with_context(|| format!("failed to read wintun.dll from {}", dll_path.display()))?;
+    let expected_hash = env!("NOSTR_VPN_WINTUN_DLL_SHA256");
+    let actual_hash = format!("{:x}", Sha256::digest(&bytes));
+    if actual_hash != expected_hash {
+        return Err(anyhow!(
+            "refusing to load wintun.dll from {}: SHA-256 mismatch (expected {expected_hash}, got {actual_hash})",
+            dll_path.display()
+        ));
+    }
+    // The path is constrained to a bundled wintun.dll location whose digest matches the pinned release.
     unsafe { wintun::load_from_path(&dll_path) }
         .with_context(|| format!("failed to load wintun.dll from {}", dll_path.display()))
 }

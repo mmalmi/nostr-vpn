@@ -73,6 +73,8 @@ final class AppManager: ObservableObject {
     var refreshPending = false
     var startupUrlsDrained = false
     @Published var pendingPaidExitLink: String?
+    @Published var pendingPaidExitLinkConfirmed = false
+    @Published var pendingDeepLinkJoinRequest: String?
     @Published var openingPaidExitLink: String?
     var startupUpdateCheckDone = false
     let updateManifestUrls: [URL] = {
@@ -346,7 +348,9 @@ final class AppManager: ObservableObject {
                     self.startServiceSettlementPolling(attempts: 30)
                 }
                 completion?(nextState.error.isEmpty)
-                self.openPendingPaidExitLink()
+                if self.pendingPaidExitLinkConfirmed {
+                    self.openPendingPaidExitLink()
+                }
             }
         }
     }

@@ -324,7 +324,12 @@ function repairExactRelease({
 
   // A missing digest in GitHub's metadata is not proof of exact bytes. Download
   // and hash every already-present asset before making any repair mutation.
-  if (plan.present.length > 0) {
+  // When no repair mutation is required, the caller immediately runs full
+  // remote asset verification, so avoid downloading every asset twice.
+  if (
+    plan.present.length > 0
+    && (plan.missing.length > 0 || plan.metadataNeedsEdit)
+  ) {
     verifyRemoteAssets({
       repoRoot,
       repository,

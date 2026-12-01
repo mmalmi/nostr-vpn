@@ -1,5 +1,3 @@
-#![cfg(feature = "paid-exit")]
-
 use nostr_sdk::prelude::*;
 use nostr_social_graph::SocialGraph;
 use nostr_social_memory::{Rating, RatingEventExt, rating_from_event};

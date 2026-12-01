@@ -509,6 +509,11 @@ fn validate_paid_route_offer(offer: &PaidRouteOffer) -> Result<()> {
             "paid route channel expiry must be greater than zero"
         ));
     }
+    if offer.fips_endpoints.len() > 8 {
+        return Err(anyhow!(
+            "paid route offer must advertise at most 8 FIPS endpoints"
+        ));
+    }
     Ok(())
 }
 

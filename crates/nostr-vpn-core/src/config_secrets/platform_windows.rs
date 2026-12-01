@@ -130,8 +130,23 @@ mod platform {
     }
 
     unsafe fn blob_to_vec_and_free(blob: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        let bytes =
-            unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec();
+        if blob.pbData.is_null() {
+            return Vec::new();
+        }
+        let len = blob.cbData as usize;
+        let bytes = if len == 0 {
+            Vec::new()
+        } else {
+            let slice = unsafe { std::slice::from_raw_parts(blob.pbData, len) };
+            let copied = slice.to_vec();
+            for offset in 0..len {
+                // SAFETY: blob.pbData is valid for `len` writable bytes returned by DPAPI.
+                unsafe {
+                    std::ptr::write_volatile(blob.pbData.add(offset), 0);
+                }
+            }
+            copied
+        };
         unsafe {
             LocalFree(blob.pbData.cast());
         }

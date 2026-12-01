@@ -137,12 +137,16 @@ source scripts/lib-release-gate-timeout.sh
 ${body}
 ensure_release_gate_docker_prerequisites
 `], {
-      encoding: 'utf8', timeout: 22_000,
-      env: { ...process.env, PATH: `${root}:${process.env.PATH}` },
+      encoding: 'utf8', timeout: 10_000,
+      env: {
+        ...process.env,
+        PATH: `${root}:${process.env.PATH}`,
+        NVPN_RELEASE_GATE_DOCKER_INFO_TIMEOUT_SECS: '1',
+      },
     })
     assert.ifError(result.error)
     assert.equal(result.status, 1, result.stderr)
-    assert.match(result.stderr, /Docker daemon readiness timed out after 15s/)
+    assert.match(result.stderr, /Docker daemon readiness timed out after 1s/)
     assert.doesNotMatch(result.stderr, /unexpected-docker-operation/)
   } finally {
     rmSync(root, { recursive: true, force: true })

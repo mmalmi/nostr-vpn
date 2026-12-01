@@ -24,7 +24,7 @@ fn credit_exit_two_private_peers_open_meter_and_settle() {
 #[cfg(unix)]
 async fn check_wallet_setup(dir: &Path) -> Result<()> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
-    let socket = dir.join("test-wallet.sock");
+    let socket = dir.join("w.sock");
     let listener = tokio::net::UnixListener::bind(&socket)?;
     let policy = LocalPolicy {
         receiving_rpc_socket: Some(socket),
@@ -104,7 +104,8 @@ async fn check_wallet_setup(dir: &Path) -> Result<()> {
 }
 
 async fn sale() -> Result<()> {
-    let base = std::env::temp_dir().join(format!("nvpn-credit-test-{}", uuid::Uuid::new_v4()));
+    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let base = std::env::temp_dir().join(format!("nvpn-ct-{suffix}"));
     let buyer_dir = base.join("buyer");
     let seller_dir = base.join("seller");
     std::fs::create_dir_all(&buyer_dir)?;

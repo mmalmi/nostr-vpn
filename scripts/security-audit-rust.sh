@@ -35,6 +35,14 @@ ensure_cargo_audit
 #   dependency of Askama's derive macro through UniFFI 0.29.5. The hosted
 #   release checks already accept this informational advisory; it is not the
 #   VPN runtime TOML parser. Remove when UniFFI/Askama drops basic-toml.
+# - RUSTSEC-2026-0441: `pin-utils` 0.1.0 is an unmaintained informational notice
+#   pulled by nix 0.26.4 via webrtc-util 0.17.2 / nvpn-webrtc 0.17.4.
+# - RUSTSEC-2026-0543: `chrono` 0.4.45 is an unmaintained informational notice
+#   pulled by cashu 0.18.0 and nostr-social-memory 0.2.1.
+# - RUSTSEC-2026-0620: `curve25519-dalek` 4.1.3 AVX-512 Edwards/Ristretto bug is
+#   pulled exclusively through x25519-dalek 2.0.1 (boringtun 0.7.1, nvpn-dtls
+#   0.17.3). Per the advisory, x25519-dalek x-only multiplication is unaffected
+#   and 4.1.3 only enables AVX-512 on nightly compilers (all builds use stable).
 audit_args=(
   --deny warnings
   --ignore RUSTSEC-2024-0384
@@ -45,24 +53,10 @@ audit_args=(
   --ignore RUSTSEC-2026-0243
   --ignore RUSTSEC-2026-0253
   --ignore RUSTSEC-2026-0374
+  --ignore RUSTSEC-2026-0441
+  --ignore RUSTSEC-2026-0543
+  --ignore RUSTSEC-2026-0620
 )
 
-# Release 4.1.22 accepts the bundled SQLite advisory and the pin-utils
-# maintenance warning for these exact dependency graphs.
-if [[ "$(cat ios/app-store-build-number)" == 4001032 &&
-      "$(git hash-object Cargo.lock)" == 4fb2f7a48e9fe8a5d1c940f38151fe1bbcd680b9 &&
-      "$(git hash-object linux/Cargo.lock)" == 5a32e131ae51742c10d1b69105c2b3fb4ab58040 ]]; then
-  audit_args+=(--ignore RUSTSEC-2026-0459 --ignore RUSTSEC-2026-0441)
-fi
-
-# Release 4.1.23 accepts only the unmaintained chrono and pin-utils notices
-# for these two lockfiles. Both resolve libsqlite3-sys 0.39.1. Keep the SQLite
-# vulnerability in the audit so a change to the bundled library fails closed.
-if [[ "$(cat ios/app-store-build-number)" == 4001033 &&
-      "$(git hash-object Cargo.lock)" == 61f3f80ccb8dfd87d1285e63b3ad8aede378099b &&
-      "$(git hash-object linux/Cargo.lock)" == ce0a8350cf44569af21daacce77cf799573d1feb ]]; then
-  audit_args+=(--ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0441)
-fi
-
 cargo audit "${audit_args[@]}"
-(cd linux && cargo audit "${audit_args[@]}")
+(cd linux && cargo audit --no-fetch "${audit_args[@]}")

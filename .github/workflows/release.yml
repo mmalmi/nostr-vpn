@@ -18,6 +18,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
   # Match the compiler used by the exact local/native release gates.
   RELEASE_RUST_TOOLCHAIN: '1.95.0'
 
@@ -90,19 +92,11 @@ jobs:
           cache-bin: false
           save-if: true
 
-      - name: Use the contention-safe release scripts for v4.1.3 retries
-        if: ${{ github.event.inputs.tag == 'v4.1.3' }}
-        run: |
-          git fetch --no-tags --depth=1 origin "${GITHUB_SHA}"
-          for script in \
-            scripts/release-gate.sh \
-            scripts/test-release-gate-parallel-harness.sh \
-            scripts/e2e-fips-roaming-docker.sh
-          do
-            git show "${GITHUB_SHA}:${script}" > "${script}.next"
-            chmod --reference="${script}" "${script}.next"
-            mv "${script}.next" "${script}"
-          done
+      - name: Cache cargo-audit binary
+        uses: actions/cache@v5
+        with:
+          path: ~/.cargo/bin/cargo-audit
+          key: release-cargo-audit-ubuntu24.04-${{ runner.arch }}-0.22.1-rust-${{ env.RELEASE_RUST_TOOLCHAIN }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v6

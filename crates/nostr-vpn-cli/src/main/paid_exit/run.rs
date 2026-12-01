@@ -176,7 +176,7 @@ fn paid_exit_spilman_receiver_config(
         units: vec!["sat".to_string()],
         min_capacity: 1,
         max_amount_per_output: 0,
-        min_expiry_seconds: 0,
+        min_expiry_seconds: (paid_exit.channel.channel_expiry_secs / 4).max(1),
     })
 }
 

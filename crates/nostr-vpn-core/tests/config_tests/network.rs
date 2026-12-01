@@ -381,7 +381,7 @@ fn save_does_not_overwrite_hardlinked_secret_sidecar_target() {
 
 #[cfg(unix)]
 #[test]
-fn save_replaces_config_symlink_instead_of_following_it() {
+fn save_refuses_config_symlink_instead_of_following_it() {
     use std::os::unix::fs::symlink;
 
     let dir = std::env::temp_dir().join(format!(
@@ -397,14 +397,20 @@ fn save_replaces_config_symlink_instead_of_following_it() {
     fs::write(&target, "do-not-overwrite").expect("write target");
     symlink(&target, &link).expect("create symlink");
 
-    AppConfig::generated().save(&link).expect("save config");
+    let err = AppConfig::generated()
+        .save(&link)
+        .expect_err("saving over a symlink must fail closed");
+    assert!(
+        format!("{err:#}").contains("non-regular"),
+        "unexpected error: {err:#}"
+    );
 
     assert_eq!(
         fs::read_to_string(&target).expect("read target"),
         "do-not-overwrite"
     );
     assert!(
-        !fs::symlink_metadata(&link)
+        fs::symlink_metadata(&link)
             .expect("link metadata")
             .file_type()
             .is_symlink()

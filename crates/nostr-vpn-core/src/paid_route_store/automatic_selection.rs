@@ -6,6 +6,7 @@ use crate::paid_routes::PAID_ROUTE_PRICE_BYTES_PER_GB;
 pub const PAID_ROUTE_AUTO_MAX_PRICE_MSAT_PER_GB: u64 = 100_000;
 pub const PAID_ROUTE_AUTO_MIN_FREE_PROBE_BYTES: u64 = 1024 * 1024;
 pub const PAID_ROUTE_AUTO_MAX_CHANNEL_CAPACITY_SAT: u64 = 1_000;
+pub const PAID_ROUTE_MIN_CHANNEL_EXPIRY_SECS: u64 = 300;
 
 const FUTURE_CLOCK_SKEW_SECS: u64 = 5 * 60;
 const CHANNEL_TARGET_BYTES: u64 = 100 * 1024 * 1024;
@@ -156,7 +157,9 @@ impl PaidRouteStore {
             return None;
         }
 
-        if offer.pricing.price_msat_per_gb > PAID_ROUTE_AUTO_MAX_PRICE_MSAT_PER_GB {
+        if offer.pricing.price_msat_per_gb > PAID_ROUTE_AUTO_MAX_PRICE_MSAT_PER_GB
+            || offer.channel.channel_expiry_secs < PAID_ROUTE_MIN_CHANNEL_EXPIRY_SECS
+        {
             return None;
         }
         let (mint_url, capacity_sat, funded) = self.trusted_mint_and_capacity(&offer, now_unix)?;

@@ -2012,6 +2012,7 @@ function publishRelease({
   draft,
   dryRun,
   beforeMutation = () => {},
+  sourcePublished = false,
   env = process.env,
 }) {
   if (dryRun) {
@@ -2030,8 +2031,10 @@ function publishRelease({
   }
   const hapsArgs = ['import-release', stageDir, '--config', join(repoRoot, 'haps-release.json'), '--tag', tag]
   // Publish and cold-verify the pinned source before uploading release assets.
-  beforeMutation()
-  publishHapsSource({ stageDir, tag, draft, env, dryRun })
+  if (!sourcePublished) {
+    beforeMutation()
+    publishHapsSource({ stageDir, tag, draft, env, dryRun })
+  }
   // The validated stage is an exact allowlist; Git ignores must not omit assets.
   // Installed 4.1.20 readers require 32-byte keys throughout the release tree.
   const addOutput = run('htree', ['add', '--no-ignore', '--legacy-keys', stageDir], { capture: true, dryRun })
@@ -2069,6 +2072,7 @@ function promoteStagedDraft({
   tag,
   dryRun,
   beforeMutation = () => {},
+  sourcePublished = false,
   env = process.env,
 }) {
   if (dryRun) {
@@ -2099,6 +2103,7 @@ function promoteStagedDraft({
       draft: false,
       dryRun,
       beforeMutation,
+      sourcePublished,
       env,
     }),
     finalManifest,
@@ -2681,6 +2686,7 @@ function main() {
       releaseTree,
       tag,
       dryRun: options.dryRun,
+      sourcePublished: true,
       beforeMutation: () => {
         preflightHtreeRelease({
           repoRoot,

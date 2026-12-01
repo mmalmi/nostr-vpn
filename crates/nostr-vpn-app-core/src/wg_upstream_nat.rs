@@ -38,14 +38,15 @@ use std::net::Ipv4Addr;
 /// packets, packets too short to be IPv4, or packets whose source
 /// already matches `new`.
 pub(crate) fn rewrite_ipv4_source(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr) {
-    rewrite_ipv4_address(packet, old, new, AddressField::Source);
+    let _ = rewrite_ipv4_address(packet, old, new, AddressField::Source);
 }
 
 /// Reverse of [`rewrite_ipv4_source`]. Used on inbound traffic from
 /// the WG upstream to flip the destination back to the mesh IP so the
-/// OS routes the packet to the local stack.
-pub(crate) fn rewrite_ipv4_destination(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr) {
-    rewrite_ipv4_address(packet, old, new, AddressField::Destination);
+/// OS routes the packet to the local stack. Returns `true` only when
+/// `packet` is a well-formed IPv4 packet whose destination matched `old`.
+pub(crate) fn rewrite_ipv4_destination(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr) -> bool {
+    rewrite_ipv4_address(packet, old, new, AddressField::Destination)
 }
 
 #[derive(Copy, Clone)]
@@ -54,19 +55,21 @@ enum AddressField {
     Destination,
 }
 
-fn rewrite_ipv4_address(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr, field: AddressField) {
-    if old == new {
-        return;
-    }
+fn rewrite_ipv4_address(
+    packet: &mut [u8],
+    old: Ipv4Addr,
+    new: Ipv4Addr,
+    field: AddressField,
+) -> bool {
     if packet.len() < 20 {
-        return;
+        return false;
     }
     if packet[0] >> 4 != 4 {
-        return;
+        return false;
     }
     let ihl = (packet[0] & 0x0f) as usize * 4;
     if ihl < 20 || packet.len() < ihl {
-        return;
+        return false;
     }
     let offset = match field {
         AddressField::Source => 12,
@@ -79,7 +82,10 @@ fn rewrite_ipv4_address(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr, field: 
         packet[offset + 3],
     ];
     if Ipv4Addr::from(current) != old {
-        return;
+        return false;
+    }
+    if old == new {
+        return true;
     }
     let new_octets = new.octets();
 
@@ -93,7 +99,7 @@ fn rewrite_ipv4_address(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr, field: 
     let mf = packet[6] & 0x20 != 0;
     let is_first_fragment = frag_off == 0;
     if !is_first_fragment {
-        return;
+        return true;
     }
 
     let protocol = packet[9];
@@ -120,6 +126,7 @@ fn rewrite_ipv4_address(packet: &mut [u8], old: Ipv4Addr, new: Ipv4Addr, field: 
     }
 
     let _ = mf;
+    true
 }
 
 /// RFC 1624 incremental checksum update for replacing one 4-byte
@@ -246,7 +253,7 @@ mod tests {
         let upstream = Ipv4Addr::new(8, 8, 8, 8);
 
         let mut packet = build_udp_packet(upstream, wg, b"reply");
-        rewrite_ipv4_destination(&mut packet, wg, mesh);
+        assert!(rewrite_ipv4_destination(&mut packet, wg, mesh));
 
         assert_eq!(&packet[16..20], &mesh.octets());
         let ip_recomputed = compute_ipv4_checksum(&packet[..20]);

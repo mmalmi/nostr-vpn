@@ -55,7 +55,7 @@ struct MobileEndpointReceiveContext<'a> {
     pending_join_roster_receipts: &'a PendingJoinRosterReceipts,
     config_path: Option<&'a Path>,
     join_request_active: &'a AtomicBool,
-    #[cfg_attr(not(feature = "paid-exit"), allow(dead_code))]
+    #[allow(dead_code)]
     state_control: &'a FipsControlTcpSender,
 }
 
@@ -221,8 +221,12 @@ async fn handle_mobile_control_frame(
                     .map_err(|_| anyhow!("mobile FIPS presence lock poisoned"))?;
                 let peer = presence.entry(source_pubkey.clone()).or_default();
                 if peer.capabilities_signed_at <= capabilities.signed_at {
-                    peer.advertised_routes
-                        .clone_from(&capabilities.advertised_routes);
+                    peer.advertised_routes = capabilities
+                        .advertised_routes
+                        .iter()
+                        .take(64)
+                        .cloned()
+                        .collect();
                     peer.capabilities_signed_at = capabilities.signed_at;
                     peer.capabilities_received_at = Some(unix_timestamp());
                 }
@@ -273,9 +277,10 @@ async fn handle_mobile_control_frame(
         #[cfg(feature = "paid-exit")]
         FipsControlFrame::PaidRouteSessionOpenAck { .. } => {}
         #[cfg(feature = "paid-exit")]
-        payment @ FipsControlFrame::PaidRoutePayment { .. } => {
-            handle_mobile_paid_route_payment(control, source_peer, &source_pubkey, payment)
-                .await?;
+        FipsControlFrame::PaidRoutePayment { .. } => {
+            // Mobile clients do not verify Spilman proofs or host paid-exit
+            // seller sessions; reject incoming payment frames.
+            return Err(anyhow!("paid exit selling is not supported on mobile"));
         }
         #[cfg(feature = "paid-exit")]
         FipsControlFrame::PaidRoutePaymentAck { id } => {
@@ -283,58 +288,6 @@ async fn handle_mobile_control_frame(
         }
     }
     Ok(())
-}
-
-#[cfg(feature = "paid-exit")]
-async fn handle_mobile_paid_route_payment(
-    control: &MobileEndpointReceiveContext<'_>,
-    source_peer: PeerIdentity,
-    source_pubkey: &str,
-    frame: FipsControlFrame,
-) -> Result<()> {
-    let FipsControlFrame::PaidRoutePayment { id, envelope } = frame else {
-        return Err(anyhow!("mobile paid route payment frame unavailable"));
-    };
-    if nostr_vpn_core::paid_route_store::paid_route_payment_id(&envelope)? != id {
-        return Err(anyhow!("paid route payment id does not match envelope"));
-    }
-    let buyer_pubkey =
-        normalize_nostr_pubkey(&envelope.buyer).context("invalid paid route payment buyer")?;
-    if buyer_pubkey != source_pubkey {
-        return Err(anyhow!(
-            "paid route payment buyer does not match authenticated FIPS source"
-        ));
-    }
-    let config_path = control
-        .config_path
-        .ok_or_else(|| anyhow!("mobile paid route config path unavailable"))?;
-    let paid_exit = {
-        let app = control
-            .app_config
-            .read()
-            .map_err(|_| anyhow!("mobile app config lock poisoned"))?;
-        if !app.paid_exit.enabled {
-            return Err(anyhow!("paid exit selling is disabled"));
-        }
-        app.paid_exit.clone()
-    };
-    let store_path = nostr_vpn_core::paid_route_store::paid_route_store_file_path(config_path);
-    nostr_vpn_core::paid_route_store::apply_paid_route_seller_payment_file(
-        &store_path,
-        nostr_vpn_core::paid_route_store::ApplyPaidRouteSellerPaymentRequest {
-            envelope,
-            seller_npub: control.endpoint.npub().to_string(),
-            config: paid_exit,
-            now_unix: unix_timestamp(),
-        },
-    )?;
-    let ack = FipsControlFrame::PaidRoutePaymentAck { id };
-    control
-        .state_control
-        .send(source_peer, &ack)
-        .await
-        .map(|_| ())
-        .context("failed to acknowledge mobile paid route payment")
 }
 
 #[cfg(feature = "paid-exit")]

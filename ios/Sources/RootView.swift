@@ -111,6 +111,25 @@ struct RootView: View {
                 presentVpnDisclosure(startVpnAfterAccept: true)
             }
         }
+        .alert("Add device?", isPresented: Binding(
+            get: { model.pendingDeepLinkJoinRequest != nil },
+            set: { presented in
+                if !presented {
+                    model.pendingDeepLinkJoinRequest = nil
+                }
+            }
+        ), presenting: model.pendingDeepLinkJoinRequest) { request in
+            Button("Cancel", role: .cancel) {
+                model.pendingDeepLinkJoinRequest = nil
+            }
+            Button("Add") {
+                model.pendingDeepLinkJoinRequest = nil
+                _ = model.dispatch(NativeActions.importJoinRequest(request), status: "Adding device")
+            }
+        } message: { _ in
+            let networkName = shownNetwork?.name.isEmpty == false ? shownNetwork!.name : "your network"
+            Text("Add the device from this join request link to \(networkName)?")
+        }
         .onChange(of: model.state.rev) { _, _ in
             if let shownNetworkId,
                !model.state.networks.contains(where: { $0.id == shownNetworkId }) {

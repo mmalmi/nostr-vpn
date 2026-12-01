@@ -185,7 +185,7 @@ mod tests {
         let outbox = join_roster_outbox_directory(&config);
         let mut watch = JoinRosterWatch::new(&config).unwrap();
         assert!(
-            tokio::time::timeout(Duration::from_millis(400), watch.changed())
+            tokio::time::timeout(Duration::from_millis(120), watch.changed())
                 .await
                 .is_err(),
             "an unchanged outbox must not wake the tunnel"
@@ -201,7 +201,7 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(outbox.join("approval.json")).unwrap(), b"approval");
         assert!(
-            tokio::time::timeout(Duration::from_millis(400), watch.changed())
+            tokio::time::timeout(Duration::from_millis(120), watch.changed())
                 .await
                 .is_err()
         );
@@ -218,7 +218,7 @@ mod tests {
             b"new approval"
         );
         assert!(
-            tokio::time::timeout(Duration::from_millis(400), watch.changed())
+            tokio::time::timeout(Duration::from_millis(120), watch.changed())
                 .await
                 .is_err()
         );

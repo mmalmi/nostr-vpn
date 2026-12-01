@@ -259,3 +259,69 @@ fn delayed_payment_on_outgoing_channel_cannot_reclaim_seller_admission() {
         "channel-next"
     );
 }
+
+#[test]
+fn automatic_renewal_rejects_price_inflation_and_short_expiry_churn() {
+    let seller = Keys::generate();
+    let buyer = Keys::generate();
+    let mut config = sample_config();
+    config.pricing.price_msat_per_gb = 2_500;
+    config.channel.channel_expiry_secs = 600;
+    let (mut store, original, _) = buyer_store_with_session(&seller, &buyer, &config);
+
+    // Inflated price in updated seller offer must be refused on automatic renewal.
+    let mut inflated = config.clone();
+    inflated.pricing.price_msat_per_gb = 100_000;
+    let signed_inflated =
+        signed_paid_exit_offer_from_config("internet-exit", &seller, &inflated, None, 130).unwrap();
+    store
+        .upsert_signed_offer(signed_inflated, vec![], 130)
+        .unwrap();
+    assert!(store.prepare_buyer_session_renewal(&original, 130).is_err());
+
+    // Sub-minimum channel expiry must also be refused on automatic renewal.
+    let mut short_expiry = config;
+    short_expiry.channel.channel_expiry_secs = 60;
+    let signed_short =
+        signed_paid_exit_offer_from_config("internet-exit", &seller, &short_expiry, None, 135)
+            .unwrap();
+    store
+        .upsert_signed_offer(signed_short, vec![], 135)
+        .unwrap();
+    assert!(store.prepare_buyer_session_renewal(&original, 135).is_err());
+}
+
+#[test]
+fn seller_channel_open_rejects_short_refund_race_expiry() {
+    let seller = Keys::generate();
+    let buyer = Keys::generate();
+    let seller_npub = seller.public_key().to_bech32().unwrap();
+    let buyer_npub = buyer.public_key().to_bech32().unwrap();
+    let config = sample_config();
+    let mut store = PaidRouteStore::default();
+    let envelope = seller_payment_envelope(
+        "internet-exit",
+        "lease-short",
+        &buyer_npub,
+        &seller_npub,
+        130,
+        StreamingRoutePaymentPayload::ChannelOpen(StreamingRouteChannelOpen {
+            mint_url: "https://mint.minibits.cash/Bitcoin".into(),
+            unit: "sat".into(),
+            capacity: 10,
+            expires_unix: 135,
+            receiver_pubkey_hex: seller.public_key().to_hex(),
+            paid_msat: 1_000,
+            payment: sample_spilman_payment("channel-short", 1),
+        }),
+    );
+    let error = store
+        .apply_seller_payment(ApplyPaidRouteSellerPaymentRequest {
+            envelope,
+            seller_npub,
+            config,
+            now_unix: 130,
+        })
+        .unwrap_err();
+    assert!(error.to_string().contains("too short"));
+}

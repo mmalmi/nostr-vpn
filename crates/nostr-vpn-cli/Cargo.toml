@@ -22,13 +22,11 @@ paid-exit = [
   "nostr-vpn-core/paid-exit",
   "nostr-vpn-core/peer-credit",
   "dep:peer-payments",
-  "dep:fips-credit-link",
   "nostr-vpn-core/cashu-wallet",
 ]
 
 [dependencies]
 peer-payments = { workspace = true, optional = true }
-fips-credit-link = { path = "../../vendor/fips-credit-link", optional = true }
 anyhow.workspace = true
 arc-swap.workspace = true
 async-trait.workspace = true
@@ -124,7 +122,6 @@ rcgen = "0.13"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 hickory-resolver = { version = "0.26.3", default-features = false, features = ["tokio", "tls-ring", "dnssec-ring", "rustls-platform-verifier"] }
 async-trait.workspace = true
-nvpn-fips-core = { workspace = true, features = ["sim-transport"] }
 futures-util = "0.3"
 nostr-sdk.workspace = true
 nostr-social-graph.workspace = true

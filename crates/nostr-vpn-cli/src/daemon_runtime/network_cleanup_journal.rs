@@ -141,43 +141,134 @@ fn open_linux_daemon_cleanup_file(directory: &fs::File, path: &Path) -> Result<O
     Ok(Some(file))
 }
 
+#[cfg(target_os = "linux")]
+fn write_linux_daemon_cleanup_file(directory: &fs::File, path: &Path, raw: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let file_name = path.file_name().context("daemon cleanup file has no name")?;
+    let target_name = std::ffi::CString::new(file_name.as_bytes())?;
+    let dir_fd = directory.as_raw_fd();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let file_name_display = file_name.to_str().unwrap_or("daemon.cleanup.json");
+    let mut temp_name = None;
+    let mut temp_file = None;
+    for attempt in 0..128u32 {
+        let candidate = std::ffi::CString::new(format!(
+            ".{file_name_display}.tmp-{}-{nonce}-{attempt}",
+            std::process::id()
+        ))?;
+        // SAFETY: dir_fd is the validated daemon-owned cleanup directory fd.
+        let fd = unsafe {
+            libc::openat(
+                dir_fd,
+                candidate.as_ptr(),
+                libc::O_WRONLY
+                    | libc::O_CREAT
+                    | libc::O_EXCL
+                    | libc::O_NOFOLLOW
+                    | libc::O_CLOEXEC,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd >= 0 {
+            temp_name = Some(candidate);
+            // SAFETY: fd was freshly opened by openat above.
+            temp_file = Some(unsafe { fs::File::from_raw_fd(fd) });
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            continue;
+        }
+        return Err(error).with_context(|| {
+            format!(
+                "failed to create temp daemon cleanup file in {}",
+                path.display()
+            )
+        });
+    }
+    let temp_name = temp_name
+        .ok_or_else(|| anyhow!("failed to allocate temp daemon cleanup file for {}", path.display()))?;
+    let mut file = temp_file.expect("temp file set with temp name");
+    let result = (|| -> Result<()> {
+        file.write_all(raw)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.sync_all()?;
+        drop(file);
+        // SAFETY: dir_fd is open; temp_name and target_name are valid NUL-terminated names.
+        if unsafe { libc::renameat(dir_fd, temp_name.as_ptr(), dir_fd, target_name.as_ptr()) } != 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        directory.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        // SAFETY: best-effort cleanup of our temp file in dir_fd.
+        unsafe { libc::unlinkat(dir_fd, temp_name.as_ptr(), 0) };
+    }
+    result
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn write_daemon_network_cleanup_state(
     path: &Path,
     state: &DaemonNetworkCleanupState,
 ) -> Result<()> {
+    let raw = serde_json::to_string_pretty(state)?;
     #[cfg(target_os = "linux")]
-    let _directory = {
+    {
         let directory = open_linux_daemon_cleanup_directory(path, true)?
             .context("daemon cleanup directory disappeared")?;
         // Reject an already untrusted journal before publishing new state.
         open_linux_daemon_cleanup_file(&directory, path)?;
-        directory
-    };
-    #[cfg(not(target_os = "linux"))]
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-        set_daemon_cleanup_directory_permissions(parent)?;
+        return write_linux_daemon_cleanup_file(&directory, path, raw.as_bytes())
+            .with_context(|| format!("failed to write daemon cleanup file {}", path.display()));
     }
-    let raw = serde_json::to_string_pretty(state)?;
-    #[cfg(target_os = "macos")]
-    return fs::write_atomic(path, raw.as_bytes(), 0o600, None, true)
-        .with_context(|| format!("failed to persist daemon cleanup file {}", path.display()));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_os = "linux"))]
     {
-        write_private_runtime_file_durably(path, raw.as_bytes())
-            .with_context(|| format!("failed to write daemon cleanup file {}", path.display()))?;
-        // The atomic writer creates and protects its own inode. A Linux
-        // pathname chmod here could bless a substituted writable journal.
-        #[cfg(not(target_os = "linux"))]
-        set_daemon_cleanup_file_permissions(path)?;
-        Ok(())
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+            set_daemon_cleanup_directory_permissions(parent)?;
+        }
+        #[cfg(target_os = "macos")]
+        return fs::write_atomic(path, raw.as_bytes(), 0o600, None, true)
+            .with_context(|| format!("failed to persist daemon cleanup file {}", path.display()));
+        #[cfg(not(target_os = "macos"))]
+        {
+            write_private_runtime_file_durably(path, raw.as_bytes())
+                .with_context(|| format!("failed to write daemon cleanup file {}", path.display()))?;
+            set_daemon_cleanup_file_permissions(path)?;
+            Ok(())
+        }
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn remove_runtime_file_if_exists(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    if let Some(directory) = open_linux_daemon_cleanup_directory(path, false).ok().flatten() {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        if let Some(name) = path.file_name()
+            && let Ok(name) = std::ffi::CString::new(name.as_bytes())
+        {
+            // SAFETY: directory is a validated directory fd and name is NUL-terminated.
+            if unsafe { libc::unlinkat(directory.as_raw_fd(), name.as_ptr(), 0) } == 0 {
+                return Ok(());
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::NotFound {
+                return Ok(());
+            }
+            return Err(error).with_context(|| format!("failed to remove {}", path.display()));
+        }
+    }
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

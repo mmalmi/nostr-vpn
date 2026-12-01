@@ -71,14 +71,14 @@ impl MobileTunnel {
             secure_dns: started.secure_dns,
             #[cfg(any(target_os = "android", target_os = "ios"))]
             outbound_tx: started.outbound_tx,
-            inbound_rx: Some(started.inbound_rx),
+            inbound_rx: Mutex::new(Some(started.inbound_rx)),
             tasks: started.tasks,
             runtime_state_path: started.runtime_state_path,
             wg_upstream: started.wg_upstream,
             #[cfg(target_os = "android")]
-            native_tun: None,
+            native_tun: Mutex::new(None),
             #[cfg(target_os = "ios")]
-            ios_packet_flow: None,
+            ios_packet_flow: Mutex::new(None),
             #[cfg(target_os = "android")]
             wg_upstream_socket_fd: started.wg_upstream_socket_fd,
         })
@@ -646,27 +646,35 @@ impl MobileTunnel {
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn attach_tun_fd(&mut self, fd: c_int) -> Result<()> {
+    pub(crate) fn attach_tun_fd(&self, fd: c_int) -> Result<()> {
         if fd < 0 {
             return Err(anyhow!("invalid native tun fd"));
         }
-        if self.native_tun.is_some() {
+        let mut native_tun = self
+            .native_tun
+            .lock()
+            .map_err(|_| anyhow!("mobile native tun lock poisoned"))?;
+        if native_tun.is_some() {
             reject_unattached_mobile_tun_fd(fd);
             return Err(anyhow!("native tun fd already attached"));
         }
-        let Some(inbound_rx) = self.inbound_rx.take() else {
+        let mut inbound_rx_guard = self
+            .inbound_rx
+            .lock()
+            .map_err(|_| anyhow!("mobile inbound receiver lock poisoned"))?;
+        let Some(inbound_rx) = inbound_rx_guard.take() else {
             reject_unattached_mobile_tun_fd(fd);
             return Err(anyhow!("mobile tunnel inbound packet receiver stopped"));
         };
         let mtu = match self.config.read() {
             Ok(config) => config.mtu,
             Err(_) => {
-                self.inbound_rx = Some(inbound_rx);
+                *inbound_rx_guard = Some(inbound_rx);
                 reject_unattached_mobile_tun_fd(fd);
                 return Err(anyhow!("mobile FIPS config lock poisoned"));
             }
         };
-        self.native_tun = Some(NativeTunRuntime::start(
+        *native_tun = Some(NativeTunRuntime::start(
             fd,
             self.runtime.handle(),
             self.outbound_tx.clone(),
@@ -678,15 +686,21 @@ impl MobileTunnel {
     }
 
     #[cfg(target_os = "ios")]
-    pub(crate) fn attach_packet_flow(&mut self, callbacks: IosPacketFlowCallbacks) -> Result<()> {
-        if self.ios_packet_flow.is_some() {
+    pub(crate) fn attach_packet_flow(&self, callbacks: IosPacketFlowCallbacks) -> Result<()> {
+        let mut ios_packet_flow = self
+            .ios_packet_flow
+            .lock()
+            .map_err(|_| anyhow!("mobile iOS packet flow lock poisoned"))?;
+        if ios_packet_flow.is_some() {
             return Err(anyhow!("iOS packet flow already attached"));
         }
         let inbound_rx = self
             .inbound_rx
+            .lock()
+            .map_err(|_| anyhow!("mobile inbound receiver lock poisoned"))?
             .take()
             .ok_or_else(|| anyhow!("mobile tunnel inbound packet receiver stopped"))?;
-        self.ios_packet_flow = Some(IosPacketFlowRuntime::start(
+        *ios_packet_flow = Some(IosPacketFlowRuntime::start(
             &self.runtime,
             inbound_rx,
             callbacks,

@@ -2710,10 +2710,6 @@ test('Windows publication reuses the exact installer and CLI archive that passed
     join(process.cwd(), 'scripts/local-release.mjs'),
     'utf8',
   )
-  const proof = readFileSync(
-    join(process.cwd(), 'scripts/windows-release-publication-proof.ps1'),
-    'utf8',
-  )
   const buildStart = localRelease.indexOf('function buildWindowsArtifacts(')
   const buildEnd = localRelease.indexOf(
     '\nfunction buildLinuxArtifacts',
@@ -2734,31 +2730,6 @@ test('Windows publication reuses the exact installer and CLI archive that passed
   assert.match(build, /validateExactZipMembers\([\s\S]*?'nvpn\.exe'[\s\S]*?'binaries\/wintun\.dll'/)
   assert.match(build, /gateReceiptPath:\s*installerReceiptPath/)
   assert.doesNotMatch(build, /ssh|scp|powershell\.exe/i)
-  const hashCheck = proof.indexOf(
-    '$installerSha256 = (',
-  )
-  const install = proof.indexOf(
-    '$setup = Start-Process -FilePath $InstallerPath',
-  )
-  assert.ok(hashCheck >= 0 && install > hashCheck)
-  assert.match(proof, /\$installer\.Length -ne \$ExpectedInstallerSize/)
-  const cliSnapshot = proof.indexOf(
-    "Copy-Item -LiteralPath $files.cli",
-  )
-  const archive = proof.indexOf('[IO.Compression.ZipFile]::Open(')
-  const containment = proof.indexOf('$archiveFile.StartsWith(')
-  const archiveDelete = proof.indexOf(
-    'Remove-Item -Force -LiteralPath $ArchivePath',
-  )
-  assert.ok(cliSnapshot > hashCheck && install > cliSnapshot)
-  assert.ok(archive > install)
-  assert.ok(containment >= 0 && archiveDelete > containment)
-  assert.match(proof, /CreateEntryFromFile\([\s\S]*?'binaries\/wintun\.dll'/)
-  assert.match(proof, /finally \{[\s\S]*?unins000\.exe[\s\S]*?\$installDir, \$tempDir/)
-  assert.match(proof, /!\$archiveComplete[\s\S]*?Remove-Item -Force -LiteralPath \$ArchivePath/)
-  assert.match(proof, /Join-Path \$env:TEMP "nvpn-publication-payload-proof-\$proofId"/)
-  assert.doesNotMatch(proof, /Join-Path \$ArtifactRoot 'publication-payload-proof'/)
-  assert.match(proof, /install directory overlaps the gated publish directory/)
 })
 
 test('hosted release retains Rust and Docker verification without duplicate native packaging', () => {

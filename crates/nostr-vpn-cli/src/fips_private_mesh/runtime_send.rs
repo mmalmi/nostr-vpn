@@ -46,11 +46,12 @@ impl FipsPrivateMeshRuntime {
             .await
             .context("failed to bind embedded FIPS endpoint")?);
         let peer_identities = peer_identity_map(&peers);
-        let mesh = FipsMeshRuntime::with_local_routes_and_paid_route_admissions(
+        let mut mesh = FipsMeshRuntime::with_local_routes_and_paid_route_admissions(
             peers,
             local_allowed_ips,
             paid_route_admissions,
         );
+        mesh.set_local_host_ips(local_host_interface_ips());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let local_tunnel_ips = local_tunnel_ips.into_iter().collect();
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]

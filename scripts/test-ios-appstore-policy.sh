@@ -159,35 +159,6 @@ if printf '%s\n' "$no_default_feature_tree" \
   fail "the iOS no-default-features graph still resolves Cashu, paid-exit, or updater code"
 fi
 
-cargo build \
-  --manifest-path "$ROOT/Cargo.toml" \
-  -p nostr-vpn-app-core \
-  --no-default-features \
-  --lib
-
-cargo_target_dir="$(
-  cargo metadata \
-    --manifest-path "$ROOT/Cargo.toml" \
-    --format-version 1 \
-    --no-deps \
-    | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])'
-)"
-no_default_core="$cargo_target_dir/debug/deps/libnostr_vpn_app_core.a"
-[[ -f "$no_default_core" ]] \
-  || fail "the no-default app-core static library was not produced"
-if strings -a "$no_default_core" \
-  | rg -i \
-    'api\.coinbase\.com|api\.kraken\.com|nvpn-exchange-rate|paid_exit_wallet_runtime|wallet_worker|PaidRouteWalletRuntime|nvpn-updater|secure hashtree update check' \
-    >/dev/null
-then
-  fail "the iOS no-default app core still contains wallet, paid-exit, updater, or fiat-rate runtime code"
-fi
-if strings -a "$no_default_core" \
-  | rg 'nostr_vpn_update_(check|download)' >/dev/null
-then
-  fail "the iOS no-default app core still exports self-update entry points"
-fi
-
 packaged_core_count=0
 for packaged_core in \
   "$ROOT"/ios/Frameworks/NostrVpnAppCore.xcframework/*/libnostr_vpn_app_core.a

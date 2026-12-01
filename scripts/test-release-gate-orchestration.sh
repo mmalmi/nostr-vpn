@@ -4,35 +4,25 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# shellcheck source=scripts/lib-release-gate-parallel.sh
+source "$ROOT_DIR/scripts/lib-release-gate-parallel.sh"
+
 # This is the bounded, host-independent subset that protects the expensive
 # exact-candidate run itself. The exhaustive release-tooling contracts remain
 # an independent CI job; these checks finish before any VM or phone is touched.
-for script in \
+bash -n \
   scripts/build-linux-arm64-cli-gate.sh \
   scripts/release-gate.sh \
   scripts/lib-release-gate-parallel.sh \
   scripts/lib-release-gate-state.sh \
   scripts/mobile-release-join-e2e.sh
-do
-  bash -n "$script"
-done
 
-node --test scripts/sync-versions.test.mjs scripts/release-gate-state.test.mjs
-node --test scripts/release-gate-hosted.test.mjs scripts/release-gate-scheduling.test.mjs scripts/release-build-resources.test.mjs
-node --test scripts/linux-underlay-evidence-capture.test.mjs
-node --test scripts/windows-manual-join-preparation.test.mjs
-node --test scripts/github-release-publication.test.mjs
-python3 scripts/test-ios-release-gate-cpu.py
-scripts/test-release-gate-parallel-harness.sh
-scripts/test-release-gate-timing-harness.sh
-scripts/test-desktop-network-handoff-harness.sh
-if [[ "$(uname -s)" == Darwin ]]; then
-  # These artifact fixtures require Apple's plist tools, but no devices.
-  scripts/test-mobile-release-join-gate-harness.sh
-  scripts/test-mobile-ios-release-runner-harness.sh
-fi
-
-python3 - scripts/e2e-umbrel-auth-join-docker.sh <<'PY'
+# shellcheck disable=SC2329 # Invoked through the parallel lane runner.
+run_python_and_shell_contracts() {
+  python3 scripts/test-ios-release-gate-cpu.py
+  scripts/test-release-gate-timing-harness.sh
+  scripts/test-desktop-network-handoff-harness.sh
+  python3 - scripts/e2e-umbrel-auth-join-docker.sh <<'PY'
 import pathlib
 import socket
 import sys
@@ -48,7 +38,7 @@ exec(compile(fixture, "umbrel-login-fixture", "exec"))
 print("Umbrel local login fixture starts without reverse DNS")
 PY
 
-python3 - scripts/release-gate.sh scripts/build-linux-arm64-cli-gate.sh <<'PY'
+  python3 - scripts/release-gate.sh scripts/build-linux-arm64-cli-gate.sh <<'PY'
 import pathlib
 import sys
 
@@ -71,5 +61,39 @@ for required in (
     if required not in arm64:
         raise SystemExit(f"Linux ARM64 CLI receipt lane is missing {required}")
 PY
+}
+
+log_dir="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-release-gate-orchestration.XXXXXX")"
+trap 'release_gate_parallel_cancel_all; rm -rf "$log_dir"' EXIT
+NVPN_RELEASE_GATE_SERIAL="${NVPN_RELEASE_GATE_SERIAL:-0}" release_gate_parallel_init "$log_dir"
+
+lanes=()
+start_lane() {
+  release_gate_parallel_start "$@"
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+}
+
+start_lane "Node orchestration contracts" node --test \
+  scripts/sync-versions.test.mjs \
+  scripts/release-gate-state.test.mjs \
+  scripts/release-gate-hosted.test.mjs \
+  scripts/release-gate-scheduling.test.mjs \
+  scripts/release-build-resources.test.mjs \
+  scripts/linux-underlay-evidence-capture.test.mjs \
+  scripts/windows-manual-join-preparation.test.mjs \
+  scripts/github-release-publication.test.mjs
+start_lane "Python and desktop orchestration contracts" run_python_and_shell_contracts
+start_lane "Release gate parallel harness" scripts/test-release-gate-parallel-harness.sh
+if [[ "$(uname -s)" == Darwin ]]; then
+  # These artifact fixtures require Apple's plist tools, but no devices.
+  start_lane "Mobile release join gate harness" scripts/test-mobile-release-join-gate-harness.sh
+  start_lane "Mobile iOS release runner harness" scripts/test-mobile-ios-release-runner-harness.sh
+fi
+
+status=0
+release_gate_parallel_wait_group "${lanes[@]}" || status="$?"
+trap - EXIT
+rm -rf "$log_dir"
+((status == 0)) || exit "$status"
 
 printf 'release gate orchestration checks passed\n'

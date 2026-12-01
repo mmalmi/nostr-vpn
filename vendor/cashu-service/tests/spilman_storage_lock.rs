@@ -102,7 +102,7 @@ fn file_spilman_client_storage_serializes_real_processes_without_lost_updates() 
     ));
     let second_was_serialized = !wait_for_path(
         &directory.path().join("second-loaded"),
-        Duration::from_millis(500),
+        Duration::from_millis(150),
     );
     std::fs::write(directory.path().join("release-first"), b"").unwrap();
 

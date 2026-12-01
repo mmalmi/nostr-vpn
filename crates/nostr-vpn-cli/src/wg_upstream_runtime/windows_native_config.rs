@@ -268,6 +268,20 @@ fn write_windows_native_wireguard_config(
 
 #[cfg(any(test, target_os = "windows"))]
 fn windows_native_wireguard_config_text(config: &WireGuardExitConfig) -> Result<String> {
+    let field_invalid = |value: &str| value.chars().any(|ch| matches!(ch, '\r' | '\n' | '\0'));
+    if field_invalid(&config.private_key)
+        || field_invalid(&config.address)
+        || field_invalid(&config.address_v6)
+        || field_invalid(&config.peer_public_key)
+        || field_invalid(&config.peer_preshared_key)
+        || field_invalid(&config.endpoint)
+        || config.dns.iter().any(|entry| field_invalid(entry))
+        || config.allowed_ips.iter().any(|entry| field_invalid(entry))
+    {
+        return Err(anyhow!(
+            "refusing native WireGuard config with control characters in field values"
+        ));
+    }
     let config_text = nostr_vpn_core::config::wireguard_exit_config_text(config);
     let rest = config_text
         .strip_prefix("[Interface]\n")

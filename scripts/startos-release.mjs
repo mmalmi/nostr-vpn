@@ -300,13 +300,6 @@ async function buildTarget({ dryRun, outputDir, revision, tag, target }) {
     return outputPath
   }
 
-  inspectStartosReleasePackage({
-    packagePath,
-    arch,
-    revision,
-    tag,
-  })
-
   mkdirSync(outputDir, { recursive: true })
   copyFileSync(packagePath, outputPath)
   inspectStartosReleasePackage({

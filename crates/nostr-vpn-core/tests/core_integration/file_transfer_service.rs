@@ -1,6 +1,5 @@
 //! Exercise the share-extension command boundary with only the background service.
 //! No app runtime or platform keychain participates in delivery.
-#![cfg(unix)]
 use std::{fs, net::UdpSocket, path::PathBuf, sync::Arc, time::Duration};
 
 use nostr_sdk::prelude::{Keys, ToBech32};

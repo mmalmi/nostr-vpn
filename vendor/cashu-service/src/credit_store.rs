@@ -76,7 +76,15 @@ pub enum CreditStoreError {
 
 impl CreditAccountStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, CreditStoreError> {
-        Self::from_connection(Connection::open(path)?)
+        let path = path.as_ref();
+        if crate::private_file::prepare_private_sqlite_file(path).is_err() {
+            return Err(CreditStoreError::Database(rusqlite::Error::InvalidPath(
+                path.to_path_buf(),
+            )));
+        }
+        let store = Self::from_connection(Connection::open(path)?)?;
+        crate::private_file::tighten_private_sqlite_sidecars(path);
+        Ok(store)
     }
 
     pub fn open_in_memory() -> Result<Self, CreditStoreError> {

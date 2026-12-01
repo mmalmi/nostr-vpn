@@ -5,26 +5,6 @@ enum PaidRouteTopUpActivityStatus {
     Pending,
 }
 
-#[cfg(test)]
-fn paid_route_top_up_activity_status(
-    value: &serde_json::Value,
-    quote_id: &str,
-) -> Option<PaidRouteTopUpActivityStatus> {
-    value
-        .get("activity")?
-        .as_array()?
-        .iter()
-        .find(|entry| {
-            json_string(entry, "kind") == "top_up" && json_string(entry, "quote_id") == quote_id
-        })
-        .and_then(|entry| match json_string(entry, "status").as_str() {
-            "complete" => Some(PaidRouteTopUpActivityStatus::Complete),
-            "expired" => Some(PaidRouteTopUpActivityStatus::Expired),
-            "pending" => Some(PaidRouteTopUpActivityStatus::Pending),
-            _ => None,
-        })
-}
-
 fn cashu_top_up_activity_status(
     activity: &[cashu_service::CashuWalletActivityEntry],
     quote_id: &str,

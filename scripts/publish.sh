@@ -43,7 +43,7 @@ for arg in "$@"; do
     esac
 done
 
-DEPENDENCY_CRATES=("nvpn-cdk-spilman" "nvpn-cashu-service")
+DEPENDENCY_CRATES=("nvpn-cdk-spilman" "nvpn-cashu-service" "peer-payments")
 
 TIER_1_CRATES=(
     "nostr-vpn-core"

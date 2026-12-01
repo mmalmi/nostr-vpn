@@ -195,6 +195,7 @@ extension AppManager {
         let provider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !provider.isEmpty else { return }
         guard openingPaidExitLink != provider else { return }
+        pendingPaidExitLinkConfirmed = true
         pendingPaidExitLink = provider
         openPendingPaidExitLink()
     }

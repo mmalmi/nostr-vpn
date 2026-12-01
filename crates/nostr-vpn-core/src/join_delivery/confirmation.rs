@@ -26,16 +26,11 @@ impl PendingJoinConfirmation {
 fn record_pending_join_confirmation(directory: &Path, queued: &QueuedJoinRoster) -> Result<()> {
     let confirmation = PendingJoinConfirmation::from_queued(queued)?;
     let path = confirmation.path(directory);
-    if path.exists() {
+    if fs::symlink_metadata(&path).is_ok() {
         return Ok(());
     }
-    let temporary = path.with_extension(format!(
-        "{}.{}.tmp",
-        std::process::id(),
-        confirmation.event_id
-    ));
-    write_private_file(&temporary, &serde_json::to_vec(&confirmation)?)?;
-    fs::rename(&temporary, &path).with_context(|| format!("failed to save {}", path.display()))
+    write_private_file_preserving_user_owner(&path, &serde_json::to_vec(&confirmation)?)
+        .with_context(|| format!("failed to save {}", path.display()))
 }
 
 /// Return local approvals still lacking a durable application receipt, even
@@ -53,18 +48,22 @@ pub fn pending_join_confirmations(
 }
 
 fn read_pending_confirmations(directory: &Path) -> Vec<(PathBuf, PendingJoinConfirmation)> {
+    if fs::symlink_metadata(directory).is_ok_and(|meta| !meta.file_type().is_dir()) {
+        return Vec::new();
+    }
     let Ok(entries) = fs::read_dir(directory) else {
         return Vec::new();
     };
     entries
         .filter_map(std::result::Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| entry.path())
         .filter(|path| {
             path.extension()
                 .is_some_and(|extension| extension == "pending")
         })
         .filter_map(|path| {
-            let bytes = fs::read(&path).ok()?;
+            let bytes = read_regular_nofollow(&path).ok()?;
             let confirmation = serde_json::from_slice(&bytes).ok()?;
             Some((path, confirmation))
         })
@@ -92,9 +91,5 @@ pub fn complete_join_roster_delivery(path: &Path, queued: &QueuedJoinRoster) -> 
 }
 
 fn remove_confirmation_file(path: &Path) -> Result<()> {
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error).context("failed to consume confirmed join roster"),
-    }
+    remove_regular_file_if_exists(path).context("failed to consume confirmed join roster")
 }

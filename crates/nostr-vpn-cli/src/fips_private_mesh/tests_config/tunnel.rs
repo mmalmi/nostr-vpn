@@ -215,9 +215,9 @@
         assert_eq!(seller.addresses[0].seen_at_ms, Some(123_000));
         assert!(config.route_targets.iter().any(|route| route == "0.0.0.0/0"));
         assert!(config.secure_dns_required());
-        assert_eq!(
-            config.endpoint_hint_ipv4_hosts(),
-            vec!["203.0.113.44".parse::<std::net::Ipv4Addr>().unwrap()]
+        assert!(
+            config.endpoint_hint_ipv4_hosts().is_empty(),
+            "dynamic peer-claimed hints must not install OS underlay bypass routes"
         );
     }
 

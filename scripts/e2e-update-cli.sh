@@ -54,9 +54,16 @@ MANIFEST_URL="$(
 
 cd "$ROOT"
 
+cargo build --quiet -p nvpn --bin nvpn
+TARGET_DIR="$(
+  cargo metadata --no-deps --format-version 1 \
+    | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])'
+)"
+NVPN_BIN="$TARGET_DIR/debug/nvpn"
+
 CHECK_OUTPUT="$(
   NVPN_UPDATE_MANIFEST_URL="$MANIFEST_URL" \
-    cargo run --quiet -p nvpn -- update --check
+    "$NVPN_BIN" update --check
 )"
 if ! grep -Fq "update available:" <<<"$CHECK_OUTPUT"; then
   echo "CLI update e2e failed: update check did not report an available update" >&2
@@ -71,7 +78,7 @@ fi
 
 DOWNLOAD_OUTPUT="$(
   NVPN_UPDATE_MANIFEST_URL="$MANIFEST_URL" \
-    cargo run --quiet -p nvpn -- update --force --download-only --download-dir "$INSTALL_DIR"
+    "$NVPN_BIN" update --force --download-only --download-dir "$INSTALL_DIR"
 )"
 if ! grep -Fq "downloaded $ASSET_NAME" <<<"$DOWNLOAD_OUTPUT"; then
   echo "CLI update e2e failed: download-only did not report the expected asset" >&2
@@ -101,7 +108,7 @@ fi
 set +e
 INSTALL_OUTPUT="$(
   NVPN_UPDATE_MANIFEST_URL="$MANIFEST_URL" \
-    cargo run --quiet -p nvpn -- update --force --path "$INSTALL_PATH" 2>&1
+    "$NVPN_BIN" update --force --path "$INSTALL_PATH" 2>&1
 )"
 INSTALL_STATUS=$?
 set -e

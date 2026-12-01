@@ -60,19 +60,29 @@ impl OrderedListOfAmounts {
         }
 
         let mut remaining = target;
+        let mut total_outputs: usize = 0;
+        const MAX_SPILMAN_OUTPUTS: usize = 10_000;
 
         // Greedy algorithm: use largest amounts first to minimize number of outputs
         // keyset_info.amounts_largest_first is already sorted descending
         for &amount in &keyset_info.amounts_largest_first {
-            if maximum_amount > 0 && amount > maximum_amount {
+            if amount == 0 || (maximum_amount > 0 && amount > maximum_amount) {
                 continue;
             }
-            let mut count = 0;
-            while remaining >= amount {
-                remaining -= amount;
-                count += 1;
-            }
-            if count > 0 {
+            let count_u64 = remaining / amount;
+            if count_u64 > 0 {
+                let count = usize::try_from(count_u64).map_err(|_| {
+                    anyhow::anyhow!("Target {} requires too many outputs for keyset", target)
+                })?;
+                total_outputs = total_outputs.saturating_add(count);
+                if total_outputs > MAX_SPILMAN_OUTPUTS {
+                    anyhow::bail!(
+                        "Target {} exceeds maximum allowed Spilman output count ({})",
+                        target,
+                        MAX_SPILMAN_OUTPUTS
+                    );
+                }
+                remaining %= amount;
                 count_by_amount.insert(amount, count);
             }
         }
@@ -90,7 +100,7 @@ impl OrderedListOfAmounts {
         }
 
         // Build amounts vector by iterating in reverse (largest-first)
-        let mut amounts = Vec::new();
+        let mut amounts = Vec::with_capacity(total_outputs);
         for (&amount, &count) in count_by_amount.iter().rev() {
             for _ in 0..count {
                 amounts.push(amount);
@@ -133,7 +143,8 @@ impl OrderedListOfAmounts {
             return total;
         }
         let num_outputs = self.amounts.len() as u64;
-        let fee = (self.input_fee_ppk * num_outputs).div_ceil(1000);
+        let fee = (u128::from(self.input_fee_ppk) * u128::from(num_outputs)).div_ceil(1000);
+        let fee = u64::try_from(fee).unwrap_or(u64::MAX);
         total.saturating_sub(fee)
     }
 
@@ -182,9 +193,12 @@ impl KeysetInfo {
         input_fee_ppk: u64,
         final_expiry: Option<u64>,
     ) -> Self {
-        // Extract and sort amounts from the keyset (largest first)
-        let mut amounts_largest_first: Vec<u64> =
-            active_keys.iter().map(|(amt, _)| u64::from(*amt)).collect();
+        // Extract and sort positive amounts from the keyset (largest first)
+        let mut amounts_largest_first: Vec<u64> = active_keys
+            .iter()
+            .map(|(amt, _)| u64::from(*amt))
+            .filter(|&amt| amt > 0)
+            .collect();
         amounts_largest_first.sort_unstable_by(|a, b| b.cmp(a)); // Descending order
 
         Self {
@@ -237,13 +251,21 @@ impl KeysetInfo {
             });
         }
 
+        if self.input_fee_ppk >= 1000 {
+            anyhow::bail!(
+                "Keyset input_fee_ppk {} is unsupported (must be < 1000)",
+                self.input_fee_ppk
+            );
+        }
+
         // Start with the target as initial guess and search upward.
         // Convergence is guaranteed: with fee_ppk < 1000, fee per output < 1,
         // and output count grows logarithmically for power-of-2 denominations,
         // so value_after_fees(N) grows faster than fees as N increases.
+        const MAX_INVERSE_ITERATIONS: usize = 100_000;
         let mut nominal = target_balance;
 
-        loop {
+        for _ in 0..MAX_INVERSE_ITERATIONS {
             let actual_balance = self.deterministic_value_after_fees(nominal, maximum_amount)?;
 
             if actual_balance >= target_balance {
@@ -253,8 +275,14 @@ impl KeysetInfo {
                 });
             }
 
-            nominal += 1;
+            nominal = nominal
+                .checked_add(1)
+                .ok_or_else(|| anyhow::anyhow!("Target balance {} overflows u64", target_balance))?;
         }
+        anyhow::bail!(
+            "Failed to converge inverse fee calculation for target balance {}",
+            target_balance
+        )
     }
 }
 
@@ -376,5 +404,28 @@ mod tests {
             assert_eq!(inverse_result.nominal_value, target);
             assert_eq!(inverse_result.actual_balance, target);
         }
+    }
+
+    #[test]
+    fn test_rejects_zero_denomination_and_excessive_fees() {
+        let zero_keyset = mock_keyset_info(vec![0, 1, 2], 0);
+        assert!(!zero_keyset.amounts_largest_first.contains(&0));
+        assert_eq!(
+            OrderedListOfAmounts::from_target(3, 0, &zero_keyset)
+                .unwrap()
+                .nominal_total(),
+            3
+        );
+
+        let excessive_fee = mock_keyset_info(vec![1, 2, 4], 1000);
+        assert!(excessive_fee
+            .inverse_deterministic_value_after_fees(10, 0)
+            .is_err());
+
+        let zero_json = r#"{"keysetId":"009a1f293253e41e","unit":"sat","inputFeePpk":100,"keys":{"0":"02a9acc1e48c25eeeb9289b5031cc57da9fe72f3fe2861d264bdc074209b107ba2"}}"#;
+        assert!(crate::bindings::parse_keyset_info_from_json(zero_json).is_err());
+
+        let high_fee_json = r#"{"keysetId":"009a1f293253e41e","unit":"sat","inputFeePpk":1000,"keys":{"1":"02a9acc1e48c25eeeb9289b5031cc57da9fe72f3fe2861d264bdc074209b107ba2"}}"#;
+        assert!(crate::bindings::parse_keyset_info_from_json(high_fee_json).is_err());
     }
 }

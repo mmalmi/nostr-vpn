@@ -1,4 +1,7 @@
+#[cfg(target_os = "macos")]
+use nostr_vpn_core::macos_file_io as fs;
 use std::collections::HashSet;
+#[cfg(not(target_os = "macos"))]
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -282,6 +285,10 @@ fn finish_join_roster_delivery(
 }
 
 fn consume_join_roster(path: &Path) {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_file()) {
+        return;
+    }
     if let Err(error) = fs::remove_file(path) {
         eprintln!("failed to remove join roster {}: {error}", path.display());
     }

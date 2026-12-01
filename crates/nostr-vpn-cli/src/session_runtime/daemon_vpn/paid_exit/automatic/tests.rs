@@ -93,10 +93,9 @@ fn automatic_selection_uses_signed_seller_endpoint_for_a_routable_probe_session(
     );
     let saved = AppConfig::load(&config_path).expect("saved automatic route config");
     assert_eq!(saved.internet_source, InternetSource::PaidAutomatic);
-    assert_eq!(
-        saved.fips_peer_endpoint_hints(&seller_pubkey),
-        vec![seller_endpoint.clone()],
-        "automatic selection must dial the endpoint from the signed offer"
+    assert!(
+        saved.fips_peer_endpoint_hints(&seller_pubkey).is_empty(),
+        "public offer endpoints must not be persisted as static config bypass hints"
     );
     assert_eq!(
         saved.public_paid_exit_node_pubkey_hex().as_deref(),
@@ -140,17 +139,12 @@ fn automatic_selection_uses_signed_seller_endpoint_for_a_routable_probe_session(
         "the automatic seller connection must activate the exit route"
     );
     assert!(!automatic.payments_allowed(&app, now));
-    // A restarted buyer may already have selected this seller, but still need
-    // to restore its signed endpoint before the tunnel can reconnect.
-    app.set_fips_peer_endpoint_hints(&seller_pubkey, &[])
-        .expect("clear seller endpoint");
-    app.save(&config_path)
-        .expect("save selection without endpoint");
+    // A restarted buyer must recover its existing session and still obtain the
+    // seller's signed endpoint ephemerally when building the tunnel config.
     let mut recovered = PaidExitAutomaticBuyer::default();
-    assert!(
-        reconcile_automatic_paid_exit_selection(&mut recovered, &mut app, &config_path, now + 1,)
-            .expect("recover automatic session")
-    );
+    let _ =
+        reconcile_automatic_paid_exit_selection(&mut recovered, &mut app, &config_path, now + 1)
+            .expect("recover automatic session");
     assert_eq!(
         recovered
             .candidate
@@ -159,11 +153,8 @@ fn automatic_selection_uses_signed_seller_endpoint_for_a_routable_probe_session(
             .session_id,
         session.session.session_id,
     );
-    let saved = AppConfig::load(&config_path).expect("saved recovered endpoint");
-    assert_eq!(
-        saved.fips_peer_endpoint_hints(&seller_pubkey),
-        vec![seller_endpoint]
-    );
+    let saved = AppConfig::load(&config_path).expect("saved recovered config");
+    assert!(saved.fips_peer_endpoint_hints(&seller_pubkey).is_empty());
     assert_eq!(
         load_paid_route_store(&store_path).unwrap().sessions.len(),
         1
@@ -327,6 +318,41 @@ fn automatic_selection_uses_signed_seller_endpoint_for_a_routable_probe_session(
         assert_eq!(after.channels[&key], channel);
     }
     assert_eq!(after.sessions.len(), 2);
+    let final_saved = AppConfig::load(&config_path).expect("final saved config");
+    assert!(final_saved.fips_peer_endpoints.is_empty());
+    let alt_npub = alternative.public_key().to_bech32().expect("alt npub");
+    let final_tunnel = crate::fips_tunnel_config_from_app(crate::FipsTunnelConfigInput {
+        app: &final_saved,
+        config_path: &config_path,
+        network_id: &network_id,
+        iface: "utun-test".to_string(),
+        underlay_interface: None,
+        underlay_interface_mtu: None,
+        own_pubkey: Some(&own_pubkey),
+        recent_peers: None,
+        live_peer_endpoints: &[],
+        ethernet_underlay: None,
+    })
+    .expect("final automatic paid exit tunnel config");
+    let alt_transport_peer = final_tunnel
+        .endpoint_peers
+        .iter()
+        .find(|peer| peer.npub == alt_npub)
+        .expect("selected alternative transport peer");
+    assert!(
+        alt_transport_peer
+            .addresses
+            .iter()
+            .any(|hint| hint.addr == "8.8.8.8:2122" && hint.seen_at_ms.is_some()),
+        "automatic selection must supply the signed offer endpoint ephemerally for dialing"
+    );
+    assert!(
+        alt_transport_peer
+            .addresses
+            .iter()
+            .all(|hint| hint.seen_at_ms.is_some()),
+        "public offer endpoints must remain dynamic and never become static bypass routes"
+    );
     let _ = fs::remove_dir_all(directory);
 }
 

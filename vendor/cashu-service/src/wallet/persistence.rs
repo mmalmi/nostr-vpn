@@ -1,7 +1,7 @@
 use anyhow::{bail, Context, Result};
 use fs2::FileExt;
 use rand::RngCore;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use super::{
@@ -65,12 +65,8 @@ impl CashuWalletSeedStore for FileCashuWalletSeedStore {
 
 pub(crate) fn acquire_wallet_writer_lock(data_dir: &Path) -> Result<File> {
     let lock_path = cashu_wallet_dir(data_dir).join("wallet.lock");
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(&lock_path)
+    let owner_source = cashu_wallet_db_path(data_dir);
+    let lock = crate::private_file::open_private_lock_file(&lock_path, &owner_source)
         .with_context(|| format!("failed to open Cashu wallet lock {}", lock_path.display()))?;
     FileExt::try_lock_exclusive(&lock).map_err(|error| {
         if error.kind() == std::io::ErrorKind::WouldBlock {
@@ -224,7 +220,7 @@ pub fn cashu_wallet_database_exists(data_dir: &Path) -> bool {
 /// while holding the same cross-process lock used by [`CashuWalletService`].
 /// If a move fails, already-moved files are rolled back before returning.
 pub fn preserve_cashu_wallet_database(data_dir: &Path) -> Result<Option<PathBuf>> {
-    fs::create_dir_all(cashu_wallet_dir(data_dir))
+    crate::private_file::ensure_private_dir(&cashu_wallet_dir(data_dir))
         .context("failed to create the Cashu wallet directory")?;
     let _writer_lock = acquire_wallet_writer_lock(data_dir)?;
     let existing: Vec<PathBuf> = cashu_wallet_database_files(data_dir)
@@ -235,10 +231,15 @@ pub fn preserve_cashu_wallet_database(data_dir: &Path) -> Result<Option<PathBuf>
         return Ok(None);
     }
 
-    let recovery_dir = cashu_wallet_dir(data_dir)
-        .join("recovery")
-        .join(uuid::Uuid::new_v4().to_string());
-    fs::create_dir_all(&recovery_dir).with_context(|| {
+    let recovery_root = cashu_wallet_dir(data_dir).join("recovery");
+    crate::private_file::ensure_private_dir(&recovery_root).with_context(|| {
+        format!(
+            "failed to create Cashu wallet recovery root {}",
+            recovery_root.display()
+        )
+    })?;
+    let recovery_dir = recovery_root.join(uuid::Uuid::new_v4().to_string());
+    crate::private_file::ensure_private_dir(&recovery_dir).with_context(|| {
         format!(
             "failed to create Cashu wallet recovery directory {}",
             recovery_dir.display()

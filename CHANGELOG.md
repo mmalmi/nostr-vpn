@@ -2,6 +2,21 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.1.24 - 2026-12-01
+
+### Release notes
+
+- Updated FIPS (`0.4.125`), Nostr Pubsub (`0.1.24` / `fips 0.6.8` / `relay 0.1.16`),
+  and Hashtree (`0.3.3` / updater `0.3.1`) for faster, more resilient mesh
+  routing, relay recovery, and signed update verification.
+- Batched VPN packet processing, improved Android TUN shutdown wakeups, and
+  refreshed macOS endpoint routes after underlay DHCP changes.
+- Brought the Linux desktop app up to macOS and Windows parity, added
+  single-color tray icons on Linux and Windows, and improved Linux local DNS
+  resolver coexistence.
+- Hardened config, daemon control, wallet, updater, and platform file-handling
+  security checks, and updated payment and URL dependencies.
+
 ## 4.1.23 - 2026-11-18
 
 ### Release notes

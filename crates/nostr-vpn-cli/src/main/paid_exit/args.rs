@@ -6,12 +6,6 @@ struct PaidExitArgs {
 
 const DEFAULT_PAID_EXIT_RATING_SCOPE: &str = "vpn.exit";
 const RATING_FACT_KIND: u64 = 7368;
-#[cfg(test)]
-const RATING_FACT_TYPE: &str = "rating";
-#[cfg(test)]
-const RATING_FACT_SCHEMA: &str = "1";
-#[cfg(test)]
-const PAID_EXIT_RATING_EVENT_LOOKUP_LIMIT: usize = 500;
 const PAID_EXIT_OFFER_EVENT_CACHE_LIMIT: usize = 512;
 
 #[derive(Debug, Subcommand)]

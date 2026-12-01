@@ -223,6 +223,12 @@ impl ControlEventStore {
             }
         }
         let paid_offer_window = if u16::from(event.kind) == PAID_EXIT_OFFER_KIND {
+            let created_at = event.created_at.as_secs();
+            if created_at > now_secs.saturating_add(300)
+                || now_secs >= created_at.saturating_add(PAID_ROUTE_OFFER_TTL_SECS)
+            {
+                return false;
+            }
             let Some(state) = paid_offer_state(&event, now_secs) else {
                 return false;
             };
@@ -236,6 +242,16 @@ impl ControlEventStore {
                     .then(|| stored_id.clone())
             }) {
                 self.remove_memory(&stored_id);
+            }
+            if !self.paid_offer_watermarks.contains_key(&state.coordinate)
+                && self.paid_offer_watermarks.len() >= STORE_MAX_EVENTS
+                && let Some(oldest) = self
+                    .paid_offer_watermarks
+                    .iter()
+                    .min_by_key(|(_, stored)| (stored.created_at, stored.id))
+                    .map(|(coordinate, _)| coordinate.clone())
+            {
+                self.paid_offer_watermarks.remove(&oldest);
             }
             self.paid_offer_watermarks
                 .insert(state.coordinate, event.clone());

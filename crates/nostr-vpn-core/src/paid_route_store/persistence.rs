@@ -828,7 +828,9 @@ pub(super) fn seller_channel_open_expiry(
     configured_expiry_secs: u64,
     requested_expires_unix: u64,
 ) -> Result<u64> {
-    let configured = now_unix.saturating_add(configured_expiry_secs.max(1));
+    let configured_secs = configured_expiry_secs.max(1);
+    let configured = now_unix.saturating_add(configured_secs);
+    let min_expiry = now_unix.saturating_add((configured_secs / 4).max(1));
     let expires_at_unix = if requested_expires_unix == 0 {
         configured
     } else {
@@ -836,6 +838,11 @@ pub(super) fn seller_channel_open_expiry(
     };
     if expires_at_unix <= now_unix {
         return Err(anyhow!("paid route channel opening is already expired"));
+    }
+    if expires_at_unix < min_expiry {
+        return Err(anyhow!(
+            "paid route channel expiry is too short for safe settlement"
+        ));
     }
     Ok(expires_at_unix)
 }

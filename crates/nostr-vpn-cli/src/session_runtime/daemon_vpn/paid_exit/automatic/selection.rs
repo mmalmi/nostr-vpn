@@ -163,11 +163,6 @@ pub(crate) fn reconcile_automatic_paid_exit_selection(
     if !PaidExitAutomaticBuyer::enabled(app) {
         return Ok(false);
     }
-    let endpoint_hints = store.offers[&selection.offer_key]
-        .offer
-        .fips_endpoints
-        .clone();
-    app.add_fips_peer_endpoint_hints(&session.seller_npub, &endpoint_hints)?;
     app.select_public_paid_exit_node(&session.seller_npub)?;
     if !PaidExitAutomaticBuyer::enabled(app) {
         return Err(anyhow!(
@@ -207,11 +202,7 @@ pub(super) fn select_automatic_paid_exit_route(
 ) -> Result<bool> {
     let seller_npub = store.buyer_session_seller_npub(session_id)?;
     let seller_pubkey = normalize_nostr_pubkey(&seller_npub)?;
-    let endpoint_hints = store.buyer_session_seller_fips_endpoints(session_id)?;
-    let endpoints_before = app.fips_peer_endpoint_hints(&seller_npub);
-    app.add_fips_peer_endpoint_hints(&seller_npub, &endpoint_hints)?;
-    let changed = endpoints_before != app.fips_peer_endpoint_hints(&seller_npub)
-        || app.public_paid_exit_node_pubkey_hex().as_deref() != Some(seller_pubkey.as_str());
+    let changed = app.public_paid_exit_node_pubkey_hex().as_deref() != Some(seller_pubkey.as_str());
     if changed {
         app.select_public_paid_exit_node(&seller_npub)?;
         if !PaidExitAutomaticBuyer::enabled(app) {

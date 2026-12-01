@@ -220,10 +220,10 @@ impl AppConfig {
     }
 
     pub fn load(path: &Path) -> Result<Self> {
-        let raw = fs::read_to_string(path)
+        let raw = read_config_file_to_string(path)
             .with_context(|| format!("failed to read config {}", path.display()))?;
-        let mut config: AppConfig =
-            toml::from_str(&raw).with_context(|| "failed to parse config TOML")?;
+        let mut config: AppConfig = toml::from_str(&raw)
+            .map_err(|error| anyhow!("failed to parse config TOML: {}", error.message()))?;
         if config.paid_exit.ip_support.ipv6 || !config.paid_exit.ip_support.ipv4 {
             static WARNED: std::sync::Once = std::sync::Once::new();
             WARNED.call_once(|| eprintln!("nvpn: paid exit sellers currently support IPv4 only; ignoring unsupported paid_exit.ip_support settings"));

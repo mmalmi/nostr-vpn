@@ -1,4 +1,3 @@
-#![cfg(feature = "paid-exit")]
 use nostr_sdk::prelude::*;
 use nostr_vpn_core::paid_provider_names::*;
 

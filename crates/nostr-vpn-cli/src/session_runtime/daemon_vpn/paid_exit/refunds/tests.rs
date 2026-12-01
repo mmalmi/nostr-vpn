@@ -376,7 +376,7 @@
         })
         .expect("write paid route fixtures");
 
-        let attempt_timeout = Duration::from_millis(750);
+        let attempt_timeout = Duration::from_millis(250);
         let mut runtime =
             PaidExitBuyerRefundRuntime::with_timings(attempt_timeout, Duration::from_secs(5))
                 .expect("start refund runtime");
@@ -431,7 +431,7 @@
             .expect("reload paid route store");
         let hanging = store.channels.get("a-hanging").expect("hanging channel");
         assert_eq!(hanging.status, PaidRouteLifecycleStatus::Closing);
-        assert!(hanging.error.contains("timed out after 750 ms"));
+        assert!(hanging.error.contains("timed out after 250 ms"));
         assert_eq!(
             store.buyer_mint_failure_retry_at(&mint_url),
             0,
@@ -684,8 +684,8 @@
                     serde_json::json!({"outputs": [], "signatures": []})
                 };
                 paths.push(path);
-                // Each request is healthy; their total exceeds the old whole-work budget.
-                tokio::time::sleep(Duration::from_millis(700)).await;
+                // Each request is healthy; their total exceeds the per-request budget.
+                tokio::time::sleep(Duration::from_millis(70)).await;
                 let body = response.to_string();
                 stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
@@ -702,6 +702,10 @@
             Ok(())
         }).unwrap();
         let mut runtime = PaidExitBuyerRefundRuntime::new().unwrap();
+        assert!(
+            runtime.attempt_timeout > Duration::from_secs(3),
+            "default refund attempt timeout must exceed the old 3-second whole-work budget"
+        );
         let deadline = Instant::now() + Duration::from_secs(12);
         let recovery = loop {
             if let Some(result) = runtime.poll(&config_path, true).unwrap() { break result; }

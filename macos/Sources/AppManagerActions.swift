@@ -37,12 +37,12 @@ extension AppManager {
         if url.scheme?.lowercased() == "nvpn", url.host?.lowercased() == "paid-exit" {
             paidExitChooserRequested = true
             guard openingPaidExitLink != raw else { return }
+            pendingPaidExitLinkConfirmed = false
             pendingPaidExitLink = raw
-            openPendingPaidExitLink()
             return
         }
         if raw.lowercased().hasPrefix("nvpn://join-request") {
-            importJoinRequest(raw)
+            pendingDeepLinkJoinRequest = raw
             return
         }
 
@@ -83,6 +83,7 @@ extension AppManager {
     func openPendingPaidExitLink() {
         guard !actionInFlight, let link = pendingPaidExitLink else { return }
         pendingPaidExitLink = nil
+        pendingPaidExitLinkConfirmed = false
         openingPaidExitLink = link
         dispatch(.setManualPaidExitProvider(provider: link), status: "Opening provider") { [weak self] _ in
             self?.openingPaidExitLink = nil

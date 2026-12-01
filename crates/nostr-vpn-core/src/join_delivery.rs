@@ -1,13 +1,14 @@
+#[cfg(target_os = "macos")]
+use crate::macos_file_io as fs;
+#[cfg(not(target_os = "macos"))]
 use std::fs;
 use std::io::ErrorKind;
-#[cfg(unix)]
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::config::normalize_nostr_pubkey;
+use crate::config::{normalize_nostr_pubkey, write_private_file_preserving_user_owner};
 use crate::fips_control::JoinRosterControl;
 
 include!("join_delivery/confirmation.rs");
@@ -66,26 +67,16 @@ pub fn queue_join_roster(
         .with_context(|| format!("failed to create {}", directory.display()))?;
     let event_id = queued.join_roster.signed_roster.event.id.to_hex();
     let destination = directory.join(format!("{recipient_npub}-{event_id}.json"));
-    if destination.exists() {
+    if fs::symlink_metadata(&destination).is_ok() {
         record_pending_join_confirmation(&directory, &queued)?;
         return Ok(destination);
     }
-    let temporary = directory.join(format!(
-        ".{recipient_npub}-{}-{event_id}.tmp",
-        std::process::id()
-    ));
     let bytes = serde_json::to_vec(&queued).context("failed to encode queued join roster")?;
-    write_private_file(&temporary, &bytes)?;
     // Persist the pending state before the daemon can see and deliver the
     // payload. Otherwise a fast receipt can arrive before its pending marker.
-    if let Err(error) = record_pending_join_confirmation(&directory, &queued) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
-    if let Err(error) = fs::rename(&temporary, &destination) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error).with_context(|| format!("failed to queue {}", destination.display()));
-    }
+    record_pending_join_confirmation(&directory, &queued)?;
+    write_private_file_preserving_user_owner(&destination, &bytes)
+        .with_context(|| format!("failed to queue {}", destination.display()))?;
     Ok(destination)
 }
 
@@ -97,26 +88,16 @@ pub fn record_join_roster_attempt(
     queued.attempts = queued.attempts.saturating_add(1);
     queued.last_attempt_at = attempted_at;
     let bytes = serde_json::to_vec(queued).context("failed to encode queued join roster")?;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("join-roster.json");
-    let temporary = parent.join(format!(
-        ".{file_name}-{}-{}.tmp",
-        std::process::id(),
-        queued.attempts
-    ));
-    write_private_file(&temporary, &bytes)?;
-    if let Err(error) = fs::rename(&temporary, path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error).with_context(|| format!("failed to update {}", path.display()));
-    }
+    write_private_file_preserving_user_owner(path, &bytes)
+        .with_context(|| format!("failed to update {}", path.display()))?;
     Ok(())
 }
 
 pub fn load_join_rosters(config_path: &Path) -> Vec<(PathBuf, QueuedJoinRoster)> {
     let directory = join_roster_outbox_directory(config_path);
+    if fs::symlink_metadata(&directory).is_ok_and(|meta| !meta.file_type().is_dir()) {
+        return Vec::new();
+    }
     let entries = match fs::read_dir(&directory) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Vec::new(),
@@ -139,7 +120,7 @@ pub fn load_join_rosters(config_path: &Path) -> Vec<(PathBuf, QueuedJoinRoster)>
     paths
         .into_iter()
         .filter_map(|path| {
-            match fs::read(&path)
+            match read_regular_nofollow(&path)
                 .with_context(|| format!("failed to read {}", path.display()))
                 .and_then(|bytes| {
                     serde_json::from_slice::<QueuedJoinRoster>(&bytes)
@@ -157,12 +138,12 @@ pub fn load_join_rosters(config_path: &Path) -> Vec<(PathBuf, QueuedJoinRoster)>
                         "discarding unsupported queued join roster {}",
                         path.display()
                     );
-                    let _ = fs::remove_file(path);
+                    let _ = remove_regular_file_if_exists(&path);
                     None
                 }
                 Err(error) => {
                     eprintln!("discarding invalid queued join roster: {error:#}");
-                    let _ = fs::remove_file(path);
+                    let _ = remove_regular_file_if_exists(&path);
                     None
                 }
             }
@@ -170,22 +151,51 @@ pub fn load_join_rosters(config_path: &Path) -> Vec<(PathBuf, QueuedJoinRoster)>
         .collect()
 }
 
-#[cfg(unix)]
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .with_context(|| format!("failed to create {}", path.display()))?;
-    file.write_all(bytes)
-        .with_context(|| format!("failed to write {}", path.display()))
+fn read_regular_nofollow(path: &Path) -> std::io::Result<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    {
+        fs::read(path)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)?;
+        if !file.metadata()?.file_type().is_file() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "expected regular file",
+            ));
+        }
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::read(path)
+    }
 }
 
-#[cfg(not(unix))]
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    fs::write(path, bytes).with_context(|| format!("failed to write {}", path.display()))
+fn remove_regular_file_if_exists(path: &Path) -> std::io::Result<()> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_file() => {}
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]

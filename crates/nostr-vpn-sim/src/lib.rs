@@ -28,7 +28,7 @@ use reputation::{
 const DEFAULT_SEED: u64 = 0x4e56_504e_5055_4253;
 const DEFAULT_HONEST_RATIO_PERCENT: usize = 80;
 const DEFAULT_MALFORMED_PUBSUB_DATAGRAMS_PER_ATTACKER: usize = 8;
-const DELIVERY_POLL_INTERVAL: Duration = Duration::from_millis(50);
+const DELIVERY_POLL_INTERVAL: Duration = Duration::from_millis(15);
 
 static NETWORK_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
@@ -183,7 +183,7 @@ impl SimulationRuntime {
         let (malformed_pubsub_datagrams_attempted, malformed_pubsub_datagrams_sent) =
             self.inject_malformed_pubsub_datagrams().await?;
         let rating_spam_published = self.publish_rating_spam().await?;
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
         let rating_spam_stored_by_honest_nodes =
             self.honest_rating_event_count(honest_node_count).await;
         let received_untrusted_ratings_ignored =
@@ -195,7 +195,7 @@ impl SimulationRuntime {
         let post_attack_honest_deliveries = self
             .wait_for_honest_delivery(&post_attack, honest_node_count)
             .await;
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
 
         let exit_rating_honest_deliveries =
             self.verify_exit_rating_delivery(honest_node_count).await?;

@@ -127,6 +127,62 @@ impl FipsPrivateTunnelConfig {
         self.public_paid_exit_waiting_for_admission = !admitted;
     }
 
+    #[cfg(feature = "paid-exit")]
+    pub(crate) fn add_ephemeral_peer_endpoints(
+        &mut self,
+        peer: &str,
+        endpoints: &[String],
+        seen_at_ms: u64,
+    ) {
+        let Ok(peer_hex) = normalize_nostr_pubkey(peer) else {
+            return;
+        };
+        let npub = normalize_fips_endpoint_npub(&peer_hex);
+        let seen_at_ms = seen_at_ms.max(1);
+        let mut normalized = endpoints
+            .iter()
+            .filter_map(|endpoint| {
+                nostr_vpn_core::config::normalize_fips_peer_endpoint_hint(endpoint)
+            })
+            .collect::<Vec<_>>();
+        normalized.sort();
+        normalized.dedup();
+        normalized.truncate(8);
+        if normalized.is_empty() {
+            return;
+        }
+        let target = if let Some(existing) = self
+            .endpoint_peers
+            .iter_mut()
+            .find(|entry| entry.npub == npub)
+        {
+            existing
+        } else {
+            self.endpoint_peers.push(FipsEndpointPeerTransportConfig {
+                npub: npub.clone(),
+                addresses: Vec::new(),
+                connect_on_start: true,
+                auto_reconnect: false,
+                discovery_fallback_transit: true,
+            });
+            self.endpoint_peers
+                .last_mut()
+                .expect("just pushed endpoint peer")
+        };
+        for addr in normalized {
+            if target.addresses.iter().any(|hint| hint.addr == addr) {
+                continue;
+            }
+            target.addresses.push(FipsPeerAddressHint {
+                priority: dynamic_endpoint_priority(&addr),
+                addr,
+                seen_at_ms: Some(seen_at_ms),
+            });
+        }
+        target.addresses.sort_by(|a, b| a.addr.cmp(&b.addr));
+        target.addresses.dedup_by(|a, b| a.addr == b.addr);
+    }
+
     pub(crate) fn from_app(
         app: &AppConfig,
         network_id: &str,
@@ -757,6 +813,7 @@ impl FipsPrivateTunnelConfig {
             .endpoint_peers
             .iter()
             .flat_map(|peer| peer.addresses.iter())
+            .filter(|hint| hint.seen_at_ms.is_none())
             .filter_map(|hint| endpoint_transport_ipv4_host(&hint.addr))
             .filter(|host| !route_targets_include_ipv4_host(&self.route_targets, *host))
             .collect::<Vec<_>>();

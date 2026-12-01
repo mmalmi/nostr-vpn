@@ -686,7 +686,17 @@ fn windows_nrpt_comment(suffix: &str) -> String {
 
 #[cfg(any(target_os = "windows", test))]
 fn windows_powershell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('\'');
+    for ch in value.chars() {
+        // PowerShell treats ASCII and Unicode curly single quotes as string delimiters.
+        if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            escaped.push(ch);
+        }
+        escaped.push(ch);
+    }
+    escaped.push('\'');
+    escaped
 }
 
 #[cfg(any(target_os = "windows", test))]

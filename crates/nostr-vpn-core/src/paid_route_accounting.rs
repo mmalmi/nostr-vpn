@@ -23,9 +23,15 @@ include!("exit_flow_filter.rs");
 pub struct PaidRouteTrafficAccountant {
     tcp_flows: HashMap<TcpFlowKey, TcpAckState>,
     flow_order: VecDeque<TcpFlowKey>,
-    udp_flows: HashMap<UdpFlowKey, u64>,
+    udp_flows: HashMap<UdpFlowKey, UdpFlowState>,
     udp_flow_order: VecDeque<UdpFlowKey>,
     observation_clock: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct UdpFlowState {
+    last_seen: u64,
+    has_inbound: bool,
 }
 
 impl PaidRouteTrafficAccountant {
@@ -52,11 +58,13 @@ impl PaidRouteTrafficAccountant {
                 if let Some(tcp) = parse_tcp_at(packet, transport) {
                     let key = TcpFlowKey::from_outbound_tcp(&tcp);
                     if tcp.flags & 0x02 != 0 && !tcp.ack {
-                        self.tcp_flow(key).note_buyer_syn(tcp.sequence_number);
+                        self.tcp_flow(key, now)
+                            .note_buyer_syn(tcp.sequence_number, now);
                     }
                     if tcp.ack
                         && let Some(flow) = self.tcp_flows.get_mut(&key)
                     {
+                        flow.last_seen = now;
                         let acked = flow.apply_buyer_ack(tcp.ack_number);
                         delta.billable_bytes = delta.billable_bytes.saturating_add(acked.bytes);
                     }
@@ -93,12 +101,14 @@ impl PaidRouteTrafficAccountant {
                     let key = TcpFlowKey::from_inbound_tcp(&tcp);
                     let syn = tcp.flags & 0x02 != 0;
                     if syn {
-                        self.tcp_flow(key).note_peer_syn(tcp.sequence_number);
+                        self.tcp_flow(key, now)
+                            .note_peer_syn(tcp.sequence_number, now);
                     }
                     if tcp.payload_len > 0 {
-                        self.tcp_flow(key).note_inbound_payload(
+                        self.tcp_flow(key, now).note_inbound_payload(
                             tcp.sequence_number.wrapping_add(u32::from(syn)),
                             tcp.payload_len,
+                            now,
                         );
                     }
                 }
@@ -113,40 +123,115 @@ impl PaidRouteTrafficAccountant {
         self.observation_clock
     }
 
-    fn tcp_flow(&mut self, key: TcpFlowKey) -> &mut TcpAckState {
+    fn tcp_flow(&mut self, key: TcpFlowKey, now: u64) -> &mut TcpAckState {
         if !self.tcp_flows.contains_key(&key) {
-            self.flow_order.push_back(key);
             while self.tcp_flows.len() >= MAX_TRACKED_TCP_FLOWS {
-                let Some(oldest) = self.flow_order.pop_front() else {
+                if !self.evict_one_tcp_flow() {
                     break;
-                };
-                self.tcp_flows.remove(&oldest);
+                }
+            }
+            self.flow_order.push_back(key);
+        }
+        let state = self.tcp_flows.entry(key).or_default();
+        state.last_seen = now;
+        state
+    }
+
+    fn evict_one_tcp_flow(&mut self) -> bool {
+        // Evict idle / fully-billed flows before displacing any flow that still
+        // holds unbilled inbound TCP data (prevents dummy-SYN eviction bypass).
+        let max_scan = self.flow_order.len();
+        for _ in 0..max_scan {
+            let Some(candidate) = self.flow_order.pop_front() else {
+                return false;
+            };
+            match self.tcp_flows.get(&candidate) {
+                None => return true,
+                Some(state) if !state.has_unbilled_inbound() => {
+                    self.tcp_flows.remove(&candidate);
+                    return true;
+                }
+                Some(_) => {
+                    self.flow_order.push_back(candidate);
+                }
             }
         }
-        self.tcp_flows.entry(key).or_default()
+        if let Some(oldest) = self
+            .tcp_flows
+            .iter()
+            .min_by_key(|(_, state)| state.last_seen)
+            .map(|(key, _)| *key)
+        {
+            self.tcp_flows.remove(&oldest);
+            return true;
+        }
+        false
     }
 
     fn note_outbound_udp_flow(&mut self, key: UdpFlowKey, now: u64) {
-        if !self.udp_flows.contains_key(&key) {
-            self.udp_flow_order.push_back(key);
-            while self.udp_flows.len() >= MAX_TRACKED_UDP_FLOWS {
-                let Some(oldest) = self.udp_flow_order.pop_front() else {
-                    break;
-                };
-                self.udp_flows.remove(&oldest);
+        if let Some(state) = self.udp_flows.get_mut(&key) {
+            state.last_seen = now;
+            return;
+        }
+        while self.udp_flows.len() >= MAX_TRACKED_UDP_FLOWS {
+            if !self.evict_one_udp_flow(now) {
+                break;
             }
         }
-        self.udp_flows.insert(key, now);
+        self.udp_flow_order.push_back(key);
+        self.udp_flows.insert(
+            key,
+            UdpFlowState {
+                last_seen: now,
+                has_inbound: false,
+            },
+        );
+    }
+
+    fn evict_one_udp_flow(&mut self, now: u64) -> bool {
+        // Evict expired or outbound-only dummy UDP flows before displacing
+        // active bidirectional UDP/QUIC flows.
+        let max_scan = self.udp_flow_order.len();
+        for _ in 0..max_scan {
+            let Some(candidate) = self.udp_flow_order.pop_front() else {
+                return false;
+            };
+            match self.udp_flows.get(&candidate) {
+                None => return true,
+                Some(state)
+                    if !state.has_inbound
+                        || now.wrapping_sub(state.last_seen) > UDP_FLOW_IDLE_OBSERVATIONS =>
+                {
+                    self.udp_flows.remove(&candidate);
+                    return true;
+                }
+                Some(_) => {
+                    self.udp_flow_order.push_back(candidate);
+                }
+            }
+        }
+        if let Some(oldest) = self
+            .udp_flows
+            .iter()
+            .min_by_key(|(_, state)| state.last_seen)
+            .map(|(key, _)| *key)
+        {
+            self.udp_flows.remove(&oldest);
+            return true;
+        }
+        false
     }
 
     fn inbound_udp_matches_recent_flow(&mut self, key: &UdpFlowKey, now: u64) -> bool {
-        let Some(last_seen) = self.udp_flows.get(key).copied() else {
+        let Some(state) = self.udp_flows.get_mut(key) else {
             return false;
         };
-        if now.wrapping_sub(last_seen) > UDP_FLOW_IDLE_OBSERVATIONS {
+        if now.wrapping_sub(state.last_seen) > UDP_FLOW_IDLE_OBSERVATIONS {
             self.udp_flows.remove(key);
             return false;
         }
+        state.last_seen = now;
+        state.has_inbound = true;
         true
     }
 }
@@ -165,31 +250,55 @@ struct TcpAckState {
     observed_end_seq: Option<u32>,
     billed_ack_seq: Option<u32>,
     pending_packet_ends: VecDeque<u32>,
+    last_seen: u64,
 }
 
 impl TcpAckState {
-    fn note_buyer_syn(&mut self, sequence_number: u32) {
+    fn has_unbilled_inbound(&self) -> bool {
+        let Some(observed_end) = self.observed_end_seq else {
+            return false;
+        };
+        let base = self
+            .billed_ack_seq
+            .or(self.first_observed_seq)
+            .unwrap_or(observed_end);
+        seq_after(observed_end, base)
+    }
+
+    fn note_buyer_syn(&mut self, sequence_number: u32, now: u64) {
+        self.last_seen = now;
         if self.buyer_syn_seq != Some(sequence_number) {
+            // Never let a mid-flow forged bare SYN erase unbilled inbound bytes.
+            if self.has_unbilled_inbound() {
+                return;
+            }
             // A reused address/port tuple has a new sequence space. Carrying
             // its old watermark forward can bill a random ISN gap as gigabytes.
             *self = Self {
                 buyer_syn_seq: Some(sequence_number),
+                last_seen: now,
                 ..Self::default()
             };
         }
     }
 
-    fn note_peer_syn(&mut self, sequence_number: u32) {
+    fn note_peer_syn(&mut self, sequence_number: u32, now: u64) {
+        self.last_seen = now;
         if self.peer_syn_seq != Some(sequence_number) {
+            if self.has_unbilled_inbound() {
+                return;
+            }
             *self = Self {
                 buyer_syn_seq: self.buyer_syn_seq,
                 peer_syn_seq: Some(sequence_number),
+                last_seen: now,
                 ..Self::default()
             };
         }
     }
 
-    fn note_inbound_payload(&mut self, sequence_number: u32, payload_len: usize) {
+    fn note_inbound_payload(&mut self, sequence_number: u32, payload_len: usize, now: u64) {
+        self.last_seen = now;
         let payload_len = payload_len.min(u32::MAX as usize) as u32;
         if payload_len == 0 {
             return;
@@ -499,378 +608,4 @@ fn seq_leq(left: u32, right: u32) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn outbound_udp_is_billable_immediately() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let packet = ipv4_udp_packet(60);
-
-        let delta = accountant.record_outbound_packet(&packet);
-
-        assert_eq!(delta.tx_bytes, 60);
-        assert_eq!(delta.tx_packets, 1);
-        assert_eq!(delta.billable_bytes, 60);
-    }
-
-    #[test]
-    fn unmatched_inbound_udp_is_observed_but_not_billable() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let packet = ipv4_udp_packet_with([198, 51, 100, 1], [10, 8, 0, 2], 53, 12345, 60);
-
-        let delta = accountant.record_inbound_packet(&packet);
-
-        assert_eq!(delta.rx_bytes, 60);
-        assert_eq!(delta.rx_packets, 1);
-        assert_eq!(delta.billable_bytes, 0);
-    }
-
-    #[test]
-    fn inbound_udp_matching_buyer_flow_is_billable() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let outbound = ipv4_udp_packet_with([10, 8, 0, 2], [198, 51, 100, 1], 12345, 53, 60);
-        let inbound = ipv4_udp_packet_with([198, 51, 100, 1], [10, 8, 0, 2], 53, 12345, 84);
-
-        accountant.record_outbound_packet(&outbound);
-        let delta = accountant.record_inbound_packet(&inbound);
-
-        assert_eq!(delta.rx_bytes, 84);
-        assert_eq!(delta.rx_packets, 1);
-        assert_eq!(delta.billable_bytes, 84);
-    }
-
-    #[test]
-    fn inbound_udp_bills_ip_udp_length_not_trailing_buffer_junk() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let outbound = ipv4_udp_packet_with([10, 8, 0, 2], [198, 51, 100, 1], 12345, 53, 60);
-        let mut inbound = ipv4_udp_packet_with([198, 51, 100, 1], [10, 8, 0, 2], 53, 12345, 84);
-        inbound.extend_from_slice(&[0xaa; 32]);
-
-        accountant.record_outbound_packet(&outbound);
-        let delta = accountant.record_inbound_packet(&inbound);
-
-        assert_eq!(delta.rx_bytes, 116);
-        assert_eq!(delta.rx_packets, 1);
-        assert_eq!(delta.billable_bytes, 84);
-    }
-
-    #[test]
-    fn inbound_udp_with_invalid_udp_length_is_not_billable() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let outbound = ipv4_udp_packet_with([10, 8, 0, 2], [198, 51, 100, 1], 12345, 53, 60);
-        let mut inbound = ipv4_udp_packet_with([198, 51, 100, 1], [10, 8, 0, 2], 53, 12345, 60);
-        inbound[24..26].copy_from_slice(&41u16.to_be_bytes());
-
-        accountant.record_outbound_packet(&outbound);
-        let delta = accountant.record_inbound_packet(&inbound);
-
-        assert_eq!(delta.rx_bytes, 60);
-        assert_eq!(delta.rx_packets, 1);
-        assert_eq!(delta.billable_bytes, 0);
-    }
-
-    #[test]
-    fn inbound_tcp_data_is_billable_only_after_buyer_ack() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let inbound = ipv4_tcp_packet(TcpPacketSpec {
-            src: [203, 0, 113, 10],
-            dst: [10, 8, 0, 2],
-            src_port: 443,
-            dst_port: 55_000,
-            seq: 10_000,
-            ack: 1,
-            flags: 0x18,
-            payload_len: 1200,
-        });
-        let outbound_ack = ipv4_tcp_packet(TcpPacketSpec {
-            src: [10, 8, 0, 2],
-            dst: [203, 0, 113, 10],
-            src_port: 55_000,
-            dst_port: 443,
-            seq: 1,
-            ack: 11_200,
-            flags: 0x10,
-            payload_len: 0,
-        });
-
-        let inbound_delta = accountant.record_inbound_packet(&inbound);
-        assert_eq!(inbound_delta.rx_bytes, inbound.len() as u64);
-        assert_eq!(inbound_delta.billable_bytes, 0);
-
-        let outbound_delta = accountant.record_outbound_packet(&outbound_ack);
-        assert_eq!(
-            outbound_delta.billable_bytes,
-            outbound_ack.len() as u64 + 1200
-        );
-    }
-
-    #[test]
-    fn retransmitted_inbound_tcp_data_is_not_double_billed() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let inbound = ipv4_tcp_packet(TcpPacketSpec {
-            src: [203, 0, 113, 10],
-            dst: [10, 8, 0, 2],
-            src_port: 443,
-            dst_port: 55_000,
-            seq: 10_000,
-            ack: 1,
-            flags: 0x18,
-            payload_len: 1000,
-        });
-        let outbound_ack = ipv4_tcp_packet(TcpPacketSpec {
-            src: [10, 8, 0, 2],
-            dst: [203, 0, 113, 10],
-            src_port: 55_000,
-            dst_port: 443,
-            seq: 1,
-            ack: 11_000,
-            flags: 0x10,
-            payload_len: 0,
-        });
-
-        accountant.record_inbound_packet(&inbound);
-        accountant.record_inbound_packet(&inbound);
-        let first_ack = accountant.record_outbound_packet(&outbound_ack);
-        let duplicate_ack = accountant.record_outbound_packet(&outbound_ack);
-
-        assert_eq!(first_ack.billable_bytes, outbound_ack.len() as u64 + 1000);
-        assert_eq!(duplicate_ack.billable_bytes, outbound_ack.len() as u64);
-    }
-
-    #[test]
-    fn reused_tcp_ports_never_bill_sequence_number_gaps_as_traffic() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        for (index, server_seq) in [10_000u32, 1_000_000_000, 50, u32::MAX - 500, 9_000]
-            .into_iter()
-            .enumerate()
-        {
-            let syn = TcpPacketSpec {
-                src: [10, 8, 0, 2],
-                dst: [203, 0, 113, 10],
-                src_port: 55_000,
-                dst_port: 443,
-                seq: 1 + index as u32,
-                ack: 0,
-                flags: 0x02,
-                payload_len: 0,
-            };
-            // Also cover a missed client SYN: the server SYN/ACK alone must
-            // distinguish a new connection from the previous use of this tuple.
-            if index % 2 == 0 {
-                accountant.record_outbound_packet(&ipv4_tcp_packet(syn));
-            }
-            let syn_ack = TcpPacketSpec {
-                src: syn.dst,
-                dst: syn.src,
-                src_port: syn.dst_port,
-                dst_port: syn.src_port,
-                seq: server_seq,
-                ack: syn.seq + 1,
-                flags: 0x12,
-                payload_len: 0,
-            };
-            accountant.record_inbound_packet(&ipv4_tcp_packet(syn_ack));
-            let data = ipv4_tcp_packet(TcpPacketSpec {
-                seq: server_seq.wrapping_add(1),
-                flags: 0x18,
-                payload_len: 1000,
-                ..syn_ack
-            });
-            accountant.record_inbound_packet(&data);
-            let ack = ipv4_tcp_packet(TcpPacketSpec {
-                seq: syn.seq + 1,
-                ack: server_seq.wrapping_add(1001),
-                flags: 0x10,
-                ..syn
-            });
-            assert_eq!(
-                accountant.record_outbound_packet(&ack).billable_bytes,
-                ack.len() as u64 + 1000,
-                "only payload from this connection is billable"
-            );
-            // A retransmitted handshake must not erase the paid watermark.
-            accountant.record_inbound_packet(&ipv4_tcp_packet(syn_ack));
-            accountant.record_inbound_packet(&data);
-            assert_eq!(
-                accountant.record_outbound_packet(&ack).billable_bytes,
-                ack.len() as u64
-            );
-        }
-    }
-
-    #[test]
-    fn ipv6_tcp_ack_progress_is_counted() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let inbound = ipv6_tcp_packet(TcpPacketSpecV6 {
-            src: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-            dst: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
-            src_port: 443,
-            dst_port: 55_000,
-            seq: 500,
-            ack: 1,
-            flags: 0x18,
-            payload_len: 512,
-        });
-        let outbound_ack = ipv6_tcp_packet(TcpPacketSpecV6 {
-            src: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2],
-            dst: [0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
-            src_port: 55_000,
-            dst_port: 443,
-            seq: 1,
-            ack: 1012,
-            flags: 0x10,
-            payload_len: 0,
-        });
-
-        accountant.record_inbound_packet(&inbound);
-        let delta = accountant.record_outbound_packet(&outbound_ack);
-
-        assert_eq!(delta.billable_bytes, outbound_ack.len() as u64 + 512);
-    }
-
-    #[test]
-    fn accounting_overhead_smoke() {
-        let mut accountant = PaidRouteTrafficAccountant::default();
-        let inbound = ipv4_tcp_packet(TcpPacketSpec {
-            src: [203, 0, 113, 10],
-            dst: [10, 8, 0, 2],
-            src_port: 443,
-            dst_port: 55_000,
-            seq: 10_000,
-            ack: 1,
-            flags: 0x18,
-            payload_len: 1200,
-        });
-        let outbound = ipv4_tcp_packet(TcpPacketSpec {
-            src: [10, 8, 0, 2],
-            dst: [203, 0, 113, 10],
-            src_port: 55_000,
-            dst_port: 443,
-            seq: 1,
-            ack: 11_200,
-            flags: 0x10,
-            payload_len: 0,
-        });
-        let start = std::time::Instant::now();
-        let iterations = 200_000u32;
-        for _ in 0..iterations {
-            accountant.record_inbound_packet(&inbound);
-            accountant.record_outbound_packet(&outbound);
-        }
-        let elapsed = start.elapsed();
-        eprintln!(
-            "paid-route accounting smoke: {} packet observations in {:?} ({:.1} ns/packet)",
-            iterations * 2,
-            elapsed,
-            elapsed.as_nanos() as f64 / f64::from(iterations * 2)
-        );
-    }
-
-    #[derive(Clone, Copy)]
-    struct TcpPacketSpec {
-        src: [u8; 4],
-        dst: [u8; 4],
-        src_port: u16,
-        dst_port: u16,
-        seq: u32,
-        ack: u32,
-        flags: u8,
-        payload_len: usize,
-    }
-
-    #[derive(Clone, Copy)]
-    struct TcpPacketSpecV6 {
-        src: [u8; 16],
-        dst: [u8; 16],
-        src_port: u16,
-        dst_port: u16,
-        seq: u32,
-        ack: u32,
-        flags: u8,
-        payload_len: usize,
-    }
-
-    fn ipv4_udp_packet(total_len: usize) -> Vec<u8> {
-        ipv4_udp_packet_with([10, 8, 0, 2], [198, 51, 100, 1], 12345, 53, total_len)
-    }
-
-    fn ipv4_udp_packet_with(
-        src: [u8; 4],
-        dst: [u8; 4],
-        src_port: u16,
-        dst_port: u16,
-        total_len: usize,
-    ) -> Vec<u8> {
-        let total_len = total_len.max(28);
-        let mut packet = vec![0u8; total_len];
-        packet[0] = 0x45;
-        packet[2..4].copy_from_slice(&(total_len as u16).to_be_bytes());
-        packet[8] = 64;
-        packet[9] = IPPROTO_UDP;
-        packet[12..16].copy_from_slice(&src);
-        packet[16..20].copy_from_slice(&dst);
-        packet[20..22].copy_from_slice(&src_port.to_be_bytes());
-        packet[22..24].copy_from_slice(&dst_port.to_be_bytes());
-        packet[24..26].copy_from_slice(&((total_len - 20) as u16).to_be_bytes());
-        packet
-    }
-
-    fn ipv4_tcp_packet(spec: TcpPacketSpec) -> Vec<u8> {
-        let total_len = 40 + spec.payload_len;
-        let mut packet = vec![0u8; total_len];
-        packet[0] = 0x45;
-        packet[2..4].copy_from_slice(&(total_len as u16).to_be_bytes());
-        packet[8] = 64;
-        packet[9] = IPPROTO_TCP;
-        packet[12..16].copy_from_slice(&spec.src);
-        packet[16..20].copy_from_slice(&spec.dst);
-        fill_tcp_header(
-            &mut packet[20..],
-            spec.src_port,
-            spec.dst_port,
-            spec.seq,
-            spec.ack,
-            spec.flags,
-        );
-        packet
-    }
-
-    fn ipv6_tcp_packet(spec: TcpPacketSpecV6) -> Vec<u8> {
-        let payload_len = 20 + spec.payload_len;
-        let total_len = 40 + payload_len;
-        let mut packet = vec![0u8; total_len];
-        packet[0] = 0x60;
-        packet[4..6].copy_from_slice(&(payload_len as u16).to_be_bytes());
-        packet[6] = IPPROTO_TCP;
-        packet[7] = 64;
-        packet[8..24].copy_from_slice(&spec.src);
-        packet[24..40].copy_from_slice(&spec.dst);
-        fill_tcp_header(
-            &mut packet[40..],
-            spec.src_port,
-            spec.dst_port,
-            spec.seq,
-            spec.ack,
-            spec.flags,
-        );
-        packet
-    }
-
-    fn fill_tcp_header(
-        tcp: &mut [u8],
-        src_port: u16,
-        dst_port: u16,
-        seq: u32,
-        ack: u32,
-        flags: u8,
-    ) {
-        tcp[0..2].copy_from_slice(&src_port.to_be_bytes());
-        tcp[2..4].copy_from_slice(&dst_port.to_be_bytes());
-        tcp[4..8].copy_from_slice(&seq.to_be_bytes());
-        tcp[8..12].copy_from_slice(&ack.to_be_bytes());
-        tcp[12] = 5 << 4;
-        tcp[13] = flags;
-        tcp[14..16].copy_from_slice(&65535u16.to_be_bytes());
-    }
-}
+mod tests;

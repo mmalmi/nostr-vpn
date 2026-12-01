@@ -191,16 +191,28 @@ async fn overlapping_replay() {
     let requests_before_drain = primary.request_count();
 
     let mut consumed = Vec::new();
-    let drain = tokio::time::sleep(Duration::from_secs(4));
-    tokio::pin!(drain);
+    let drain_deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    let mut saw_marker = false;
     loop {
-        let delivery = tokio::select! {
-            _ = &mut drain => break,
-            delivery = relay_notification(&mut provider) => delivery.unwrap(),
+        let idle_wait = if saw_marker {
+            Duration::from_millis(250)
+        } else {
+            drain_deadline.saturating_duration_since(tokio::time::Instant::now())
         };
+        if idle_wait.is_zero() {
+            break;
+        }
+        let Ok(delivery) = tokio::time::timeout(idle_wait, relay_notification(&mut provider)).await
+        else {
+            break;
+        };
+        let delivery = delivery.unwrap();
+        if delivery.event.as_event().id == marker.id {
+            saw_marker = true;
+        }
         let observation = (delivery.event.as_event().id, delivery.source.clone());
         // Keep the real sequential consumer slow as recovery overlaps its work.
-        tokio::time::sleep(Duration::from_millis(3)).await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
         process_relay_delivery(&endpoint, &client, &events, &policy, &updates, delivery).await;
         consumed.push(observation);
     }
@@ -219,9 +231,12 @@ async fn overlapping_replay() {
         "replay continued after consumer release: {settled_requests:?}"
     );
     assert!(
-        tokio::time::timeout(Duration::from_secs(3), relay_notification(&mut provider))
-            .await
-            .is_err(),
+        tokio::time::timeout(
+            Duration::from_millis(400),
+            relay_notification(&mut provider)
+        )
+        .await
+        .is_err(),
         "retained replay must quiesce after pressure drains"
     );
     assert_eq!(

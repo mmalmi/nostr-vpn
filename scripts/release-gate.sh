@@ -7,6 +7,8 @@ export PYTHONDONTWRITEBYTECODE=1
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE_IOS_APP_READY=0
 MOBILE_ANDROID_APP_READY=0
+MOBILE_WG_EXIT_IMAGE_READY=0
+PRODUCTION_IOS_IDLE_CPU_VERIFIED=0
 cd "$ROOT_DIR"
 
 source "$ROOT_DIR/scripts/release_common.sh"
@@ -309,29 +311,27 @@ run_local_fips_regression_tests() {
 
   (
     cd "$release_fips_path"
-    local_test() {
-      local filter="$1"
-      shift
-      release_gate_cargo_test_filter nvpn-fips-core "$filter" cargo test -p nvpn-fips-core "$@"
-    }
-    local filter
-    for filter in \
-      overlay_adverts \
-      update_peers \
-      test_reply_learned_moves_configured_static_direct_peer_when_session_degraded \
-      traversal_path_liveness_keeps_mobile_safe_floor \
-      poll_nostr_discovery_configured_only_drops_nonconfigured_handoff \
-      fresh_control_with_unreturned_endpoint_data_keeps_direct_without_fallback_peer \
+    local -a substring_filters=(
+      overlay_adverts
+      update_peers
+      test_reply_learned_moves_configured_static_direct_peer_when_session_degraded
+      traversal_path_liveness_keeps_mobile_safe_floor
+      poll_nostr_discovery_configured_only_drops_nonconfigured_handoff
+      fresh_control_with_unreturned_endpoint_data_keeps_direct_without_fallback_peer
       outbound_fmp_send_does_not_refresh_direct_path_liveness
-    do
-      local_test "$filter" "$filter" -- --nocapture || return 1
-    done
-    local_test initiate_reply_learned_keeps_configured_transit_inside_fanout_budget \
+    )
+    local substring_csv
+    substring_csv="$(IFS=,; printf '%s' "${substring_filters[*]}")"
+    release_gate_cargo_test_filter nvpn-fips-core "$substring_csv" \
+      cargo test -p nvpn-fips-core -- --nocapture "${substring_filters[@]}" \
+      || return 1
+
+    release_gate_cargo_test_filter nvpn-fips-core \
+      "initiate_reply_learned_keeps_configured_transit_inside_fanout_budget,forward_reply_learned_keeps_configured_transit_inside_fanout_budget" \
+      cargo test -p nvpn-fips-core -- --exact --nocapture \
       proto::lookup::tests::initiate_reply_learned_keeps_configured_transit_inside_fanout_budget \
-      -- --exact --nocapture || return 1
-    local_test forward_reply_learned_keeps_configured_transit_inside_fanout_budget \
       proto::lookup::tests::forward_reply_learned_keeps_configured_transit_inside_fanout_budget \
-      -- --exact --nocapture || return 1
+      || return 1
   )
 }
 
@@ -367,32 +367,38 @@ release_cargo() {
 release_gate_cargo_test_filter() (
   set -o pipefail
   local package="$1"
-  local filter="$2"
+  local filters_csv="$2"
   shift 2
-  local output
+  local output filter
+  local -a filters=()
+  IFS=, read -r -a filters <<<"$filters_csv"
   output="$(mktemp "${TMPDIR:-/tmp}/nvpn-release-gate-test.XXXXXX")"
   if ! "$@" 2>&1 | tee "$output"; then
     rm -f "$output"
     return 1
   fi
-  if ! awk -v filter="$filter" '
-      $1 == "test" && index($0, filter) > 0 && $NF == "ok" { found = 1 }
-      END { exit(found ? 0 : 1) }
-    ' "$output"
-  then
-    printf 'Release gate test selector matched no passing test: %s (%s)\n' \
-      "$filter" "$package" >&2
-    rm -f "$output"
-    return 1
-  fi
+  for filter in "${filters[@]}"; do
+    if ! awk -v filter="$filter" '
+        $1 == "test" && index($0, filter) > 0 && $NF == "ok" { found = 1 }
+        END { exit(found ? 0 : 1) }
+      ' "$output"
+    then
+      printf 'Release gate test selector matched no passing test: %s (%s)\n' \
+        "$filter" "$package" >&2
+      rm -f "$output"
+      return 1
+    fi
+  done
   rm -f "$output"
 )
 
 release_cargo_test_filter() {
   local package="$1"
-  local filter="$2"
-  release_gate_cargo_test_filter "$package" "$filter" \
-    release_cargo test "${release_cargo_lock_args[@]}" -p "$package" "$filter"
+  shift
+  local filters_csv
+  filters_csv="$(IFS=,; printf '%s' "$*")"
+  release_gate_cargo_test_filter "$package" "$filters_csv" \
+    release_cargo test "${release_cargo_lock_args[@]}" -p "$package" -- --test-threads=1 "$@"
 }
 
 run_release_gate_candidate_preflight() {
@@ -406,6 +412,7 @@ run_release_gate_candidate_preflight() {
   # after an exact-candidate VM build or physical-device run has started.
   if bool_is_true "${NVPN_RELEASE_GATE_REQUIRE_COMPLETE:-0}"; then
     verify_production_ios_idle_cpu
+    PRODUCTION_IOS_IDLE_CPU_VERIFIED=1
   fi
   ./scripts/test-release-gate-orchestration.sh
   # StartOS package errors must fail before compiling or preparing native apps.
@@ -479,7 +486,6 @@ run_release_gate_static_preflight() {
   if [[ "$(uname -s)" == "Darwin" ]]; then
     ./scripts/test-ios-generated-project.sh
     ./scripts/test-ios-rust-build-workspace.sh
-    ./scripts/test-ios-qr-image-import-launch-environment.sh
     ./scripts/test-ios-file-share-storage.sh
     NVPN_IOS_RUST_PROFILE=release ./tools/run-ios xcframework
     ./scripts/test-ios-appstore-policy.sh
@@ -497,10 +503,11 @@ run_rust_validation_lane() {
 
 run_rust_regression_checks() {
   run_local_fips_regression_tests
-  # This fixture contains a strict end-to-end latency assertion. Keep it out of
-  # the workspace suite while the cold Docker image may be compiling, then run
-  # and measure it once after joining that build below.
-  release_cargo test "${release_cargo_lock_args[@]}" --workspace -- \
+  # Run non-mobile workspace crates in parallel, while keeping nostr-vpn-app-core
+  # serialized and excluding its latency-sensitive WebSocket join fixtures while
+  # cold Docker builds compete for CPU.
+  release_cargo test "${release_cargo_lock_args[@]}" --workspace --exclude nostr-vpn-app-core
+  release_cargo test "${release_cargo_lock_args[@]}" -p nostr-vpn-app-core -- \
     --test-threads=1 \
     --skip websocket_seed_router_routes_new_recipient_without_preconverged_roster_peer \
     --skip two_websocket_seed_routers_route_new_recipient_without_preconverged_roster_peer \
@@ -511,10 +518,10 @@ run_rust_regression_checks() {
     --skip desktop_mobile_manual_join_desktop_admin_to_mobile_joiner \
     --skip desktop_mobile_manual_join_mobile_admin_to_desktop_joiner
   # Cross the desktop-daemon/mobile-tunnel boundary with each side acting as
-  # admin once. These two were excluded from the workspace invocation above;
-  # every other untimed Rust regression has already run there exactly once.
-  release_cargo_test_filter nostr-vpn-app-core desktop_mobile_manual_join_desktop_admin_to_mobile_joiner
-  release_cargo_test_filter nostr-vpn-app-core desktop_mobile_manual_join_mobile_admin_to_desktop_joiner
+  # admin once in one Cargo invocation.
+  release_cargo_test_filter nostr-vpn-app-core \
+    desktop_mobile_manual_join_desktop_admin_to_mobile_joiner \
+    desktop_mobile_manual_join_mobile_admin_to_desktop_joiner
 }
 
 run_host_validation_lane() {
@@ -1644,7 +1651,10 @@ JS
 
 run_mobile_idle_cpu_gates() {
   if [[ -n "${NVPN_IOS_PRODUCTION_IDLE_CPU_RECEIPT:-}" ]]; then
-    verify_production_ios_idle_cpu || return
+    if [[ "${PRODUCTION_IOS_IDLE_CPU_VERIFIED:-0}" != "1" ]]; then
+      verify_production_ios_idle_cpu || return
+      PRODUCTION_IOS_IDLE_CPU_VERIFIED=1
+    fi
     MOBILE_IOS_APP_READY=1
     return
   fi
@@ -1744,13 +1754,14 @@ run_mobile_wireguard_exit_gates() {
   mkdir -p "$android_artifact_dir" "$ios_artifact_dir"
 
   local image="${NVPN_MOBILE_WG_EXIT_IMAGE:-nostr-vpn-mobile-wireguard-exit-e2e}"
-  local image_ready=0
-  if [[ "$remote_native" -eq 0 ]]; then
+  local image_ready="${MOBILE_WG_EXIT_IMAGE_READY:-0}"
+  if [[ "$remote_native" -eq 0 && "$image_ready" -eq 0 ]]; then
     docker build -q \
       -f "$ROOT_DIR/Dockerfile.mobile-wireguard-exit-e2e" \
       -t "$image" \
       "$ROOT_DIR" >/dev/null
     image_ready=1
+    MOBILE_WG_EXIT_IMAGE_READY=1
   fi
 
   local port_base="$((53000 + $$ % 1000 * 2))"
@@ -1899,13 +1910,14 @@ run_mobile_underlay_change_gates() {
   mkdir -p "$android_artifact_dir" "$ios_artifact_dir"
 
   local image="${NVPN_MOBILE_WG_EXIT_IMAGE:-nostr-vpn-mobile-wireguard-exit-e2e}"
-  local image_ready=0
-  if [[ "$remote_native" -eq 0 ]]; then
+  local image_ready="${MOBILE_WG_EXIT_IMAGE_READY:-0}"
+  if [[ "$remote_native" -eq 0 && "$image_ready" -eq 0 ]]; then
     docker build -q \
       -f "$ROOT_DIR/Dockerfile.mobile-wireguard-exit-e2e" \
       -t "$image" \
       "$ROOT_DIR" >/dev/null
     image_ready=1
+    MOBILE_WG_EXIT_IMAGE_READY=1
   fi
   local port_base="$((55000 + $$ % 500 * 2))"
 
@@ -2031,6 +2043,26 @@ run_android_legacy_replacement_gate() {
   MOBILE_ANDROID_APP_READY=1
 }
 
+mobile_join_retained_ios_runner_env() {
+  MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV=()
+  local wg_ios_artifacts="$RELEASE_GATE_PARALLEL_LOG_DIR/mobile-network/ios-wireguard-dns-artifacts"
+  if [[ -z "${NVPN_MOBILE_IOS_INSTALLED_RUNNER_RECEIPT:-}" \
+    && -f "$wg_ios_artifacts/installed-runner-receipt.json" ]]
+  then
+    local wg_ios_derived_data="${NVPN_MOBILE_IOS_RELEASE_DERIVED_DATA:-$ROOT_DIR/ios/.build/ReleaseNetworkDerivedData}"
+    local wg_ios_xctestrun
+    if wg_ios_xctestrun="$(select_generated_ios_release_xctestrun_for_gate \
+      "$wg_ios_derived_data/Build/Products" "Mobile join iOS runner reuse" 2>/dev/null)"
+    then
+      MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV=(
+        NVPN_MOBILE_IOS_RELEASE_DERIVED_DATA="$wg_ios_derived_data"
+        NVPN_MOBILE_IOS_RELEASE_XCTESTRUN="$wg_ios_xctestrun"
+        NVPN_MOBILE_IOS_INSTALLED_RUNNER_RECEIPT="$wg_ios_artifacts/installed-runner-receipt.json"
+      )
+    fi
+  fi
+}
+
 run_mobile_join_e2e_gate() {
   local mode="${NVPN_RELEASE_GATE_MOBILE_JOIN_E2E:-required}"
   case "$mode" in
@@ -2098,10 +2130,13 @@ run_mobile_join_e2e_gate() {
     export NVPN_EXPECTED_ANDROID_DEVICE_MODEL
   fi
 
+  mobile_join_retained_ios_runner_env
+
   release_gate_run_with_timeout \
     "Build signed Release mobile join artifacts" \
     "$MOBILE_JOIN_E2E_TIMEOUT_SECS" \
     env \
+    ${MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV[@]+"${MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV[@]}"} \
     NVPN_RELEASE_JOIN_BUILD_ONLY=1 \
     NVPN_RELEASE_JOIN_DESKTOP_MOBILE=0 \
     NVPN_RELEASE_JOIN_REUSE_ARTIFACTS=0 \
@@ -2281,7 +2316,8 @@ ensure_release_gate_docker_prerequisites() {
     echo "Docker is required by the release gate." >&2
     return 1
   }
-  release_gate_run_with_timeout "Docker daemon readiness" 15 docker info >/dev/null || {
+  local docker_info_timeout="${NVPN_RELEASE_GATE_DOCKER_INFO_TIMEOUT_SECS:-15}"
+  release_gate_run_with_timeout "Docker daemon readiness" "$docker_info_timeout" docker info >/dev/null || {
     echo "The Docker daemon is unavailable." >&2
     return 1
   }
@@ -2378,20 +2414,18 @@ run_mobile_qr_join_latency_gate() {
     return 0
   fi
   # These real local-WebSocket tests use timing ceilings and intentionally
-  # interrupt/restart a tunnel. Run them together only after build contention
-  # has ended so their delivery and durable-retry measurements remain useful.
-  release_cargo_test_filter nostr-vpn-app-core \
+  # interrupt/restart a tunnel. Run them together in one Cargo invocation after
+  # build contention has ended so their delivery and durable-retry measurements
+  # remain useful without paying six separate Cargo startups.
+  local -a join_tests=(
     websocket_seed_router_routes_new_recipient_without_preconverged_roster_peer
-  release_cargo_test_filter nostr-vpn-app-core \
     two_websocket_seed_routers_route_new_recipient_without_preconverged_roster_peer
-  release_cargo_test_filter nostr-vpn-app-core \
     websocket_seed_router_retries_durable_join_receipt_after_first_route_failure
-  release_cargo_test_filter nostr-vpn-app-core \
     websocket_seed_router_delivers_durable_join_receipt_after_tunnel_restart
-  release_cargo_test_filter nostr-vpn-app-core \
     desktop_mobile_manual_join_desktop_admin_via_websocket_seed
-  release_cargo_test_filter nostr-vpn-app-core \
     desktop_mobile_manual_join_mobile_admin_via_websocket_seed
+  )
+  release_cargo_test_filter nostr-vpn-app-core "${join_tests[@]}"
 }
 
 run_local_fips_transit_gate() {
@@ -2450,6 +2484,22 @@ run_docker_isolated_functional_gates() {
   # starting either reader so a fresh runner cannot race the Umbrel setup.
   pnpm --dir "$ROOT_DIR/web/control-panel" install --frozen-lockfile
   pnpm --dir "$ROOT_DIR/web/control-panel" exec playwright install chromium
+
+  # Pre-build the shared manual-join fixture once before launching parallel
+  # browser lanes so they never contend on Cargo's target lock.
+  if [[ -f "$ROOT_DIR/Cargo.toml" && -z "${NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN:-}" ]]; then
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
+      release_cargo build "${release_cargo_lock_args[@]}" --quiet \
+        --manifest-path "$ROOT_DIR/Cargo.toml" \
+        -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
+    local fixture_target_dir
+    fixture_target_dir="$(
+      CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
+        release_cargo metadata --manifest-path "$ROOT_DIR/Cargo.toml" --no-deps --format-version 1 \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
+    )"
+    export NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN="$fixture_target_dir/debug/examples/desktop_manual_join_e2e_fixture"
+  fi
 
   local lanes=()
   release_gate_parallel_start "Docker NAT-safe MTU" \

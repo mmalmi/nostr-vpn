@@ -123,6 +123,7 @@ if (args[1] === 'view') {
   }))
   fs.appendFileSync(path.join(process.cwd(), 'mutations.log'), args[1] + '\\n')
 } else if (args[1] === 'download') {
+  fs.appendFileSync(path.join(process.cwd(), 'downloads.log'), args[2] + '\\n')
   fs.copyFileSync(${JSON.stringify(join(stageDir, asset.path))}, path.join(option('--dir'), ${JSON.stringify(name)}))
   const drift = path.join(process.cwd(), 'download-drift.json')
   if (fs.existsSync(drift)) fs.copyFileSync(drift, path.join(process.cwd(), 'refs.json'))
@@ -156,6 +157,7 @@ if (args[1] === 'view') {
     duringMutation = () => {}
     setRefs()
     assert.deepEqual(publish(), { created: true, verified: true })
+    assert.equal(readFileSync(join(root, 'downloads.log'), 'utf8').trim().split('\n').length, 1)
     const expected = `[Linux](https://github.com/example/nvpn/releases/download/${tag}/nvpn%20linux.tar.gz)\n`
     const remote = JSON.parse(readFileSync(join(root, 'remote.json'), 'utf8'))
     assert.equal(remote.body, expected)

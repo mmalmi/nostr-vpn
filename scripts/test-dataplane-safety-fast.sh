@@ -162,30 +162,21 @@ fips_cargo_test() {
 run_harnesses() {
   local scripts=(
     scripts/bench-userspace-wg-host-pair.sh
-    scripts/build-e2e-docker-base-images.sh
-    scripts/compare-docker-benchmarks.sh
     scripts/compare-host-pair-benchmarks.sh
     scripts/install-nvpn-test-daemon
     scripts/lib-docker-bench-summary.sh
     scripts/perf-docker.sh
-    scripts/perf-docker-relay.sh
-    scripts/perf-docker-boringtun.sh
-    scripts/perf-docker-wireguard-go.sh
     scripts/release-gate-host-pair-latency.sh
     scripts/release-gate-host-pair-loaded-latency.sh
-    scripts/run-darwin-docker-wg-reference.sh
     scripts/run-host-pair-comparison.sh
     scripts/soak-fips-dataplane-docker.sh
     scripts/soak-fips-dataplane-host-pair.sh
     scripts/summarize-fips-soak-docker.sh
     scripts/summarize-host-pair-comparison-run.sh
-    scripts/test-docker-reference-harness.sh
-    scripts/test-e2e-docker-base-images-harness.sh
     scripts/test-fips-perf-harness.sh
     scripts/test-fips-platform-matrix-harness.sh
     scripts/test-fips-soak-harness.sh
     scripts/test-fips-soak-summary.sh
-    scripts/test-darwin-docker-wg-reference-runner.sh
     scripts/test-host-pair-comparison-harness.sh
     scripts/test-host-pair-comparison-runner.sh
     scripts/test-host-pair-harness.sh
@@ -196,22 +187,49 @@ run_harnesses() {
     scripts/test-userspace-wg-host-pair-harness.sh
   )
   run bash -n "${scripts[@]/#/$ROOT_DIR/}"
-  run "$ROOT_DIR/scripts/test-fips-perf-harness.sh"
-  run "$ROOT_DIR/scripts/test-e2e-docker-base-images-harness.sh"
-  run "$ROOT_DIR/scripts/test-fips-platform-matrix-harness.sh"
-  run "$ROOT_DIR/scripts/test-fips-soak-harness.sh"
-  run "$ROOT_DIR/scripts/test-fips-soak-summary.sh"
-  run "$ROOT_DIR/scripts/test-darwin-docker-wg-reference-runner.sh"
-  run "$ROOT_DIR/scripts/test-docker-reference-harness.sh"
-  run "$ROOT_DIR/scripts/test-host-pair-harness.sh"
-  run "$ROOT_DIR/scripts/test-host-pair-comparison-harness.sh"
-  run "$ROOT_DIR/scripts/test-host-pair-comparison-runner.sh"
-  run "$ROOT_DIR/scripts/test-idle-cpu-gate-harness.sh"
-  run "$ROOT_DIR/scripts/test-mobile-platform-tools.sh"
-  run "$ROOT_DIR/scripts/test-release-gate-timeout-harness.sh"
-  run "$ROOT_DIR/scripts/test-install-nvpn-test-daemon.sh"
-  run "$ROOT_DIR/scripts/test-userspace-wg-host-pair-harness.sh"
-  run_loaded_latency_dry_run
+
+  # shellcheck source=scripts/lib-release-gate-parallel.sh
+  source "$ROOT_DIR/scripts/lib-release-gate-parallel.sh"
+  local log_dir lanes=() status=0
+  log_dir="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-dataplane-harnesses.XXXXXX")"
+  trap 'release_gate_parallel_cancel_all; rm -rf "$log_dir"' RETURN
+  release_gate_parallel_init "$log_dir"
+
+  # shellcheck disable=SC2329 # Invoked through the parallel lane runner.
+  run_harness_batch() {
+    local harness
+    for harness in "$@"; do
+      "$harness"
+    done
+  }
+
+  release_gate_parallel_start "FIPS perf harness" \
+    "$ROOT_DIR/scripts/test-fips-perf-harness.sh"
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  release_gate_parallel_start "Host-pair harnesses" run_harness_batch \
+    "$ROOT_DIR/scripts/test-host-pair-harness.sh" \
+    "$ROOT_DIR/scripts/test-host-pair-comparison-harness.sh" \
+    "$ROOT_DIR/scripts/test-host-pair-comparison-runner.sh"
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  release_gate_parallel_start "Soak and userspace WG harnesses" run_harness_batch \
+    "$ROOT_DIR/scripts/test-fips-soak-harness.sh" \
+    "$ROOT_DIR/scripts/test-fips-soak-summary.sh" \
+    "$ROOT_DIR/scripts/test-fips-platform-matrix-harness.sh" \
+    "$ROOT_DIR/scripts/test-userspace-wg-host-pair-harness.sh"
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  release_gate_parallel_start "Daemon, idle, and mobile tool harnesses" run_harness_batch \
+    "$ROOT_DIR/scripts/test-install-nvpn-test-daemon.sh" \
+    "$ROOT_DIR/scripts/test-mobile-platform-tools.sh" \
+    "$ROOT_DIR/scripts/test-idle-cpu-gate-harness.sh" \
+    "$ROOT_DIR/scripts/test-release-gate-timeout-harness.sh"
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  release_gate_parallel_start "Loaded latency dry-run" run_loaded_latency_dry_run
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+
+  release_gate_parallel_wait_group "${lanes[@]}" || status="$?"
+  trap - RETURN
+  rm -rf "$log_dir"
+  return "$status"
 }
 
 run_comparison_dry_run() {
@@ -281,47 +299,60 @@ run_core() {
     fallback_prefix_index_skips_exact_routes_and_preserves_longest_prefix
 }
 
+NVPN_HOTPATH_FILTERS=(
+  raw_tun_write_keeps_fd_open_and_writes_platform_frame
+  blocking_tun_write_keeps_fd_open_and_writes_platform_frame
+  tun_pipeline_packet_caches_destination_for_send_route
+  local_tun_pipeline_packets_are_detected_before_mesh_send
+  drain_event_batch_respects_limit
+  percentile_uses_observed_histogram_count_when_stage_count_leads
+  peer_activity_map_preserves_existing_configured_peer_activity
+  peer_identity_map_resolves_endpoint_identities_and_skips_invalid_npubs
+  control_frame_destinations_can_target_pending_join_requester
+  endpoint_data_runtime_sends_and_receives_raw_packet_batch
+  endpoint_data_runtime_sends_tun_pipeline_batch_without_repacking
+  endpoint_data_runtime_recv_batch_into_reuses_buffers
+)
+
+NVPN_RELIABILITY_FILTERS=(
+  fips_peer_liveness_rejects_far_future_presence
+  fips_peer_ping_due_recovers_from_future_timestamps
+  endpoint_config_keeps_static_transit_peers_outside_mesh_routes
+  endpoint_config_keeps_default_route_roster_peers_as_transit
+  tunnel_config_seeds_recent_transit_without_granting_routes
+  tunnel_config_caps_recent_non_roster_transit_peers
+  open_discovery_does_not_loosen_tun_roster_gate
+)
+
+MACOS_ROUTE_FILTERS=(
+  captive_portal
+  macos_default_routes_from_netstat_finds_underlay_and_utun_routes
+  macos_route_parser_keeps_private_routes_via_local_underlay_gateway
+  macos_route_get_rejects_private_endpoint_via_hotspot_default_gateway
+  macos_route_get_keeps_private_endpoint_on_direct_lan
+  macos_route_monitor_observes_route_and_interface_changes
+)
+
 run_nvpn_hotpath() {
-  run cargo_test nvpn \
-    raw_tun_write_keeps_fd_open_and_writes_platform_frame \
-    blocking_tun_write_keeps_fd_open_and_writes_platform_frame \
-    tun_pipeline_packet_caches_destination_for_send_route \
-    local_tun_pipeline_packets_are_detected_before_mesh_send \
-    drain_event_batch_respects_limit \
-    percentile_uses_observed_histogram_count_when_stage_count_leads \
-    peer_activity_map_preserves_existing_configured_peer_activity \
-    peer_identity_map_resolves_endpoint_identities_and_skips_invalid_npubs \
-    control_frame_destinations_can_target_pending_join_requester \
-    endpoint_data_runtime_sends_and_receives_raw_packet_batch \
-    endpoint_data_runtime_sends_tun_pipeline_batch_without_repacking \
-    endpoint_data_runtime_recv_batch_into_reuses_buffers
+  run cargo_test nvpn "${NVPN_HOTPATH_FILTERS[@]}"
 }
 
 run_nvpn_reliability() {
-  run cargo_test nvpn \
-    fips_peer_liveness_rejects_far_future_presence \
-    fips_peer_ping_due_recovers_from_future_timestamps \
-    endpoint_config_keeps_static_transit_peers_outside_mesh_routes \
-    endpoint_config_keeps_default_route_roster_peers_as_transit \
-    tunnel_config_seeds_recent_transit_without_granting_routes \
-    tunnel_config_caps_recent_non_roster_transit_peers \
-    open_discovery_does_not_loosen_tun_roster_gate
+  run cargo_test nvpn "${NVPN_RELIABILITY_FILTERS[@]}"
 }
 
 run_macos_route() {
-  run cargo_test nvpn \
-    captive_portal \
-    macos_default_routes_from_netstat_finds_underlay_and_utun_routes \
-    macos_route_parser_keeps_private_routes_via_local_underlay_gateway \
-    macos_route_get_rejects_private_endpoint_via_hotspot_default_gateway \
-    macos_route_get_keeps_private_endpoint_on_direct_lan \
-    macos_route_monitor_observes_route_and_interface_changes
+  run cargo_test nvpn "${MACOS_ROUTE_FILTERS[@]}"
 }
 
 run_nvpn() {
-  run_nvpn_hotpath
-  run_nvpn_reliability
-  run_macos_route
+  # Combine all focused nvpn selectors (including platform_routing) into a
+  # single Cargo/libtest invocation.
+  run cargo_test nvpn \
+    "${NVPN_HOTPATH_FILTERS[@]}" \
+    "${NVPN_RELIABILITY_FILTERS[@]}" \
+    "${MACOS_ROUTE_FILTERS[@]}" \
+    platform_routing
 }
 
 run_app_state() {

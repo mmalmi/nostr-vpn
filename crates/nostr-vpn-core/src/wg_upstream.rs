@@ -524,6 +524,7 @@ async fn run_pump(
     let mut ticker = interval(TIMER_TICK);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut tun_out_batch = Vec::new();
+    let mut exit_flows = crate::paid_route_accounting::ExitFlowFilter::default();
 
     loop {
         tokio::select! {
@@ -537,6 +538,7 @@ async fn run_pump(
                         upstream,
                         tun_out_tx.as_ref(),
                         &mut tun_out_batch,
+                        &mut exit_flows,
                     ).await;
                 }
                 drain_decapsulate(
@@ -546,6 +548,7 @@ async fn run_pump(
                     tun_out_tx.as_ref(),
                     &mut out,
                     &mut tun_out_batch,
+                    &mut exit_flows,
                 ).await;
                 if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
                     break;
@@ -573,6 +576,7 @@ async fn run_pump(
                         upstream,
                         tun_out_tx.as_ref(),
                         &mut tun_out_batch,
+                        &mut exit_flows,
                     ).await;
                     if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
                         break;
@@ -613,6 +617,7 @@ async fn run_pump(
                         upstream,
                         tun_out_tx.as_ref(),
                         &mut tun_out_batch,
+                        &mut exit_flows,
                     ).await;
                     if let Some(receiver_index) = completed_handshake_receiver {
                         record_completed_handshake(&tunn, &handshake, receiver_index).await;
@@ -625,6 +630,7 @@ async fn run_pump(
                     tun_out_tx.as_ref(),
                     &mut out,
                     &mut tun_out_batch,
+                    &mut exit_flows,
                 ).await;
                 if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
                     break;
@@ -655,6 +661,9 @@ async fn run_pump(
                 tun_out_batch.clear();
                 for packet in packets {
                     let len = packet.len();
+                    if len > 0 {
+                        exit_flows.note_outbound([0; 16], &packet);
+                    }
                     let result = tunn.encapsulate(&packet, &mut out);
                     if let TunnResult::Err(error) = &result {
                         log_android_warn(&format!("wg-upstream: encap err {error:?}"));
@@ -673,6 +682,7 @@ async fn run_pump(
                         upstream,
                         tun_out_tx.as_ref(),
                         &mut tun_out_batch,
+                        &mut exit_flows,
                     ).await;
                 }
                 if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
@@ -814,6 +824,7 @@ async fn handle_tunn_result(
     upstream: SocketAddr,
     tun_out_tx: Option<&TunPacketTx>,
     tun_out_batch: &mut TunPacketBatch,
+    exit_flows: &mut crate::paid_route_accounting::ExitFlowFilter,
 ) {
     match result {
         TunnResult::Done => {}
@@ -831,6 +842,9 @@ async fn handle_tunn_result(
         }
         TunnResult::WriteToTunnelV4(packet, _) | TunnResult::WriteToTunnelV6(packet, _) => {
             let len = packet.len();
+            if !exit_flows.admits_tracked_inbound([0; 16], packet) {
+                return;
+            }
             if tun_out_tx.is_some() {
                 tun_out_batch.push(packet.to_vec());
             } else {
@@ -869,12 +883,23 @@ async fn drain_decapsulate(
     tun_out_tx: Option<&TunPacketTx>,
     out: &mut [u8],
     tun_out_batch: &mut TunPacketBatch,
+    exit_flows: &mut crate::paid_route_accounting::ExitFlowFilter,
 ) {
     loop {
         let result = tunn.decapsulate(None, &[], out);
         match &result {
             TunnResult::Done | TunnResult::Err(_) => return,
-            _ => handle_tunn_result(&result, udp, upstream, tun_out_tx, tun_out_batch).await,
+            _ => {
+                handle_tunn_result(
+                    &result,
+                    udp,
+                    upstream,
+                    tun_out_tx,
+                    tun_out_batch,
+                    exit_flows,
+                )
+                .await
+            }
         }
     }
 }

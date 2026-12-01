@@ -12,6 +12,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   release-tooling-contracts:
@@ -114,12 +116,14 @@ jobs:
           cargo clippy --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --all-targets --no-deps -- -D warnings
 
       - name: Run workspace tests once
-        run: cargo test --locked --workspace
+        run: |
+          set -o pipefail
+          cargo test --locked --workspace --no-run --message-format=json > "$RUNNER_TEMP/nvpn-test-artifacts.jsonl"
+          cargo test --locked --workspace
 
       - name: Check cleanup journal ownership as root
         run: |
           set -o pipefail
-          cargo test --locked --workspace --no-run --message-format=json > "$RUNNER_TEMP/nvpn-test-artifacts.jsonl"
           nvpn_test_binary="$(python3 -c '
           import json, sys
           records = [json.loads(line) for line in open(sys.argv[1])]

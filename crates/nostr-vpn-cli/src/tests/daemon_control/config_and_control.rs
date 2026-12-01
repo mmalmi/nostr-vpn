@@ -483,19 +483,6 @@ fn daemon_control_timeout_errors_use_generic_service_wording() {
     );
     assert!(!result_error.to_string().contains("newer nvpn binary"));
 
-    let vpn_error = crate::wait_for_daemon_vpn_enabled(&config, true, Duration::from_millis(0))
-        .expect_err("vpn wait should time out");
-    assert!(
-        vpn_error
-            .to_string()
-            .contains("background service may be busy or stuck")
-    );
-    assert!(
-        !vpn_error
-            .to_string()
-            .contains("older nvpn daemon binary is still running")
-    );
-
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -521,10 +508,6 @@ fn daemon_control_wait_timeouts_allow_longer_mac_recovery_windows() {
             Duration::from_secs(30)
         }
     );
-    assert_eq!(
-        crate::daemon_control_vpn_transition_timeout(crate::DaemonControlRequest::Reload),
-        Duration::ZERO
-    );
 
     if cfg!(target_os = "macos") {
         assert_eq!(
@@ -535,10 +518,6 @@ fn daemon_control_wait_timeouts_allow_longer_mac_recovery_windows() {
             crate::daemon_control_result_timeout(crate::DaemonControlRequest::Resume),
             Duration::from_secs(30)
         );
-        assert_eq!(
-            crate::daemon_control_vpn_transition_timeout(crate::DaemonControlRequest::Resume),
-            Duration::from_secs(30)
-        );
     } else {
         assert_eq!(
             crate::daemon_control_ack_timeout(crate::DaemonControlRequest::Resume),
@@ -547,10 +526,6 @@ fn daemon_control_wait_timeouts_allow_longer_mac_recovery_windows() {
         assert_eq!(
             crate::daemon_control_result_timeout(crate::DaemonControlRequest::Resume),
             Duration::from_secs(15)
-        );
-        assert_eq!(
-            crate::daemon_control_vpn_transition_timeout(crate::DaemonControlRequest::Resume),
-            Duration::from_secs(2)
         );
     }
 }

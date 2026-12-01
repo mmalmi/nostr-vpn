@@ -1,5 +1,3 @@
-#![cfg(feature = "paid-exit")]
-
 use cashu_service::CashuSpilmanPayment;
 use nostr_sdk::prelude::{Keys, ToBech32};
 use nostr_vpn_core::paid_route_store::{

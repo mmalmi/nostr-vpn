@@ -50,6 +50,7 @@ function attempt(root, late = 'false') {
   `, '_', library, timing, parallel, root], { encoding: 'utf8' })
 }
 
+test.describe('isolated state lifecycle checks', { concurrency: true }, () => {
 test('a late failure resumes without executing the validated earlier check again', t => {
   const { root } = fixture(t)
   const first = attempt(root)
@@ -189,6 +190,7 @@ test('a failed check function cannot continue and manufacture a success checkpoi
   const dir = initialize(root, process.pid)
   assert.equal(checkpoint(dir, 'Source quality', 'begin'), 'run')
   finish(dir, 1)
+})
 })
 
 test('environment and tool version changes invalidate an otherwise successful check', t => {

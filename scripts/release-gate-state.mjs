@@ -35,13 +35,16 @@ function environment() {
     .filter(([key]) => !ignored.test(key)).sort(([a], [b]) => a.localeCompare(b))))
 }
 function toolchain() {
-  return ['node', 'rustc', 'cargo', 'java', 'gradle'].map(tool => {
-    const result = spawnSync(tool, [tool === 'java' ? '-version' : '--version'], {
-      encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    return [tool, result.status === 0 ? `${result.stdout}${result.stderr}` : 'unavailable']
-  })
+  return [
+    ['node', `${process.version}\n`],
+    ...['rustc', 'cargo', 'java', 'gradle'].map(tool => {
+      const result = spawnSync(tool, [tool === 'java' ? '-version' : '--version'], {
+        encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      return [tool, result.status === 0 ? `${result.stdout}${result.stderr}` : 'unavailable']
+    }),
+  ]
 }
 function fileHash(path) { return existsSync(path) ? hash(readFileSync(path)) : null }
 function configuration(root) {

@@ -147,6 +147,29 @@ fn mobile_lan_discovery_scope(network_id: &str) -> String {
     nostr_vpn_core::fips_discovery::fips_lan_discovery_scope(network_id)
 }
 
+fn mobile_wg_inbound_source_allowed(
+    packet: &[u8],
+    mesh_addr: Option<Ipv4Addr>,
+    exit_dns_nat: Option<&MobileExitDnsNat>,
+) -> bool {
+    if packet.len() < 20 || packet[0] >> 4 != 4 {
+        return false;
+    }
+    let src = Ipv4Addr::new(packet[12], packet[13], packet[14], packet[15]);
+    if ipv4_is_mesh_tunnel_ip(src)
+        || Some(src) == mesh_addr
+        || exit_dns_nat.is_some_and(|nat| src == nat.local_dns_server)
+        || src.is_loopback()
+        || src.is_link_local()
+        || src.is_unspecified()
+        || src.is_multicast()
+        || src.is_broadcast()
+    {
+        return false;
+    }
+    true
+}
+
 async fn push_mobile_wg_inbound_batch(
     batch: Vec<Vec<u8>>,
     packets: &mut Vec<Vec<u8>>,
@@ -156,12 +179,19 @@ async fn push_mobile_wg_inbound_batch(
     exit_dns_nat: Option<&MobileExitDnsNat>,
 ) -> bool {
     for mut packet in batch {
-        if let Some(exit_dns_nat) = exit_dns_nat {
-            exit_dns_nat.rewrite_response(&mut packet);
+        if !mobile_wg_inbound_source_allowed(&packet, mesh_addr, exit_dns_nat) {
+            continue;
         }
         if let (Some(wg), Some(mesh)) = (wg_addr, mesh_addr) {
-            rewrite_ipv4_destination(&mut packet, wg, mesh);
+            if !rewrite_ipv4_destination(&mut packet, wg, mesh) {
+                continue;
+            }
+            if let Some(exit_dns_nat) = exit_dns_nat {
+                exit_dns_nat.rewrite_response(&mut packet);
+            }
             nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(&mut packet);
+        } else if let Some(exit_dns_nat) = exit_dns_nat {
+            exit_dns_nat.rewrite_response(&mut packet);
         }
         packets.push(packet);
         if packets.len() == MOBILE_FIPS_RECV_BATCH
@@ -377,14 +407,22 @@ fn acknowledge_pending_app_config_toml(
 impl Drop for MobileTunnel {
     fn drop(&mut self) {
         #[cfg(target_os = "android")]
-        let mut native_tun = self.native_tun.take();
+        let mut native_tun = self
+            .native_tun
+            .get_mut()
+            .ok()
+            .and_then(Option::take);
         #[cfg(target_os = "android")]
         if let Some(tun) = native_tun.as_mut() {
             tun.stop();
         }
         #[cfg(target_os = "ios")]
-        let packet_flow = self.ios_packet_flow.take();
-        let _ = self.inbound_rx.take();
+        let packet_flow = self
+            .ios_packet_flow
+            .get_mut()
+            .ok()
+            .and_then(Option::take);
+        let _ = self.inbound_rx.get_mut().ok().and_then(Option::take);
         for task in &self.tasks {
             task.abort();
         }

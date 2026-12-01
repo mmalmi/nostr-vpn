@@ -255,9 +255,6 @@ if grep -Fq \
   "$WINDOWS_GUEST_ENTRY" "$WINDOWS_GUEST_CRASH_LIB"; then
   fail "Windows runtime still compares verbose FIPS identity to a bare version"
 fi
-require_tokens "$ROOT/scripts/macos-release-fips-peer-remote.sh" \
-  "macOS/Vader dual-family listener ownership integration" \
-  'nvpn_require_dual_family_udp_listeners'
 
 for host_gate in "$WINDOWS_HOST" "$LINUX_HOST"; do
   require_tokens "$host_gate" "real topology/cleanup evidence" \

@@ -739,14 +739,14 @@ pub(crate) struct MobileTunnel {
     secure_dns: Option<SecureDnsResolver>,
     #[cfg(any(target_os = "android", target_os = "ios"))]
     outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    inbound_rx: Option<tokio_mpsc::Receiver<Vec<Vec<u8>>>>,
+    inbound_rx: Mutex<Option<tokio_mpsc::Receiver<Vec<Vec<u8>>>>>,
     tasks: Vec<JoinHandle<()>>,
     runtime_state_path: Option<PathBuf>,
     wg_upstream: Option<WgUpstreamRuntime>,
     #[cfg(target_os = "android")]
-    native_tun: Option<NativeTunRuntime>,
+    native_tun: Mutex<Option<NativeTunRuntime>>,
     #[cfg(target_os = "ios")]
-    ios_packet_flow: Option<IosPacketFlowRuntime>,
+    ios_packet_flow: Mutex<Option<IosPacketFlowRuntime>>,
     /// Raw fd of the boringtun UDP socket. Android reads this and calls
     /// `VpnService.protect(fd)` so encrypted UDP escapes the VPN tun.
     #[cfg(target_os = "android")]

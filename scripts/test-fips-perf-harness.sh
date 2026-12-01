@@ -1517,18 +1517,6 @@ test_nvpn_perf_docker_phase_summary_hooks() {
   assert_file_contains "$script" "net.core.rmem_max" "nvpn perf captures UDP receive buffer ceiling"
 }
 
-test_nvpn_perf_docker_placement_hunt_hooks() {
-  local script="$ROOT_DIR/scripts/perf-docker-placement-hunt.sh"
-  [[ -x "$script" ]] || fail "nvpn perf placement hunt script should be executable"
-  assert_file_contains "$script" "NVPN_DOCKER_PLACEMENT_ATTEMPTS" "placement hunt attempt count env"
-  assert_file_contains "$script" "NVPN_DOCKER_EXPECT_FSP_OWNER_PLACEMENT" "placement hunt expected placement env"
-  assert_file_contains "$script" "NVPN_DOCKER_PLACEMENT_PREFLIGHT" "placement hunt preflight env"
-  assert_file_contains "$script" "expected (exclusive )?node-b FSP owner placement" "placement hunt retries only placement misses"
-  assert_file_contains "$script" "export NVPN_DOCKER_SKIP_BUILD=1" "placement hunt skips rebuild after first attempt"
-  assert_file_contains "$script" "export NVPN_DOCKER_PLACEMENT_PREFLIGHT=1" "placement hunt enables cheap placement misses"
-  assert_file_contains "$script" "success-output-dir.txt" "placement hunt success artifact"
-}
-
 test_nvpn_perf_docker_identity_hooks() {
   local script="$ROOT_DIR/scripts/perf-docker.sh"
   local summary_lib="$ROOT_DIR/scripts/lib-docker-bench-summary.sh"
@@ -1617,7 +1605,6 @@ test_failure_summary_context
 test_raw_artifact_helpers
 test_selected_pipeline_summary_artifact
 test_nvpn_perf_docker_phase_summary_hooks
-test_nvpn_perf_docker_placement_hunt_hooks
 test_nvpn_perf_docker_identity_hooks
 test_host_snapshot_artifact
 

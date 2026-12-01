@@ -727,16 +727,19 @@ fn persist_mobile_peer_hints(
     let mut endpoints = capabilities.endpoint_hints.iter().filter_map(peer_endpoint_hint_addr).collect::<Vec<_>>();
     endpoints.sort();
     endpoints.dedup();
+    endpoints.truncate(16);
     if endpoints.is_empty() {
         return Ok(());
     }
+    let peer_npub = nostr_vpn_core::config::npub_for_pubkey_hex(&normalize_nostr_pubkey(source_pubkey)?);
 
     let mut app = app_config.write().map_err(|_| anyhow!("mobile app config lock poisoned"))?;
-    if app.fips_peer_endpoints.get(source_pubkey) == Some(&endpoints) {
+    let previous = app.fips_peer_endpoints.get(&peer_npub).cloned();
+    app.fips_peer_endpoints.insert(peer_npub.clone(), endpoints);
+    app.ensure_defaults();
+    if app.fips_peer_endpoints.get(&peer_npub) == previous.as_ref() {
         return Ok(());
     }
-    app.fips_peer_endpoints.insert(source_pubkey.to_string(), endpoints);
-    app.ensure_defaults();
     if let Some(config_path) = config_path && let Err(error) = app.save(config_path) {
         mobile_debug_log(format!("mobile: peer hints updated in memory but config save failed: {error:#}"));
         tracing::warn!(?error, "mobile: peer hints updated in memory but config save failed");

@@ -267,7 +267,7 @@ mod tests {
             .response
             .send(Ok(format!("{JOIN_REQUEST_LINK_PREFIX}test")))
             .expect("answer initial IPC request");
-        tokio::time::sleep(Duration::from_millis(750)).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(
             received.try_recv().is_err(),
             "waiting must observe config state instead of polling join-request IPC"

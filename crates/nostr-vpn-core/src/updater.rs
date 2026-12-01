@@ -359,15 +359,31 @@ async fn secure_selection(
         _ => AppConfig::default(),
     };
     ensure!(app.nostr.pubsub.enabled(), "Nostr pubsub is disabled");
-    let (endpoint, client) = tokio::time::timeout(Duration::from_secs(4), update_pubsub(&app))
-        .await
-        .context("timed out starting update pubsub")??;
-    let selection = secure_selection_with_pubsub(
+    let endpoint_config = update_endpoint_config(&app);
+    let has_remote_peers = !endpoint_config.peers.is_empty()
+        || !endpoint_config
+            .transports
+            .websocket
+            .iter()
+            .all(|(_, ws)| ws.seed_urls.is_empty());
+    let manifest_timeout = if has_remote_peers {
+        Duration::from_secs(8)
+    } else {
+        Duration::from_millis(50)
+    };
+    let (endpoint, client) = tokio::time::timeout(
+        Duration::from_secs(4),
+        update_pubsub_with_config(&app, endpoint_config),
+    )
+    .await
+    .context("timed out starting update pubsub")??;
+    let selection = secure_selection_with_pubsub_timeout(
         current_version,
         mode,
         Arc::new(client.fresh_subscriber()),
         reference,
         config_path,
+        manifest_timeout,
     )
     .await;
     client.shutdown_shared().await;
@@ -407,10 +423,29 @@ async fn secure_selection_with_pubsub(
     reference: UpdateRef,
     config_path: Option<&Path>,
 ) -> Result<SecurePubsubBlossomSelection> {
+    secure_selection_with_pubsub_timeout(
+        current_version,
+        mode,
+        provider,
+        reference,
+        config_path,
+        Duration::from_secs(8),
+    )
+    .await
+}
+
+async fn secure_selection_with_pubsub_timeout(
+    current_version: &str,
+    mode: ProductUpdateMode,
+    provider: Arc<dyn NostrEventSubscriber>,
+    reference: UpdateRef,
+    config_path: Option<&Path>,
+    manifest_timeout: Duration,
+) -> Result<SecurePubsubBlossomSelection> {
     let updater = build_secure_pubsub_blossom_updater(
         provider,
         SecurePubsubBlossomConfig {
-            manifest_timeout: Duration::from_secs(8),
+            manifest_timeout,
             download_timeout: Duration::from_secs(180),
             blossom_read_servers: blossom_read_servers(),
         },
@@ -476,10 +511,18 @@ pub fn configured_update_ref() -> Result<UpdateRef> {
 
 // Standalone CLI/desktop checks have no VPN runtime in this process. Join the
 // same FIPS mesh with an ephemeral identity, without a tunnel or relay client.
+#[cfg(test)]
 async fn update_pubsub(app: &AppConfig) -> Result<(Arc<FipsEndpoint>, Arc<FipsPubsubClient>)> {
+    update_pubsub_with_config(app, update_endpoint_config(app)).await
+}
+
+async fn update_pubsub_with_config(
+    app: &AppConfig,
+    endpoint_config: FipsConfig,
+) -> Result<(Arc<FipsEndpoint>, Arc<FipsPubsubClient>)> {
     let endpoint = Arc::new(
         FipsEndpoint::builder()
-            .config(update_endpoint_config(app))
+            .config(endpoint_config)
             .local_rendezvous()
             .without_system_tun()
             .bind()
@@ -736,10 +779,27 @@ fn manifest_urls_for(source: ProductUpdateSource, override_url: Option<String>) 
     }
 }
 
+fn curl_protocol_restriction(url: &str) -> Result<&'static str> {
+    if url.starts_with("https://") {
+        Ok("=https")
+    } else if url.starts_with("file://") {
+        Ok("=file")
+    } else {
+        Err(anyhow!(
+            "update URL must use https (or explicit local file override), got {url}"
+        ))
+    }
+}
+
 fn fetch_manifest(url: &str) -> Result<ReleaseManifest> {
+    let proto = curl_protocol_restriction(url)?;
     let mut command = Command::new("curl");
     command.args([
         "-fsSL",
+        "--proto",
+        proto,
+        "--proto-redir",
+        proto,
         "--connect-timeout",
         UPDATE_CONNECT_TIMEOUT_SECS,
         "--max-time",
@@ -753,6 +813,7 @@ fn fetch_manifest(url: &str) -> Result<ReleaseManifest> {
             .arg(format!("User-Agent: {UPDATE_USER_AGENT}"));
     }
     let output = command
+        .arg("--")
         .arg(url)
         .output()
         .with_context(|| format!("failed to run curl for {url}"))?;
@@ -779,18 +840,21 @@ fn manifest_asset_url(manifest_url: &str, path: &str) -> Result<String> {
 }
 
 fn download_asset(url: &str, destination: &Path) -> Result<()> {
+    let proto = curl_protocol_restriction(url)?;
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
     let output = Command::new("curl")
         .arg("-fL")
+        .args(["--proto", proto, "--proto-redir", proto])
         .arg("--connect-timeout")
         .arg(UPDATE_CONNECT_TIMEOUT_SECS)
         .arg("--max-time")
         .arg(UPDATE_DOWNLOAD_TIMEOUT_SECS)
         .arg("-o")
         .arg(destination)
+        .arg("--")
         .arg(url)
         .output()
         .with_context(|| format!("failed to run curl for {url}"))?;

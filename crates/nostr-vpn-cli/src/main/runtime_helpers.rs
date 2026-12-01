@@ -519,6 +519,44 @@ fn fips_tunnel_config_from_app(
             config.local_exit_forwarding_routes = runtime_local_exit_forwarding_routes(app);
         }
         config.paid_route_store_path = paid_route_store_file_path(config_path);
+        if let Ok(store) = load_paid_route_store(&config.paid_route_store_path) {
+            let now_ms = unix_timestamp().saturating_mul(1_000).max(1);
+            let mut active_sessions = Vec::new();
+            if !store.selected_buyer_session_id.is_empty() {
+                active_sessions.push(store.selected_buyer_session_id.as_str());
+            }
+            if !store.automatic_reselect_session_id.is_empty() {
+                active_sessions.push(store.automatic_reselect_session_id.as_str());
+            }
+            for session_id in active_sessions {
+                if let (Ok(seller), Ok(endpoints)) = (
+                    store.buyer_session_seller_npub(session_id),
+                    store.buyer_session_seller_fips_endpoints(session_id),
+                ) {
+                    config.add_ephemeral_peer_endpoints(&seller, &endpoints, now_ms);
+                }
+            }
+            for seller_pubkey in [
+                app.public_paid_exit_node_pubkey_hex(),
+                app.manual_paid_exit_provider_pubkey_hex(),
+                pending_control_recipients.probe_seller.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let mut endpoints = Vec::new();
+                for record in store.offers.values() {
+                    if normalize_nostr_pubkey(&record.offer.seller_npub).ok().as_deref()
+                        == Some(seller_pubkey.as_str())
+                    {
+                        endpoints.extend(record.offer.fips_endpoints.iter().cloned());
+                    }
+                }
+                if !endpoints.is_empty() {
+                    config.add_ephemeral_peer_endpoints(&seller_pubkey, &endpoints, now_ms);
+                }
+            }
+        }
         #[cfg(target_os = "macos")]
         if (ethernet_underlay.is_none() || underlay_interface.is_some())
             && matches!(

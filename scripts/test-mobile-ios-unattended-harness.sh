@@ -26,7 +26,7 @@ if sys.argv[4:7]==['device','notification','observe']:
          'observationStopped':'2026-01-01T00:00:00.010Z'}
  json.dump({'result':result},open(sys.argv[sys.argv.index('--json-output')+1],'w'))
  sys.exit(0)
-assert sys.argv[1:7]==['devicectl','--timeout','5','device','info','lockState']
+assert sys.argv[1:7]==['devicectl','--timeout',os.environ.get('NVPN_TEST_EXPECTED_DEVICECTL_TIMEOUT','5'),'device','info','lockState']
 mode=os.environ['NVPN_TEST_LOCK_STATE']
 if mode=='unavailable':sys.exit(1)
 if mode=='timeout':time.sleep(30)
@@ -35,6 +35,8 @@ json.dump({'result':{'passcodeRequired':mode=='locked'} if mode!='missing' else 
 PY
 chmod +x "$private/bin/xcodebuild" "$private/bin/xcrun"
 export PATH="$private/bin:$PATH"
+export NVPN_IOS_PREFLIGHT_TIMEOUT_SECS=1
+export NVPN_TEST_EXPECTED_DEVICECTL_TIMEOUT=1
 export NVPN_TEST_XCODE_SETUP=ready
 export NVPN_TEST_DEVICE_QUERIED="$private/device-queried"
 export NVPN_TEST_LOCK_STATE=unlocked

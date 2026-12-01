@@ -104,12 +104,28 @@ impl UpdateBackend for SystemBackend {
 }
 
 fn download_dir() -> PathBuf {
-    std::env::var_os("NVPN_UPDATE_DOWNLOAD_DIR")
+    let dir = std::env::var_os("NVPN_UPDATE_DOWNLOAD_DIR")
         .filter(|value| !value.is_empty())
         .map_or_else(
-            || std::env::temp_dir().join("NostrVpnDownloads"),
+            || {
+                dirs::cache_dir()
+                    .or_else(dirs::data_local_dir)
+                    .unwrap_or_else(std::env::temp_dir)
+                    .join("nvpn")
+                    .join("update-downloads")
+            },
             PathBuf::from,
-        )
+        );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if fs::create_dir_all(&dir).is_ok()
+            && fs::symlink_metadata(&dir).is_ok_and(|meta| meta.file_type().is_dir())
+        {
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
+    }
+    dir
 }
 
 fn damaged(detail: impl Into<String>) -> StepError {
@@ -276,10 +292,8 @@ fi
         let _ = fs::remove_dir_all(&staged);
         run("/usr/bin/ditto", &[new_app.as_os_str(), staged.as_os_str()])
             .map_err(install_failed)?;
-        let script = std::env::temp_dir().join(format!("nostr-vpn-swap-update-{pid}.sh"));
-        fs::write(&script, SWAP_SCRIPT).map_err(|error| install_failed(error.to_string()))?;
         Command::new("/bin/sh")
-            .arg(&script)
+            .args(["-c", SWAP_SCRIPT, "nostr-vpn-swap-update"])
             .arg(pid.to_string())
             .arg(current)
             .arg(&staged)
@@ -423,10 +437,8 @@ exit $installer.ExitCode
     }
 
     pub fn open(target: &OsStr) -> Result<(), String> {
-        Command::new("cmd.exe")
-            .args(["/C", "start", ""])
+        Command::new("explorer.exe")
             .arg(target)
-            .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map(|_| ())
             .map_err(|error| error.to_string())
@@ -467,11 +479,22 @@ pub(super) mod platform {
 
     pub fn install(package: &Path) -> Result<InstallOutcome, StepError> {
         if extension(package) == "appimage" {
-            let mut permissions = fs::metadata(package)
+            let meta =
+                fs::symlink_metadata(package).map_err(|error| install_failed(error.to_string()))?;
+            if !meta.file_type().is_file() {
+                return Err(install_failed(format!(
+                    "{} is not a regular file",
+                    package.display()
+                )));
+            }
+            let file =
+                fs::File::open(package).map_err(|error| install_failed(error.to_string()))?;
+            let mut permissions = file
+                .metadata()
                 .map_err(|error| install_failed(error.to_string()))?
                 .permissions();
             permissions.set_mode(0o755);
-            fs::set_permissions(package, permissions)
+            file.set_permissions(permissions)
                 .map_err(|error| install_failed(error.to_string()))?;
         }
         Ok(InstallOutcome::Downloaded)

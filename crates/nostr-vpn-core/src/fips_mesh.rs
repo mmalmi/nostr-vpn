@@ -128,6 +128,7 @@ pub struct FipsMeshRuntime {
     credit_snapshot_active: Arc<std::sync::atomic::AtomicBool>,
     peers: Vec<FipsMeshPeerRuntime>,
     local_routes: Vec<IpRoute>,
+    local_host_ips: Vec<IpAddr>,
     paid_route_admissions: HashMap<[u8; 32], FipsPaidRouteAdmission>,
     paid_route_destination_routes: HashMap<[u8; 32], Vec<IpRoute>>,
     paid_route_peers: Vec<FipsMeshPeerRuntime>,
@@ -295,6 +296,7 @@ impl FipsMeshRuntime {
             credit_snapshot_active: Arc::new(true.into()),
             peers,
             local_routes,
+            local_host_ips: Vec::new(),
             paid_route_admissions,
             paid_route_destination_routes,
             paid_route_peers,
@@ -320,6 +322,12 @@ impl FipsMeshRuntime {
                 .store(false, std::sync::atomic::Ordering::Release);
             self.credit_allowances = previous.credit_allowances.clone();
         }
+    }
+
+    pub fn set_local_host_ips(&mut self, mut ips: Vec<IpAddr>) {
+        ips.sort_unstable();
+        ips.dedup();
+        self.local_host_ips = ips;
     }
 
     pub fn replace_paid_route_admissions(
@@ -554,6 +562,7 @@ impl FipsMeshRuntime {
             // routes (including configured publicly numbered subnets).
             if !admission.allow_routing
                 || !is_public_exit_destination(destination)
+                || self.local_host_ips.binary_search(&destination).is_ok()
                 || self
                     .select_local_route_for_ip(destination)
                     .is_some_and(|route| !route.is_default_route())

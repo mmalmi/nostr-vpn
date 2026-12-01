@@ -756,6 +756,17 @@ mkdir -p "$MOCK_IP_STATE"
 run_lease_action() {
   local lease_action="$1" lease_state="$2" lease_interface="$3"
   local slow_write="${4:-0}"
+  local runner_cmd=(bash "$REMOTE_RUNNER")
+  if [[ "$lease_action" == "fixture-hup-wait" ]]; then
+    # Callers running under nohup or headless job runners inherit SIGHUP=SIG_IGN,
+    # which POSIX forbids non-interactive bash from trapping. Reset SIGHUP to
+    # SIG_DFL to match a live SSH remote session before exec'ing the runner.
+    runner_cmd=(
+      "$(command -v python3)" -c
+      'import os, signal, sys; signal.signal(signal.SIGHUP, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])'
+      bash "$REMOTE_RUNNER"
+    )
+  fi
   env \
     PATH="$MOCK_BIN:/usr/bin:/bin" \
     MOCK_IP_STATE_DIR="$MOCK_IP_STATE" \
@@ -773,7 +784,7 @@ run_lease_action() {
     NVPN_MOBILE_WG_REMOTE_INTERFACE="$lease_interface" \
     NVPN_MOBILE_WG_REMOTE_NFT_TABLE="nvpn$lease_interface" \
     NVPN_MOBILE_WG_REMOTE_ENDPOINT_FAMILY=ipv6 \
-    bash "$REMOTE_RUNNER"
+    "${runner_cmd[@]}"
 }
 
 assert_forwarding_lease_invariant() {

@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "nvpn-cashu-service"
-version = "0.4.13"
+version = "0.4.14"
 authors = ["Martti Malmi"]
 build = false
 autolib = false
@@ -164,7 +164,7 @@ package = "cdk-common"
 
 [dependencies.cdk-spilman]
 package = "nvpn-cdk-spilman"
-version = "=0.17.9"
+version = "=0.17.10"
 path = "../cdk-spilman"
 optional = true
 default-features = false
