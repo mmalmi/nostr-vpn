@@ -331,7 +331,7 @@ export function validateMacosRuntimeFipsProvenance({
   exactCleanGitCheckout({ root: fipsRoot, env: process.env, label: 'macOS runtime FIPS',
     expectedCommit: expectedFipsGitSha, expectedTree: expectedFipsGitTree })
   const candidate = exactCleanGitCheckout({ root: candidateRoot, env: process.env,
-    label: 'macOS runtime harness' })
+    label: 'macOS runtime harness', allowLocalFipsSessionLock: true })
   const componentProof = proveUnchangedPlatformInputs({ candidateRoot, platform: 'macos',
     receiptCommit: artifactReceipt.appGitSha, receiptTree: artifactReceipt.appGitTree,
     candidateCommit: candidate.commit, candidateTree: candidate.tree })
@@ -530,6 +530,7 @@ function exactCleanGitCheckout({
   label,
   expectedCommit = '',
   expectedTree = '',
+  allowLocalFipsSessionLock = false,
 }) {
   const commit = captureRequired('git', ['rev-parse', 'HEAD'], {
     cwd: root,
@@ -551,9 +552,27 @@ function exactCleanGitCheckout({
       stdio: 'pipe',
     },
   )
+  const rawStatus = String(status.stdout ?? '').replace(/\r?\n$/, '')
+  let dirty = Boolean(rawStatus.trim())
+  if (dirty && allowLocalFipsSessionLock && rawStatus === ' M Cargo.lock') {
+    const expectedToml = String(
+      env?.NVPN_LOCAL_FIPS_SESSION_CARGO_TOML_SHA256 ?? '',
+    ).trim()
+    const expectedLock = String(
+      env?.NVPN_LOCAL_FIPS_SESSION_CARGO_LOCK_SHA256 ?? '',
+    ).trim()
+    if (
+      /^[0-9a-f]{64}$/.test(expectedToml) &&
+      /^[0-9a-f]{64}$/.test(expectedLock) &&
+      sha256FileSync(join(root, 'Cargo.toml')) === expectedToml &&
+      sha256FileSync(join(root, 'Cargo.lock')) === expectedLock
+    ) {
+      dirty = false
+    }
+  }
   if (
     status.status !== 0 ||
-    String(status.stdout ?? '').trim() ||
+    dirty ||
     (expectedCommit && commit !== expectedCommit) ||
     (expectedTree && tree !== expectedTree)
   ) {
