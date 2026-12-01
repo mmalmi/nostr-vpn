@@ -2458,12 +2458,23 @@ build_release_gate_paid_exit_image() {
 }
 
 build_release_gate_web_image() {
-  local image startos_image umbrel_image
+  local image startos_image umbrel_image build_ctx
   image="${NVPN_RELEASE_GATE_WEB_IMAGE:-nostr-vpn-release-gate-web}"
   startos_image="${NVPN_RELEASE_GATE_WEB_STARTOS_IMAGE:-$image}"
   umbrel_image="${NVPN_RELEASE_GATE_UMBREL_IMAGE:-$image}"
 
-  docker build -f "$ROOT_DIR/umbrel/Dockerfile" -t "$image" "$ROOT_DIR"
+  if [[ -n "${release_cargo_lock_backup:-}" && -f "$release_cargo_lock_backup" ]]; then
+    # umbrel/Dockerfile builds from crates.io without the temporary local-FIPS
+    # path patch; stage the clean committed HEAD archive so Cargo.lock matches.
+    build_ctx="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-web-image-ctx.XXXXXX")"
+    (
+      trap 'rm -rf "$build_ctx"' EXIT
+      git -C "$ROOT_DIR" archive HEAD | tar -xf - -C "$build_ctx"
+      docker build -f "$build_ctx/umbrel/Dockerfile" -t "$image" "$build_ctx"
+    )
+  else
+    docker build -f "$ROOT_DIR/umbrel/Dockerfile" -t "$image" "$ROOT_DIR"
+  fi
   if [[ "$startos_image" != "$image" ]]; then
     docker image tag "$image" "$startos_image"
   fi
