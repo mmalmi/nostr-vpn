@@ -1646,7 +1646,7 @@ JS
       --app "${NVPN_MOBILE_IOS_RELEASE_APP_PATH:?Missing production app}" \
       --app-git-sha "$artifact_app_sha" \
       --fips-git-sha "$NVPN_EXPECTED_FIPS_GIT_SHA" \
-      "${exception_args[@]}"
+      ${exception_args[@]+"${exception_args[@]}"}
 }
 
 run_mobile_idle_cpu_gates() {

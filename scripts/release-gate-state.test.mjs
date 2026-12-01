@@ -85,6 +85,7 @@ test('candidate preflight checks StartOS once and packages Cargo even when sourc
       release_gate_state_init "$2"
       trap 's=$?; node "$RELEASE_GATE_STATE_TOOL" finish "$RELEASE_GATE_STATE_DIR" "$s"; exit "$s"' EXIT
       cd "$2"
+      unset NVPN_RELEASE_GATE_REQUIRE_COMPLETE
       bool_is_true() { [[ "$1" == 1 ]]; }
       npm() { printf 'npm:%s\\n' "$*" >> count; }
       uname() { echo Linux; }
@@ -114,6 +115,7 @@ for (const failedCommand of ['ci', 'run check', 'run build']) {
     const result = spawnSync('/bin/bash', ['-c', `
       set -euo pipefail
       cd "$1"
+      unset NVPN_RELEASE_GATE_REQUIRE_COMPLETE
       bool_is_true() { [[ "$1" == 1 ]]; }
       npm() { echo "npm:$*"; [[ "$*" != "$failed" ]] || return 73; }
       release_gate_checkpoint_run() { echo expensive-compilation; }
