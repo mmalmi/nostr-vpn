@@ -409,6 +409,9 @@ run_release_gate_candidate_preflight() {
   fi
   node scripts/sync-versions.mjs --check
   ./scripts/check-source-file-lines.sh
+  if [[ "$(uname -s)" == "Darwin" && -x scripts/test-ios-generated-project.sh ]]; then
+    ./scripts/test-ios-generated-project.sh
+  fi
   # Release harness defects are cheap to catch and catastrophically expensive
   # after an exact-candidate VM build or physical-device run has started.
   if bool_is_true "${NVPN_RELEASE_GATE_REQUIRE_COMPLETE:-0}"; then
