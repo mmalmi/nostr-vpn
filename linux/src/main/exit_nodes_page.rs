@@ -173,9 +173,12 @@ fn build_exit_nodes_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) 
             &sell,
             &paid_exit_seller_status_text(&state.paid_exit_seller),
         );
-        let open = gtk::Button::with_label("Selling settings");
+        let open = gtk::Button::new();
+        open.set_child(Some(&gtk::Label::new(Some("Selling settings"))));
         open.set_halign(gtk::Align::Start);
         open.set_widget_name("nvpn-paid-exit-seller-open");
+        let open_selectors = gtk::Builder::new();
+        open_selectors.expose_object("nvpn-paid-exit-seller-open", &open);
         open.update_property(&[gtk::accessible::Property::Label(
             "nvpn-paid-exit-seller-open",
         )]);
