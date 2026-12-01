@@ -397,7 +397,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(deepLink, debugRequest) {
                 val request = deepLink
                 if (!request.isNullOrBlank() && looksLikeJoinRequestQrOrLink(request)) {
-                    qrScanNetworkId = state.networks.firstOrNull { it.enabled }?.id
+                    qrScanNetworkId = state.networks.firstOrNull { it.enabled }?.id ?: ""
                     pendingScannedJoinRequest = request
                     deepLink = null
                 }
