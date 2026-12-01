@@ -1554,7 +1554,7 @@ fi
 require_tokens "$HOST_PEER_IMPORT" "immutable Mac-to-Vader peer import" \
   'prepare-macos-release-fips-peer.sh' \
   'verify-host-linux-peer-artifact.py' \
-  'mktemp -d /tmp/nvpn-desktop-underlay-peer.XXXXXX' \
+  'mktemp -d /var/tmp/nvpn-desktop-underlay-peer.XXXXXX' \
   'builtOnHostMac' \
   'builtOnRemoteVm' \
   'host-peer-import-receipt.txt' \
