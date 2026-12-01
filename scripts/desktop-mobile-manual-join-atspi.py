@@ -216,15 +216,16 @@ def focus_named_with_keyboard(name: str, max_tabs: int = 100) -> Any:
     )
     focused_names = []
     saw_non_target_focus = False
-    for _ in range(max_tabs):
+    for step in range(max_tabs):
         if not target_window_has_focus():
             subprocess.run(
                 ["xdotool", "windowfocus", "--sync", str(TARGET_WINDOW)],
                 check=True,
             )
             time.sleep(0.1)
+        tab_key = "ISO_Left_Tab" if step >= 35 else "Tab"
         subprocess.run(
-            ["xdotool", "key", "--clearmodifiers", "Tab"],
+            ["xdotool", "key", "--clearmodifiers", tab_key],
             check=True,
         )
         time.sleep(0.05)
