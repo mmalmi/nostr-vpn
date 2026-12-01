@@ -51,23 +51,35 @@ cleanup() {
 trap cleanup EXIT
 
 verify_artifact() {
-  [[ -x "$BINARY" && -f "$RECEIPT" ]] || return 1
-  file "$BINARY" | grep -Eq 'ELF 64-bit.*x86-64' || return 1
+  local dir="${1:-$ARTIFACT_DIR}"
+  local bin="$dir/nvpn"
+  local receipt="$dir/receipt.json"
+  [[ -x "$bin" && -f "$receipt" ]] || return 1
+  file "$bin" | grep -Eq 'ELF 64-bit.*x86-64' || return 1
   python3 "$ROOT/scripts/verify-host-linux-peer-artifact.py" \
-    "$RECEIPT" \
-    "$BINARY" \
+    "$receipt" \
+    "$bin" \
     "$APP_GIT_SHA" \
     "$APP_GIT_TREE" \
     "$RELEASE_JOIN_FIPS_SHA" \
     "$RELEASE_JOIN_FIPS_TREE" \
     "$RELEASE_JOIN_FIPS_VERSION" \
-    "$TARGET"
+    "$TARGET" \
+    "$ROOT" >/dev/null
 }
 
-if verify_artifact; then
+if verify_artifact "$ARTIFACT_DIR"; then
   printf '%s\n' "$BINARY"
   exit 0
 fi
+
+while IFS= read -r candidate_dir; do
+  [[ -d "$candidate_dir" && ! -L "$candidate_dir" && "$candidate_dir" != "$ARTIFACT_DIR" ]] || continue
+  if verify_artifact "$candidate_dir" 2>/dev/null; then
+    printf '%s\n' "$candidate_dir/nvpn"
+    exit 0
+  fi
+done < <(ls -1dt "$CACHE_ROOT"/*-"$RELEASE_JOIN_FIPS_SHA"-"$TARGET" 2>/dev/null || true)
 
 TEMP_DIR="$(mktemp -d "$CACHE_ROOT/.macos-fips-peer.XXXXXX")"
 mkdir -p "$TEMP_DIR/work" "$TEMP_DIR/target" "$TEMP_DIR/final"
