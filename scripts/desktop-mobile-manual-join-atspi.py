@@ -18,6 +18,7 @@ import tempfile
 import time
 from typing import Any
 
+sys.dont_write_bytecode = True
 import pyatspi
 from linux_release_profile import manage_profile
 
