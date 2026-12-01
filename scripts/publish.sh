@@ -289,7 +289,7 @@ import json, sys
 pkgs = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
 for name in sys.argv[1:]:
     p = pkgs[name]
-    print(f"{name}\t{p[\"version\"]}\t{p[\"manifest_path\"]}")
+    print(name, p["version"], p["manifest_path"], sep="\t")
 ' "${DEPENDENCY_CRATES[@]}"
     )
     for i in "${!pids[@]}"; do
