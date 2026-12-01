@@ -776,11 +776,9 @@ if [[ "$ARTIFACT_ACTION" != "verify-only" \
   && "$ARTIFACT_ACTION" != "run-only" ]]; then
   prepare_host_sources
 fi
+# Push from the full local FIPS checkout rather than the --depth=1 build clone
+# so bare remotes on the macOS VM never reject a new FIPS bump as a shallow update.
 SYNC_FIPS_ROOT="$NVPN_FIPS_REPO_PATH"
-if [[ "$ARTIFACT_ACTION" != "verify-only" \
-  && "$ARTIFACT_ACTION" != "run-only" ]]; then
-  SYNC_FIPS_ROOT="$HOST_FIPS_ROOT"
-fi
 
 if [[ "$ARTIFACT_ACTION" != "run-only" ]]; then
   case "${NVPN_MACOS_SKIP_GIT_SYNC:-0}" in

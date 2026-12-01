@@ -407,7 +407,7 @@ if python3 "$SOURCE_AUDITOR" \
 then
   fail "post-build source audit accepted identical ignored source injection"
 fi
-rm \
+rm -f \
   "$source_audit_test/pristine/injected.ignored" \
   "$source_audit_test/build/injected.ignored"
 for checkout in pristine build; do
@@ -792,7 +792,7 @@ PY_DAEMON
   if verify_fixture remote-native --scope=daemon >/dev/null 2>&1; then
     fail "partial verifier accepted an extra GUI artifact"
   fi
-  rm "$tmp/nostr-vpn"
+  rm -f "$tmp/nostr-vpn"
   chmod u+w "$tmp/nvpn"
   printf mutation >>"$tmp/nvpn"
   chmod 0555 "$tmp/nvpn"

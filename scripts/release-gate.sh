@@ -70,6 +70,7 @@ release_cargo_lock_original_sha256=""
 release_cargo_manifest_original_sha256=""
 HOST_LINUX_VM_BUNDLE_PATH_RECEIPT=""
 WINDOWS_PLATFORM_PREPARATION_RECEIPT=""
+WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT=""
 MACOS_PLATFORM_PREPARATION_RECEIPT=""
 LINUX_PLATFORM_PREPARATION_RECEIPT=""
 
@@ -437,8 +438,66 @@ run_release_gate_source_quality() {
   cargo clippy --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --all-targets --no-deps -- -D warnings
 }
 
+verify_retained_linux_arm64_cli_gate() {
+  local output_dir="$1"
+  local receipt="$output_dir/receipt.json"
+  local archive="$output_dir/nvpn-aarch64-unknown-linux-musl.tar.gz"
+  [[ -f "$receipt" && ! -L "$receipt" && -f "$archive" && ! -L "$archive" ]] || return 1
+  node --input-type=module - "$ROOT_DIR" "$receipt" "$archive" <<'JS'
+import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+const [root, receiptPath, archivePath] = process.argv.slice(2)
+const { requireReceiptSource, sha256FileSync } = await import(
+  pathToFileURL(`${root}/scripts/release-artifact-provenance-lib.mjs`)
+)
+const { readWorkspaceVersionTag, semverFromTag } = await import(
+  pathToFileURL(`${root}/scripts/local-release-lib.mjs`)
+)
+const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'))
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+requireReceiptSource(receipt, {
+  commit: git('rev-parse', 'HEAD'),
+  tree: git('rev-parse', 'HEAD^{tree}'),
+  candidateRoot: root,
+  platform: 'linux',
+  label: 'Retained Linux ARM64 CLI',
+})
+const appVersion = semverFromTag(readWorkspaceVersionTag(readFileSync(`${root}/Cargo.toml`, 'utf8')))
+const archiveSha = sha256FileSync(archivePath)
+const expected = {
+  artifactType: 'exact native-smoked Linux ARM64 static CLI',
+  architecture: 'aarch64',
+  target: 'aarch64-unknown-linux-musl',
+  shortVersion: `nvpn ${appVersion}`,
+  nativeArchitectureVerified: true,
+  nativeCliSmokePassed: true,
+  nativeStatusSmokePassed: true,
+  smokePassed: true,
+  sourceClean: true,
+  archiveSha256: archiveSha,
+  nativeSmokeArchiveSha256: archiveSha,
+}
+for (const [key, value] of Object.entries(expected)) {
+  if (receipt[key] !== value) throw new Error(`Retained Linux ARM64 CLI differs: ${key}`)
+}
+const expectedFipsVersion = process.env.NVPN_EXPECTED_FIPS_VERSION || ''
+if (expectedFipsVersion && receipt.fipsVersion !== expectedFipsVersion) {
+  throw new Error('Retained Linux ARM64 CLI differs: fipsVersion')
+}
+const expectedFipsSha = process.env.NVPN_EXPECTED_FIPS_GIT_SHA || ''
+if (expectedFipsSha && !String(receipt.verboseVersion || '').includes(`rev ${expectedFipsSha.slice(0, 10)}`)) {
+  throw new Error('Retained Linux ARM64 CLI differs: fipsGitSha')
+}
+JS
+}
+
 run_linux_arm64_cli_gate() {
   local output_dir="$RELEASE_GATE_PARALLEL_LOG_DIR/linux-arm64-cli"
+  if verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1; then
+    printf 'Reusing exact verified Linux ARM64 CLI archive: %s\n' "$output_dir"
+    return 0
+  fi
   release_gate_run_with_timeout \
     "Linux ARM64 CLI cross-build and native smoke" \
     "$LINUX_ARM64_CLI_TIMEOUT_SECS" \
@@ -664,6 +723,7 @@ windows_platform_lane_requested() {
 
 prepare_windows_platform_lane_sync() {
   WINDOWS_LANE_PRE_SYNCED=0
+  WINDOWS_APP_LAUNCH_PRE_VERIFIED=0
   windows_platform_lane_requested || return 0
 
   local host="${NVPN_WINDOWS_SSH_HOST:-}"
@@ -674,6 +734,14 @@ prepare_windows_platform_lane_sync() {
     write_platform_preparation_receipt \
       "$WINDOWS_PLATFORM_PREPARATION_RECEIPT" windows
     WINDOWS_LANE_PRE_SYNCED=1
+    # Overlap the remote Windows installer build and launch smoke with the
+    # macOS and Linux preparation builds instead of idling the Windows VM.
+    NVPN_WINDOWS_SKIP_GIT_SYNC=1 run_windows_app_launch_gate
+    if [[ -n "${WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT:-}" ]]; then
+      write_platform_preparation_receipt \
+        "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" windows-app-launch
+    fi
+    WINDOWS_APP_LAUNCH_PRE_VERIFIED=1
   fi
 }
 
@@ -907,7 +975,9 @@ run_windows_platform_lane() {
   if [[ "${WINDOWS_LANE_PRE_SYNCED:-0}" == "1" ]]; then
     export NVPN_WINDOWS_SKIP_GIT_SYNC=1
   fi
-  run_windows_app_launch_gate
+  if [[ "${WINDOWS_APP_LAUNCH_PRE_VERIFIED:-0}" != "1" ]]; then
+    run_windows_app_launch_gate
+  fi
   run_windows_manual_join_ui_gate
   run_windows_exit_dns_ui_gate
   run_windows_service_toggle_gate
@@ -1124,6 +1194,20 @@ execFileSync('python3', [`${root}/scripts/verify-host-linux-vm-bundle.py`, bundl
 JS
 }
 
+discover_retained_host_linux_vm_bundle() {
+  local cache_root candidate
+  cache_root="${NVPN_HOST_LINUX_VM_BUNDLE_CACHE_DIR:-$ROOT_DIR/artifacts/host-linux-vm-bundle}"
+  [[ -d "$cache_root" ]] || return 1
+  while IFS= read -r candidate; do
+    [[ -d "$candidate" && ! -L "$candidate" && -f "$candidate/receipt.json" && ! -L "$candidate/receipt.json" ]] || continue
+    if verify_retained_host_linux_vm_bundle "$candidate" >/dev/null 2>&1; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done < <(ls -1dt "$cache_root"/* 2>/dev/null || true)
+  return 1
+}
+
 prepare_host_linux_vm_bundle_and_record() {
   local bundle receipt temporary
   if [[ -z "${NVPN_HOST_LINUX_VM_BUILDER_MODE:-}" \
@@ -1142,6 +1226,8 @@ prepare_host_linux_vm_bundle_and_record() {
   if [[ -n "${NVPN_HOST_LINUX_VM_BUNDLE_DIR:-}" ]]; then
     bundle="$NVPN_HOST_LINUX_VM_BUNDLE_DIR"
     verify_retained_host_linux_vm_bundle "$bundle" >&2
+  elif bundle="$(discover_retained_host_linux_vm_bundle)"; then
+    printf 'Reusing exact verified Linux host bundle: %s\n' "$bundle" >&2
   else
     bundle="$(./scripts/prepare-host-linux-vm-bundle.sh)"
   fi
@@ -2307,6 +2393,7 @@ ensure_release_gate_docker_prerequisites() {
     rust:1.93-bookworm
     debian:bookworm-slim
     ubuntu:24.04
+    "${NVPN_LINUX_ARM64_SMOKE_IMAGE:-ubuntu:24.04@sha256:19cad59657037cffa0ac9a48107019b768900ff1071140965827513ac866bd5e}"
     node:24-bookworm
     rust:1.94-bookworm
     docker/dockerfile:1.7
@@ -2691,16 +2778,20 @@ main() {
   export HOST_LINUX_VM_BUNDLE_PATH_RECEIPT
   rm -f "$HOST_LINUX_VM_BUNDLE_PATH_RECEIPT"
   WINDOWS_PLATFORM_PREPARATION_RECEIPT="$log_dir/windows-platform-prepared.txt"
+  WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT="$log_dir/windows-app-launch-prepared.txt"
   MACOS_PLATFORM_PREPARATION_RECEIPT="$log_dir/macos-platform-prepared.txt"
   LINUX_PLATFORM_PREPARATION_RECEIPT="$log_dir/linux-platform-prepared.txt"
   export WINDOWS_PLATFORM_PREPARATION_RECEIPT
+  export WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT
   export MACOS_PLATFORM_PREPARATION_RECEIPT
   export LINUX_PLATFORM_PREPARATION_RECEIPT
   rm -f \
     "$WINDOWS_PLATFORM_PREPARATION_RECEIPT" \
+    "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" \
     "$MACOS_PLATFORM_PREPARATION_RECEIPT" \
     "$LINUX_PLATFORM_PREPARATION_RECEIPT"
   export WINDOWS_LANE_PRE_SYNCED=0
+  export WINDOWS_APP_LAUNCH_PRE_VERIFIED=0
   export MACOS_PLATFORM_LANE_PRE_SYNCED=0
   export LINUX_PLATFORM_LANE_PRE_SYNCED=0
   export NVPN_MACOS_IMPORTED_RELEASE_ARTIFACT_READY=0
@@ -2805,6 +2896,14 @@ main() {
       return 1
     }
     export WINDOWS_LANE_PRE_SYNCED=1
+  fi
+  if [[ -e "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" ]]; then
+    platform_preparation_receipt_valid \
+      "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" windows-app-launch || {
+      echo "Windows app launch preparation receipt is invalid." >&2
+      return 1
+    }
+    export WINDOWS_APP_LAUNCH_PRE_VERIFIED=1
   fi
   if [[ -e "$MACOS_PLATFORM_PREPARATION_RECEIPT" ]]; then
     platform_preparation_receipt_valid \
