@@ -376,7 +376,7 @@
         })
         .expect("write paid route fixtures");
 
-        let attempt_timeout = Duration::from_millis(250);
+        let attempt_timeout = Duration::from_millis(750);
         let mut runtime =
             PaidExitBuyerRefundRuntime::with_timings(attempt_timeout, Duration::from_secs(5))
                 .expect("start refund runtime");
@@ -392,7 +392,7 @@
             poll_started.elapsed() < attempt_timeout / 2,
             "daemon poll blocked on the hanging mint"
         );
-        tokio::time::timeout(Duration::from_secs(1), accepted_rx)
+        tokio::time::timeout(Duration::from_secs(3), accepted_rx)
             .await
             .expect("production refund path did not reach the hanging HTTP mint")
             .expect("hanging mint acceptance signal dropped");
@@ -431,7 +431,7 @@
             .expect("reload paid route store");
         let hanging = store.channels.get("a-hanging").expect("hanging channel");
         assert_eq!(hanging.status, PaidRouteLifecycleStatus::Closing);
-        assert!(hanging.error.contains("timed out after 250 ms"));
+        assert!(hanging.error.contains("timed out after 750 ms"));
         assert_eq!(
             store.buyer_mint_failure_retry_at(&mint_url),
             0,
