@@ -26,9 +26,27 @@ impl Drop for Server {
 
 impl Server {
     async fn start() -> Self {
-        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = tcp.local_addr().unwrap();
-        let udp = UdpSocket::bind(address).await.unwrap();
+        let mut last_error = None;
+        let mut bound = None;
+        for _ in 0..32 {
+            let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = tcp.local_addr().unwrap();
+            match UdpSocket::bind(address).await {
+                Ok(udp) => {
+                    bound = Some((tcp, address, udp));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    last_error = Some(error);
+                }
+                Err(error) => panic!("failed to bind test UDP DNS socket on {address}: {error}"),
+            }
+        }
+        let (tcp, address, udp) = bound.unwrap_or_else(|| {
+            panic!(
+                "failed to bind matching TCP/UDP test DNS port after 32 attempts: {last_error:?}"
+            )
+        });
         let seen = Arc::new(Mutex::new(Vec::new()));
         let observed = seen.clone();
         let udp_task = tokio::spawn(async move {
