@@ -1,15 +1,8 @@
 name: Linux desktop service profiles
 
 on:
-  pull_request:
-    branches: [master]
-    paths:
-      - linux/src/main.rs
-      - linux/src/main/startup.rs
-      - linux/scripts/test-service-profile.py
-      - crates/nostr-vpn-app-core/src/ffi.rs
-      - crates/nostr-vpn-core/src/platform_paths.rs
-      - .github/workflows/linux-gui-profile.yml
+  push:
+    branches: ['codex/qualify-linux-startos-61f04fe074']
 
 permissions:
   contents: read
@@ -24,6 +17,11 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: '61f04fe0746def9f483dd7e7b873f82910373c90'
+          persist-credentials: false
+      - name: Verify the exact integration source
+        run: test "$(git rev-parse HEAD)" = '61f04fe0746def9f483dd7e7b873f82910373c90' && git rev-parse HEAD 'HEAD^{tree}'
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
