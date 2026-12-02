@@ -20,7 +20,7 @@ struct MobileWireGuardDnsFlow {
 
 const MOBILE_EXIT_DNS_NAT_MAX_FLOWS: usize = 1_024;
 const MOBILE_EXIT_DNS_UDP_TTL: Duration = Duration::from_secs(30);
-const MOBILE_EXIT_DNS_TCP_TTL: Duration = Duration::from_secs(120);
+const MOBILE_EXIT_DNS_TCP_TTL: Duration = Duration::from_mins(2);
 
 struct MobileExitDnsNat {
     local_dns_server: Ipv4Addr,

@@ -226,8 +226,8 @@ pub(crate) fn write_daemon_network_cleanup_state(
             .context("daemon cleanup directory disappeared")?;
         // Reject an already untrusted journal before publishing new state.
         open_linux_daemon_cleanup_file(&directory, path)?;
-        return write_linux_daemon_cleanup_file(&directory, path, raw.as_bytes())
-            .with_context(|| format!("failed to write daemon cleanup file {}", path.display()));
+        write_linux_daemon_cleanup_file(&directory, path, raw.as_bytes())
+            .with_context(|| format!("failed to write daemon cleanup file {}", path.display()))
     }
     #[cfg(not(target_os = "linux"))]
     {

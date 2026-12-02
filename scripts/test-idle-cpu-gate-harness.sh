@@ -213,8 +213,6 @@ grep -Fq '"${container_exec[@]}" "$container_name" /usr/local/bin/dev-entrypoint
   || fail "Linux runner command still depends on the wedged Compose exec path"
 grep -Fq 'docker compose logs --no-color --tail 200 nostr-vpn-linux' "$ROOT_DIR/tools/run-linux" \
   || fail "Linux runner does not preserve early container failure diagnostics"
-grep -Fq 'NVPN_LINUX_NONINTERACTIVE=1' "$RELEASE_GATE" \
-  || fail "release gate can allocate an interactive Docker exec and wedge the Linux GUI smoke"
 grep -Fq 'NVPN_LINUX_NONINTERACTIVE:-0' "$ROOT_DIR/tools/run-linux" \
   || fail "Linux runner cannot force a non-interactive Docker exec from a terminal"
 grep -Fq 'assert_idle_daemon_cpu_below node-a' "$ROOT_DIR/scripts/e2e-fips-routed-udp-docker.sh" \

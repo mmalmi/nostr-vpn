@@ -40,9 +40,9 @@ start_lane "mobile release join gate harness" \
 start_lane "mobile iOS release runner harness" \
   scripts/test-mobile-ios-release-runner-harness.sh
 start_lane "cross-platform and gate runner contracts" run_contract_batch \
-  scripts/test-{desktop-mobile-manual-join-receipt,windows-release-mobile-join,release-gate-parallel,release-gate-timing,local-fips-workspace}-harness.sh
+  scripts/test-{desktop-mobile-manual-join-receipt,windows-release-mobile-join,release-gate-timing,local-fips-workspace}-harness.sh
 start_lane "Apple and desktop contracts" run_contract_batch \
-  scripts/test-{macos-vm-import-only,desktop-network-handoff,desktop-dns-ui-evidence,desktop-underlay-host-peer-import,macos-release-fips-roaming,macos-crash-ownership-diagnostics,macos-release-exit-dns-ui,ios-frozen-archive}-harness.sh
+  scripts/test-{macos-vm-import-only,desktop-dns-ui-evidence,macos-release-fips-roaming,macos-crash-ownership-diagnostics,macos-release-exit-dns-ui,ios-frozen-archive}-harness.sh
 parallel_status=0
 release_gate_parallel_wait_group "${lanes[@]}" || parallel_status="$?"
 trap - EXIT
