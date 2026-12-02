@@ -1,0 +1,29 @@
+{
+  "nostr-vpn": {
+    "name": "Nostr VPN",
+    "summary": "Reach your devices and share files across a private network.",
+    "description": "Connect to your home server from your laptop or phone using its .nvpn name. Create a network and approve the devices that can join. Peers use Nostr to find each other and connect directly when possible. When a direct connection is unavailable, the mesh can relay their encrypted traffic.\n\nChoose a device to send it a file. The recipient can accept or decline. For internet access, keep your usual connection or select a trusted device that has offered to share its connection.",
+    "screenshots": [
+      {
+        "platform": "macos",
+        "path": "screenshots/macos-connection.png",
+        "alt": "Choose how to connect to the internet"
+      },
+      {
+        "platform": "macos",
+        "path": "screenshots/macos-marketplace.png",
+        "alt": "Compare experimental internet providers"
+      },
+      {
+        "platform": "android",
+        "path": "screenshots/android-add-network.png",
+        "alt": "Create a network or join an existing one"
+      }
+    ]
+  },
+  "nvpn": {
+    "name": "nvpn",
+    "summary": "Run and manage a private mesh VPN from the command line.",
+    "description": "Bring a headless server into your private network. Start the daemon, generate a join request and have a network administrator approve the device. Once connected, you can reach other members by their .nvpn names.\n\nUse nvpn status to check the running daemon, or nvpn status --json to read its state from a script. Select a configuration for a particular network, manage device membership and install the daemon as a service for startup at boot."
+  }
+}
