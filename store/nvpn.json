@@ -4,6 +4,6 @@
   "publisher": "336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b",
   "id": "nvpn",
   "name": "nvpn",
-  "summary": "Run and manage a private mesh VPN from the command line.",
-  "description": "Bring a headless server into your private network. Start the daemon, generate a join request and have a network administrator approve the device. Once connected, you can reach other members by their .nvpn names.\n\nUse nvpn status to check the running daemon, or nvpn status --json to read its state from a script. Select a configuration for a particular network, manage device membership and install the daemon as a service for startup at boot."
+  "summary": "Run Nostr VPN from the command line.",
+  "description": "nvpn is the command-line component of Nostr VPN. Use it to run and manage a private mesh VPN on a headless server.\n\nStart the daemon, generate a join request and have a network administrator approve the device. Once connected, you can reach other members by their .nvpn names.\n\nUse nvpn status to check the running daemon, or nvpn status --json to read its state from a script. Select a configuration for a particular network, manage device membership and install the daemon as a service for startup at boot."
 }
