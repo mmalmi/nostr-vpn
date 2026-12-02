@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write;
 use std::net::IpAddr;
 #[cfg(all(unix, not(target_os = "macos")))]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
