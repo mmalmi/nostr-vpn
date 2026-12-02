@@ -251,7 +251,7 @@ resolve_magic_dns() {
   local node="$1"
   local name="$2"
   "${COMPOSE[@]}" exec -T "$node" sh -lc \
-    "dig +short @127.0.0.1 -p 1053 '$name' A | tail -n1" | tr -d '\r'
+    "dig +short @127.0.0.55 -p 1053 '$name' A | tail -n1" | tr -d '\r'
 }
 
 resolve_system_magic_dns() {
