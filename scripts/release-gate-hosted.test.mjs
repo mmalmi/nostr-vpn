@@ -367,7 +367,7 @@ fake_compose() {
       echo 'default dev utun100' ;;
     *'internet-target sh -lc timeout'*)
       [[ -f "$ROOT/funded" ]] || { echo 'capture started before funded admission' >&2; return 29; }
-      echo '198.19.246.10 > 198.19.246.100'
+      echo '198.19.246.10 > 198.51.100.100'
       ;;
     *) echo "unexpected command: $*" >&2; return 30 ;;
   esac
@@ -380,7 +380,7 @@ PAID_EXIT_SESSION_ID=session
 ALICE_TUNNEL_IP=10.44.0.1
 BOB_TUNNEL_IP=10.44.0.2
 NODE_A_PUBLIC_IP=198.19.246.10
-PUBLIC_INTERNET_TARGET=198.19.246.100
+PUBLIC_INTERNET_TARGET=198.51.100.100
 REALIZED_IP_LOG="$ROOT/capture.log"
 PUBLIC_PING_LOG="$ROOT/ping.log"
 ${fixture.slice(helperStart, helperEnd)}

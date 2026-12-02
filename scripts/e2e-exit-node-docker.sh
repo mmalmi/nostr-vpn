@@ -16,7 +16,8 @@ IDLE_CPU_MAX_PERCENT="${NVPN_E2E_IDLE_CPU_MAX_PERCENT:-80}"
 MESH_REFRESH_SECS="${NVPN_EXIT_NODE_E2E_MESH_REFRESH_SECS:-5}"
 NODE_A_PUBLIC_IP="${NVPN_E2E_NODE_A_PUBLIC_IP:-198.18.242.10}"
 NAT_B_PUBLIC_IP="${NVPN_E2E_NAT_B_PUBLIC_IP:-198.18.242.11}"
-PUBLIC_INTERNET_TARGET="${NVPN_EXIT_NODE_E2E_PUBLIC_IP:-198.18.242.100}"
+INTERNET_TARGET_BRIDGE_IP="${NVPN_E2E_INTERNET_TARGET_IP:-198.18.242.100}"
+PUBLIC_INTERNET_TARGET="${NVPN_EXIT_NODE_E2E_PUBLIC_IP:-198.51.100.100}"
 NODE_B_PRIVATE_SUBNET="${NVPN_E2E_PRIVATE_B_SUBNET:-172.30.242.0/24}"
 NODE_B_PRIVATE_PREFIX="${NODE_B_PRIVATE_SUBNET%.*}."
 PRIVATE_B_GATEWAY_IP="${NVPN_E2E_PRIVATE_B_GATEWAY_IP:-172.30.242.1}"
@@ -528,7 +529,7 @@ run_spilman_resale_matrix() {
   "${COMPOSE[@]}" exec -T internet-target ip address add "$PAID_EXIT_RESALE_TARGET/32" dev lo
   for node in node-a wireguard-upstream; do
     "${COMPOSE[@]}" exec -T "$node" ip route replace "$PAID_EXIT_RESALE_TARGET/32" \
-      via "$PUBLIC_INTERNET_TARGET"
+      via "$INTERNET_TARGET_BRIDGE_IP"
   done
   assert_buyer_egress_source "$NODE_A_PUBLIC_IP" direct
 
@@ -609,7 +610,7 @@ run_spilman_resale_matrix() {
     --exit-node none \
     --exit-node-leak-protection false >/dev/null
   "${COMPOSE[@]}" exec -T node-a ip route replace "$PAID_EXIT_RESALE_TARGET/32" \
-    via "$PUBLIC_INTERNET_TARGET"
+    via "$INTERNET_TARGET_BRIDGE_IP"
   assert_buyer_egress_source "$NODE_A_PUBLIC_IP" direct-restored
   echo "paid-exit resale matrix passed: Direct, WireGuard, private FIPS, fail-closed, Direct restored"
 }
@@ -819,6 +820,17 @@ fi
 for service in "${SERVICES[@]}"; do
   wait_for_service "$service"
 done
+if [[ "$PUBLIC_INTERNET_TARGET" != "$INTERNET_TARGET_BRIDGE_IP" ]]; then
+  "${COMPOSE[@]}" exec -T internet-target ip address replace "$PUBLIC_INTERNET_TARGET/32" dev lo
+  for route_node in node-a nat-b; do
+    "${COMPOSE[@]}" exec -T "$route_node" ip route replace "$PUBLIC_INTERNET_TARGET/32" \
+      via "$INTERNET_TARGET_BRIDGE_IP"
+  done
+  if "${COMPOSE[@]}" ps -q wireguard-upstream 2>/dev/null | grep -q .; then
+    "${COMPOSE[@]}" exec -T wireguard-upstream ip route replace "$PUBLIC_INTERNET_TARGET/32" \
+      via "$INTERNET_TARGET_BRIDGE_IP"
+  fi
+fi
 if truthy "$PAID_EXIT_MODE" && [[ "$PAID_EXIT_PAYMENT_MODE" == "spilman" ]]; then
   wait_for_cashu_mint
   start_paid_exit_probe_fixture
