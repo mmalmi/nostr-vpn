@@ -15,5 +15,9 @@
       "file": "screenshots/macos-marketplace.png",
       "url": "https://cdn.iris.to/e7302066ce6270a5f40e2f4fc7df6705f9a4e24d8a63410857b16b5111078e2f"
     }
-  ]
+  ],
+  "icon": {
+    "file": "nostr-vpn-icon.png",
+    "url": "https://cdn.zapstore.dev/05e4e04d733c41a48b640fdfdebdc532f4bf9add92dcce5bf6a6f67b93f37ae7"
+  }
 }
