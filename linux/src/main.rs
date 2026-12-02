@@ -4,7 +4,7 @@ mod qr_scan;
 mod tray;
 mod updater;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -40,6 +40,7 @@ type LiveUpdate = Rc<dyn Fn(&NativeAppState)>;
 
 #[derive(Clone, Default)]
 struct AppRuntime {
+    config_path: Rc<OnceCell<PathBuf>>,
     model: Rc<RefCell<Option<AppRef>>>,
     pending_urls: Rc<RefCell<Vec<String>>>,
     pending_files: Rc<RefCell<Vec<PathBuf>>>,
@@ -211,6 +212,7 @@ struct AppModel {
 
 impl AppModel {
     fn new(
+        config_path: PathBuf,
         window: adw::ApplicationWindow,
         sidebar: gtk::Box,
         update_bar: gtk::Box,
@@ -223,7 +225,7 @@ impl AppModel {
         // (workspace-inherited). The linux crate is excluded from the workspace
         // so its CARGO_PKG_VERSION drifts from nostr-vpn-app-core's.
         let (core_requests, core_results) =
-            start_core_worker(|| FfiApp::new(default_data_dir(), String::new()));
+            start_core_worker(move || FfiApp::new_with_config_path(config_path, String::new(), None));
         let state = NativeAppState::default();
         let mut drafts = Drafts::default();
         drafts.sync_from_state(&state);

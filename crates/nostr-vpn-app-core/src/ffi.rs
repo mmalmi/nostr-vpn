@@ -91,19 +91,7 @@ impl FfiApp {
     #[allow(clippy::needless_pass_by_value)]
     #[must_use]
     pub fn new(data_dir: String, app_version: String) -> Arc<Self> {
-        let config_path = native_config_path(&data_dir);
-        let runtime =
-            NativeAppRuntime::new_with_config_path(config_path.clone(), app_version.clone(), None)
-                .unwrap_or_else(|error| {
-                    NativeAppRuntime::from_startup_error_for_config(
-                        &error,
-                        config_path,
-                        app_version,
-                    )
-                });
-        Arc::new(Self {
-            runtime: Mutex::new(runtime),
-        })
+        Self::new_with_config_path(native_config_path(&data_dir), app_version, None)
     }
 
     #[must_use]
@@ -147,8 +135,14 @@ impl FfiApp {
         app_version: String,
         nvpn_bin: Option<PathBuf>,
     ) -> Arc<Self> {
-        let runtime = NativeAppRuntime::new_with_config_path(config_path, app_version, nvpn_bin)
-            .unwrap_or_else(|error| NativeAppRuntime::from_startup_error(&error));
+        let runtime = NativeAppRuntime::new_with_config_path(
+            config_path.clone(),
+            app_version.clone(),
+            nvpn_bin,
+        )
+        .unwrap_or_else(|error| {
+            NativeAppRuntime::from_startup_error_for_config(&error, config_path, app_version)
+        });
         Arc::new(Self {
             runtime: Mutex::new(runtime),
         })
