@@ -10,6 +10,30 @@ fn main() -> glib::ExitCode {
         .application_id(APP_ID)
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
+    app.add_main_option(
+        "config",
+        0.into(),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::Filename,
+        "Use an existing nvpn configuration file",
+        Some("FILE"),
+    );
+    app.add_main_option(
+        "hidden",
+        0.into(),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Start without presenting the window",
+        None,
+    );
+    app.add_main_option(
+        "send-files",
+        0.into(),
+        glib::OptionFlags::NONE,
+        glib::OptionArg::None,
+        "Send the files supplied on the command line",
+        None,
+    );
     app.connect_startup(|_| {
         install_css();
         gtk::Window::set_default_icon_name("nostr-vpn");
@@ -23,25 +47,40 @@ fn main() -> glib::ExitCode {
     {
         let runtime = runtime.clone();
         app.connect_command_line(move |app, command_line| {
-            let mut present = true;
-            let mut urls = Vec::new();
-            let mut sending_files = false;
-            for arg in command_line.arguments() {
-                let arg = arg.to_string_lossy();
-                if arg == "--send-files" {
-                    sending_files = true;
-                    present = true;
-                    continue;
+            let options = command_line.options_dict();
+            if let Some(requested) = options
+                .lookup::<PathBuf>("config")
+                .expect("registered filename option")
+            {
+                let Some(path) = command_line.create_file_for_arg(requested).path() else {
+                    return glib::ExitCode::from(3).into();
+                };
+                if !path.is_file() {
+                    return glib::ExitCode::from(3).into();
                 }
+                let active = runtime.config_path.get_or_init(|| path.clone());
+                let same_file = || {
+                    active
+                        .canonicalize()
+                        .ok()
+                        .zip(path.canonicalize().ok())
+                        .is_some_and(|(active, requested)| active == requested)
+                };
+                if active != &path && !same_file() {
+                    return glib::ExitCode::from(2).into();
+                }
+            }
+            let sending_files = options.contains("send-files");
+            let mut present = sending_files || !options.contains("hidden");
+            let mut urls = Vec::new();
+            for arg in command_line.arguments().into_iter().skip(1) {
+                let arg = arg.to_string_lossy();
                 if sending_files {
                     let path = PathBuf::from(arg.as_ref());
                     if path.is_absolute() {
                         runtime.pending_files.borrow_mut().push(path);
                     }
                     continue;
-                }
-                if arg == "--hidden" {
-                    present = false;
                 }
                 if arg.starts_with("nvpn://") {
                     urls.push(arg.into_owned());
@@ -54,7 +93,14 @@ fn main() -> glib::ExitCode {
             glib::ExitCode::SUCCESS.into()
         });
     }
-    app.run()
+    let exit = app.run();
+    // GApplication forwards the primary instance's exit code to the invoking terminal.
+    if exit == glib::ExitCode::from(2) {
+        eprintln!("Quit the running Nostr VPN app before opening another configuration.");
+    } else if exit == glib::ExitCode::from(3) {
+        eprintln!("--config requires an existing local nvpn configuration file.");
+    }
+    exit
 }
 
 fn run_update_e2e_from_args() -> Option<glib::ExitCode> {
@@ -236,6 +282,10 @@ fn build_ui(app: &adw::Application, runtime: &AppRuntime, present: bool) {
     window.set_content(Some(&toolbar));
 
     let model = Rc::new(RefCell::new(AppModel::new(
+        runtime
+            .config_path
+            .get_or_init(nostr_vpn_core::platform_paths::linux_user_config_path)
+            .clone(),
         window.clone(),
         sidebar.clone(),
         update_bar.clone(),

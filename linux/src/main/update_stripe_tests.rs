@@ -99,6 +99,7 @@ mod update_stripe_tests {
         let update_bar = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let window = adw::ApplicationWindow::new(&application);
         let mut model = AppModel::new(
+            nostr_vpn_core::platform_paths::linux_user_config_path(),
             window.clone(),
             gtk::Box::new(gtk::Orientation::Vertical, 0),
             update_bar.clone(),

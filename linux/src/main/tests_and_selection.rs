@@ -51,6 +51,7 @@ mod tests {
         application.register(gio::Cancellable::NONE).unwrap();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let mut model = AppModel::new(
+            nostr_vpn_core::platform_paths::linux_user_config_path(),
             adw::ApplicationWindow::new(&application),
             gtk::Box::new(gtk::Orientation::Vertical, 0),
             gtk::Box::new(gtk::Orientation::Vertical, 0),
