@@ -1,0 +1,15 @@
+{
+  "schema": "haps.listing.v1",
+  "channel": "zapstore",
+  "publisher": "336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b",
+  "id": "fi.siriusbusiness.nvpn",
+  "name": "Nostr VPN",
+  "summary": "Reach your devices and share files across a private network.",
+  "description": "Connect to your home server from your laptop or phone using its .nvpn name. Create a network and approve the devices that can join. Peers use Nostr to find each other and connect directly when possible. When a direct connection is unavailable, the mesh can relay their encrypted traffic.\n\nChoose a device to send it a file. The recipient can accept or decline. For internet access, keep your usual connection or select a trusted device that has offered to share its connection.",
+  "images": [
+    {
+      "file": "screenshots/android-add-network.png",
+      "url": "https://cdn.zapstore.dev/a19282fdf5bd3d435d76a911c580ea4ff580e466442ab016957e78026863286a"
+    }
+  ]
+}
