@@ -1,6 +1,8 @@
+import type { T } from '@start9labs/start-sdk'
 import { i18n } from './i18n'
 import { sdk } from './sdk'
-import { dataMount, uiPort } from './utils'
+import { panelStore } from './panelStore'
+import { dataMount, panelBackend, uiPort } from './utils'
 
 const commonEnv = {
   HOME: '/data/home',
@@ -8,23 +10,27 @@ const commonEnv = {
   RUST_LOG: 'info',
 }
 
-export const main = sdk.setupMain(async ({ effects }) => {
+export const main = sdk.setupMain(async ({ effects }) =>
+  sdk.Daemons.dynamic(effects, planDaemons),
+)
+
+async function planDaemons({ effects }: { effects: T.Effects }) {
   console.info(i18n('Starting Nostr VPN'))
 
-  const daemonSub = await sdk.SubContainer.of(
+  const daemonSub = sdk.SubContainer.of(
     effects,
     { imageId: 'app' },
     dataMount,
     'nostr-vpn-daemon',
   )
-  const webSub = await sdk.SubContainer.of(
+  const webSub = sdk.SubContainer.of(
     effects,
     { imageId: 'app' },
     dataMount,
     'nostr-vpn-web',
   )
 
-  return sdk.Daemons.of(effects)
+  const daemons = sdk.Daemons.of(effects)
     .addOneshot('prepare-data', {
       subcontainer: daemonSub,
       exec: {
@@ -55,17 +61,23 @@ export const main = sdk.setupMain(async ({ effects }) => {
       },
       requires: ['prepare-data'],
     })
+
+  const enabled = await panelStore
+    .read((s) => Boolean(s.controlPanelPassword))
+    .const(effects)
+  if (!enabled) return daemons
+
+  return daemons
     .addDaemon('web', {
       subcontainer: webSub,
       exec: {
         command: [
-          'sh',
-          '-ec',
-          [
-            'bind_ip="$(ip -4 -o addr show dev eth0 scope global | awk \'{ split($4, a, "/"); print a[1]; exit }\')"',
-            'test -n "$bind_ip"',
-            `exec /usr/local/bin/nvpn-web --listen "$bind_ip:${uiPort}" --behind-trusted-proxy --config /data/config/nvpn/config.toml`,
-          ].join('\n'),
+          '/usr/local/bin/nvpn-web',
+          '--listen',
+          panelBackend,
+          '--behind-trusted-proxy',
+          '--config',
+          '/data/config/nvpn/config.toml',
         ],
         env: {
           ...commonEnv,
@@ -75,13 +87,29 @@ export const main = sdk.setupMain(async ({ effects }) => {
         },
       },
       ready: {
-        display: i18n('Web Interface'),
+        display: null,
         fn: () =>
-          sdk.healthCheck.runHealthScript(['pgrep', '-x', 'nvpn-web'], webSub, {
-            message: () => i18n('The web interface is ready'),
-            errorMessage: i18n('The web interface is not ready'),
-          }),
+          sdk.healthCheck.runHealthScript(['pgrep', '-x', 'nvpn-web'], webSub),
       },
       requires: ['daemon'],
     })
-})
+    .addDaemon('web-listener', {
+      subcontainer: webSub,
+      exec: {
+        command: [
+          'socat',
+          `TCP4-LISTEN:${uiPort},so-bindtodevice=eth0,fork,reuseaddr`,
+          `TCP4:${panelBackend}`,
+        ],
+      },
+      ready: {
+        display: i18n('Web Interface'),
+        fn: () =>
+          sdk.healthCheck.checkPortListening(effects, uiPort, {
+            successMessage: i18n('The web interface is ready'),
+            errorMessage: i18n('The web interface is not ready'),
+          }),
+      },
+      requires: ['web'],
+    })
+}

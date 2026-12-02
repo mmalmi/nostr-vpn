@@ -69,6 +69,7 @@ RUN --mount=type=bind,from=bookworm-index,target=/snapshot \
       libdbus-1-3 \
       nftables \
       procps \
+      socat \
       wireguard-tools \
     && rm -rf /var/lib/apt/lists/*
 

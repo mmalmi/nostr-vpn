@@ -1,6 +1,10 @@
 # Nostr VPN on StartOS
 
-Open the web UI after the service starts. Create a private network, then use
+Under **Actions**, choose **Set Control Panel Password** and save the generated
+password. Open the HTTPS web UI in StartOS and sign in as `admin`. If you
+already set a password in the community package, use your existing password.
+
+Create a private network, then use
 each new device's signed join-request QR or link to approve phones, laptops,
 or other Nostr VPN devices.
 

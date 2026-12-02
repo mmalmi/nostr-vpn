@@ -10,6 +10,13 @@ const dict = {
   'Web UI': 6,
   'Open the Nostr VPN control panel': 7,
   'The mesh daemon is not running': 8,
+  'Set Control Panel Password': 9,
+  'Generate a password for the Nostr VPN control panel.': 10,
+  'This replaces the current password.': 11,
+  'Control Panel Password': 12,
+  'Sign in as admin with this password.': 13,
+  Password: 14,
+  'Set a password to open the control panel.': 15,
 } as const
 
 export type I18nKey = keyof typeof dict
