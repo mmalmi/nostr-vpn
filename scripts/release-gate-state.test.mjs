@@ -68,7 +68,7 @@ test('candidate preflight checks StartOS once and packages Cargo even when sourc
   const { root, git } = fixture(t)
   mkdirSync(join(root, 'scripts'))
   writeFileSync(join(root, 'scripts/sync-versions.mjs'), '')
-  for (const name of ['check-source-file-lines.sh', 'test-release-gate-orchestration.sh']) {
+  for (const name of ['check-source-file-lines.sh']) {
     writeFileSync(join(root, 'scripts', name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   }
   writeFileSync(join(root, 'scripts/publish.sh'), '#!/bin/sh\nprintf "packaged\\n" >> count\n', { mode: 0o755 })
@@ -107,7 +107,7 @@ for (const failedCommand of ['ci', 'run check', 'run build']) {
     const { root } = fixture(t)
     mkdirSync(join(root, 'scripts'))
     writeFileSync(join(root, 'scripts/sync-versions.mjs'), '')
-    for (const name of ['check-source-file-lines.sh', 'test-release-gate-orchestration.sh', 'publish.sh']) {
+    for (const name of ['check-source-file-lines.sh', 'publish.sh']) {
       writeFileSync(join(root, 'scripts', name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     }
     const preflight = readFileSync(resolve('scripts/release-gate.sh'), 'utf8')

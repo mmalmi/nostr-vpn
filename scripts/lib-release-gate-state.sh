@@ -25,3 +25,24 @@ release_gate_checkpoint_run() {
   "$@"
   node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "$label" finish >/dev/null
 }
+
+release_gate_checkpoint_run_with_receipts() {
+  local label="$1" receipt_csv="$2" action mode="" path
+  shift 2
+  [[ -n "$RELEASE_GATE_STATE_DIR" ]] || { "$@"; return; }
+  local -a receipts=()
+  IFS=',' read -r -a receipts <<<"$receipt_csv"
+  for path in "${receipts[@]}"; do
+    if [[ -z "$path" || ! -f "$path" ]]; then
+      mode="force"
+      break
+    fi
+  done
+  action="$(node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "$label" begin "$mode")"
+  if [[ "$action" == reuse ]]; then
+    printf 'Reusing validated check for unchanged inputs: %s\n' "$label"
+    return 0
+  fi
+  "$@"
+  node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "$label" finish >/dev/null
+}
