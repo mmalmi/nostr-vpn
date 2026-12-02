@@ -26,10 +26,16 @@ release_gate_parallel_init() { RELEASE_GATE_PARALLEL_LOG_DIR="$1"; }
 release_gate_timing_init() { :; }
 release_gate_cleanup() { echo "cleanup-status:$?"; }
 release_gate_timing_run() {
+  local target="$2"
+  if [[ "$target" == release_gate_checkpoint_run ]]; then
+    target="$4"
+  elif [[ "$target" == release_gate_checkpoint_run_with_receipts ]]; then
+    target="$5"
+  fi
   if [[ "$NVPN_TEST_FULL_ROUTE" == 1 ]]; then
-    echo "check:$2"
-    [[ "$2" != "$NVPN_TEST_FAIL_CHECK" ]] || return 75
-  elif [[ "$2" == ./scripts/security-audit-rust.sh ]]; then
+    echo "check:$target"
+    [[ "$target" != "$NVPN_TEST_FAIL_CHECK" ]] || return 75
+  elif [[ "$target" == ./scripts/security-audit-rust.sh ]]; then
     echo dependency-security
   else
     shift; "$@"
@@ -94,9 +100,9 @@ test('hosted entrypoint runs portable checks without fleet or private mint prepa
   for (const check of [
     'source-preflight', 'docker-prerequisites', 'dependency-security', 'static-rust-and-cli',
     'public-fips-transit', 'build-node', 'build-web', 'routing-and-roaming',
-    'lane:Docker NAT-safe MTU', 'lane:Docker kernel WireGuard exit',
-    'lane:Docker userspace WireGuard exit', 'lane:Web/StartOS manual join',
-    'lane:Umbrel authenticated requester join', 'joined-functional-lanes',
+    'lane:Docker NAT-safe MTU', 'lane:Docker userspace WireGuard exit',
+    'lane:Web/StartOS manual join', 'lane:Umbrel authenticated requester join',
+    'joined-functional-lanes',
   ]) assert.ok(result.stdout.includes(check), `missing ${check}`)
   assert.doesNotMatch(result.stdout, /forbidden-fleet|private-mint|Linux ARM64 CLI|Spilman/)
 })
@@ -153,11 +159,10 @@ ensure_release_gate_docker_prerequisites
   }
 })
 
-test('default Docker gate retains both paid-exit fixtures and their mint build', () => {
+test('default Docker gate retains automatic paid-exit fixture and its mint build', () => {
   const result = runRoute('build_release_gate_docker_images; run_docker_isolated_functional_gates')
   assert.equal(result.status, 0, result.stderr)
   assert.match(result.stdout, /build-private-mint/)
-  assert.match(result.stdout, /lane:Docker Spilman paid exit/)
   assert.match(result.stdout, /lane:Docker automatic Spilman paid exit/)
   assert.match(result.stdout, /joined-functional-lanes/)
 })
@@ -182,8 +187,7 @@ test('full gate completes and seals one serial phone window before the unattende
     'run_windows_release_mobile_join_e2e_gate', 'run_linux_release_mobile_join_e2e_gate',
     'run_mobile_qr_join_latency_gate', 'run_local_fips_transit_gate',
     'run_docker_signal_gates', 'run_docker_isolated_functional_gates',
-    'run_docker_perf_gate', './scripts/release-gate-host-pair-latency.sh',
-    './scripts/release-gate-host-pair-loaded-latency.sh', 'run_macos_daemon_idle_cpu_gate',
+    'run_docker_perf_gate',
   ]) assert.ok(checks.indexOf(check) > seal, `${check} interrupted the phone window or was omitted`)
   assert.match(result.stdout, /Release gate passed/)
 })
@@ -275,7 +279,7 @@ test('a failed iPhone lane preserves the independently completing Android proof'
   try {
     const result = spawnSync('bash', ['-c', `
 set -euo pipefail
-ROOT_DIR="$1"
+export ROOT_DIR="$1"
 source "$2"
 cd "$ROOT_DIR"
 mkdir scripts
@@ -416,4 +420,56 @@ test('shared browser inputs are installed before any parallel reader', () => {
   const reader = lines.findIndex(line => line.startsWith('lane:'))
   assert.ok(install >= 0 && chromium > install && reader > chromium, result.stdout)
   assert.equal(lines.filter(line => line.includes('install --frozen-lockfile')).length, 1)
+})
+
+test('local Docker Desktop serializes mobile WireGuard exit lanes and uses 15s Android idle settle', () => {
+  const root = mkdtempSync(join(tmpdir(), 'nvpn-local-mobile-wg-'))
+  const body = source.match(/^run_mobile_wireguard_exit_gates\(\) \{[\s\S]*?^\}/m)?.[0]
+  assert.ok(body)
+  const helper = join(process.cwd(), 'scripts/lib-release-gate-parallel.sh')
+  try {
+    const result = spawnSync('bash', ['-c', `
+set -euo pipefail
+export ROOT_DIR="$1"
+source "$2"
+cd "$ROOT_DIR"
+mkdir scripts
+cat >scripts/mobile-wireguard-exit-e2e.sh <<'PHONE'
+#!/bin/bash
+printf 'start:%s:%s\\n' "$1" "\${NVPN_ANDROID_IDLE_CPU_SETTLE_SECONDS:-}" >> "$ROOT_DIR/events.log"
+if [[ "$1" == android ]]; then
+  sleep 0.2
+  printf 'end:android\\n' >> "$ROOT_DIR/events.log"
+  exit 75
+fi
+printf 'end:ios\\n' >> "$ROOT_DIR/events.log"
+printf '{}\\n' >"$NVPN_MOBILE_IOS_NETWORK_EVIDENCE_OUTPUT"
+PHONE
+chmod +x scripts/mobile-wireguard-exit-e2e.sh
+release_gate_parallel_init "$ROOT_DIR/logs"
+trap 'release_gate_parallel_cancel_all' EXIT
+release_gate_run_with_timeout() { shift 2; "$@"; }
+bool_is_true() { [[ "\${1:-0}" == 1 ]]; }
+NVPN_RELEASE_GATE_MOBILE_WG_EXIT_E2E=required
+unset NVPN_MOBILE_WG_EXIT_FIXTURE_SSH_HOST
+MOBILE_WG_EXIT_IMAGE_READY=1
+NVPN_IDLE_CPU_GATE=0
+MOBILE_WG_EXIT_TIMEOUT_SECS=5
+ANDROID_RELEASE_FOREGROUND_IDLE_CPU_MAX_PERCENT=2
+ANDROID_RELEASE_FOREGROUND_IDLE_CPU_SAMPLE_SECONDS=60
+MOBILE_ANDROID_APP_READY=0
+MOBILE_IOS_APP_READY=0
+${body}
+run_mobile_wireguard_exit_gates
+`, '_', root, helper], { encoding: 'utf8', timeout: 10_000 })
+    assert.ifError(result.error)
+    assert.equal(result.status, 75, result.stderr)
+    assert.equal(readFileSync(join(root, 'logs/mobile-network/ios-wireguard-dns.json'), 'utf8'), '{}\n')
+    assert.deepEqual(
+      readFileSync(join(root, 'events.log'), 'utf8').trim().split('\n'),
+      ['start:android:15', 'end:android', 'start:ios:', 'end:ios'],
+    )
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

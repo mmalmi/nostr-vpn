@@ -130,6 +130,8 @@ export function checkpoint(dir, label, operation, mode = '') {
     'CLI e2e checks',
     'Android static checks',
     'Local FIPS websocket transit timing regression',
+    'Local mobile QR join latency',
+    'Local FIPS public transit',
     'Windows platform UI',
     'Linux platform UI',
     'Linux exclusive desktop network',

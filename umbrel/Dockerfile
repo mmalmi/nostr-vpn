@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-FROM node:24-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS web-builder
+FROM --platform=$BUILDPLATFORM node:24-bookworm@sha256:d862bb5d082c5ae0210ac07e8c0344cb8cf7bef6d78e9b8c50c179da923108ea AS web-builder
 WORKDIR /work/web/control-panel
 
 COPY web/control-panel/package.json web/control-panel/pnpm-lock.yaml ./
@@ -47,8 +47,8 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY vendor ./vendor
 
-RUN --mount=type=cache,id=nostr-vpn-umbrel-cargo-registry-${TARGETPLATFORM},target=/usr/local/cargo/registry \
-    --mount=type=cache,id=nostr-vpn-umbrel-cargo-git-${TARGETPLATFORM},target=/usr/local/cargo/git \
+RUN --mount=type=cache,id=nostr-vpn-umbrel-cargo-registry,sharing=locked,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=nostr-vpn-umbrel-cargo-git,sharing=locked,target=/usr/local/cargo/git \
     --mount=type=cache,id=nostr-vpn-umbrel-cargo-target-${TARGETPLATFORM},target=/work/target \
     cargo build --release --locked -p nvpn -p nostr-vpn-web \
     && mkdir -p /out \

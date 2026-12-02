@@ -1684,7 +1684,7 @@ printf '{"id":"nostr-vpn","version":"4.1.5:0","virtualNetworking":true,"images":
     ?.match(/^haps import-release (.+?) --config /)?.[1]
   assert.match(sourceStage ?? '', /nvpn-final-release-stage-[^/]+\/stage$/)
   assert.equal(existsSync(sourceStage), false)
-  assert.deepEqual(htreeCommands, [
+  const expectedPrefix = [
     'user',
     'status',
     'release publish --help',
@@ -1697,12 +1697,22 @@ printf '{"id":"nostr-vpn","version":"4.1.5:0","virtualNetworking":true,"images":
     'status',
     'release publish --help',
     `push --force ${fakeCid}`,
-    ...[...stagedBefore.keys()].map((path) => `cat ${fakeCid}/${path}`),
+  ]
+  const expectedCats = [...stagedBefore.keys()].map((path) => `cat ${fakeCid}/${path}`).sort()
+  const expectedSuffix = [
     'user',
     'status',
     'release publish --help',
     `release publish releases/test v4.1.5 ${fakeCid} --legacy-keys --draft`,
-  ])
+  ]
+  assert.deepEqual(htreeCommands.slice(0, expectedPrefix.length), expectedPrefix)
+  assert.deepEqual(
+    htreeCommands
+      .slice(expectedPrefix.length, htreeCommands.length - expectedSuffix.length)
+      .sort(),
+    expectedCats,
+  )
+  assert.deepEqual(htreeCommands.slice(htreeCommands.length - expectedSuffix.length), expectedSuffix)
   assert.match(
     readFileSync(join(scripts, 'local-release.mjs'), 'utf8'),
     /for \(const path of htreeReleaseMetadataPaths\)[\s\S]*?No exact staged htree metadata binding exists for \$\{path\}/,
@@ -3548,4 +3558,66 @@ adw = { package = "libadwaita", version = "0.7" }
   const next = bumpCargoPackageVersion(input, '4.0.6')
   assert.match(next, /\[package\][\s\S]*version = "4\.0\.6"/)
   assert.match(next, /adw = \{ package = "libadwaita", version = "0\.7" \}/)
+})
+
+test('promotion parallelizes independent channels, skips duplicate draft force-push, and reuses exact Cargo preflight receipts', () => {
+  const localRelease = readFileSync(join(process.cwd(), 'scripts/local-release.mjs'), 'utf8')
+  assert.match(localRelease, /draft \? \['push', '--force', cid\] : \['push', cid\]/)
+  assert.match(localRelease, /runPromotionWorker\('preflight-crates'/)
+  assert.match(localRelease, /runPromotionWorker\('github'/)
+  assert.match(localRelease, /runPromotionWorker\('umbrel'/)
+  assert.match(localRelease, /runPromotionWorker\('crates'/)
+  assert.match(localRelease, /runPromotionWorker\('zapstore'/)
+  assert.match(localRelease, /Promise\.allSettled\(channelTasks/)
+
+  const publishScript = readFileSync(join(process.cwd(), 'scripts/publish.sh'), 'utf8')
+  const reuseFn = publishScript.match(/^reuse_exact_preflight_package_receipts\(\) \{[\s\S]*?^\}/m)?.[0]
+  assert.ok(reuseFn, 'publish.sh defines reuse_exact_preflight_package_receipts')
+
+  const root = mkdtempSync(join(tmpdir(), 'nvpn-cargo-receipt-reuse-'))
+  try {
+    const targetDir = join(root, 'target')
+    const packageDir = join(targetDir, 'package')
+    const receiptDir = join(root, 'receipts')
+    mkdirSync(packageDir, { recursive: true })
+    mkdirSync(receiptDir, { recursive: true })
+    const crateBytes = Buffer.from('exact-crate-bytes')
+    const cratePath = join(packageDir, 'nostr-vpn-core-4.1.24.crate')
+    writeFileSync(cratePath, crateBytes)
+    const sha = createHash('sha256').update(crateBytes).digest('hex')
+    const receiptPath = join(receiptDir, 'nostr-vpn-core.json')
+    writeFileSync(receiptPath, JSON.stringify({
+      schema: 1,
+      kind: 'nvpn-cargo-package-publication-v1',
+      crate: 'nostr-vpn-core',
+      appGitSha: 'a'.repeat(40),
+      appGitTree: 'b'.repeat(40),
+      releaseTag: 'v4.1.24',
+      packageSha256: sha,
+      packageSize: crateBytes.length,
+    }))
+
+    const runCheck = (expectedSha = 'a'.repeat(40)) => spawnSync('bash', ['-c', `
+set -euo pipefail
+verify_exact_release_source() { :; }
+cargo() {
+  printf '%s\\n' '{"target_directory":"${targetDir}","packages":[{"name":"nostr-vpn-core","version":"4.1.24"}]}'
+}
+PACKAGE_RECEIPT_DIR="${receiptDir}"
+EXPECTED_COMMIT="${expectedSha}"
+EXPECTED_TREE="${'b'.repeat(40)}"
+EXPECTED_TAG="v4.1.24"
+ALL_CRATES=(nostr-vpn-core)
+${reuseFn}
+reuse_exact_preflight_package_receipts
+`], { encoding: 'utf8', timeout: 5000 })
+
+    const matched = runCheck()
+    assert.equal(matched.status, 0, `matching receipt and crate bytes must be reused: ${matched.stderr}`)
+    assert.notEqual(runCheck('c'.repeat(40)).status, 0, 'mismatched commit must reject reuse')
+    writeFileSync(cratePath, Buffer.from('tampered-bytes'))
+    assert.notEqual(runCheck().status, 0, 'tampered crate bytes must reject reuse')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

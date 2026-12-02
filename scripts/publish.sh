@@ -163,6 +163,62 @@ output.chmod(0o600)
 PY
 }
 
+reuse_exact_preflight_package_receipts() {
+    verify_exact_release_source
+    cargo metadata --locked --no-deps --format-version 1 \
+        | python3 -c '
+import hashlib
+import json
+import pathlib
+import sys
+
+receipt_dir = pathlib.Path(sys.argv[1])
+expected_commit = sys.argv[2]
+expected_tree = sys.argv[3]
+expected_tag = sys.argv[4]
+crates = sys.argv[5:]
+
+metadata = json.load(sys.stdin)
+target_dir = pathlib.Path(metadata["target_directory"])
+versions = {pkg["name"]: pkg["version"] for pkg in metadata["packages"]}
+
+if not crates:
+    raise SystemExit(1)
+
+for crate in crates:
+    receipt_path = receipt_dir / f"{crate}.json"
+    if not receipt_path.is_file() or receipt_path.is_symlink():
+        raise SystemExit(1)
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if (
+        receipt.get("schema") != 1
+        or receipt.get("kind") != "nvpn-cargo-package-publication-v1"
+        or receipt.get("crate") != crate
+        or receipt.get("appGitSha") != expected_commit
+        or receipt.get("appGitTree") != expected_tree
+        or receipt.get("releaseTag") != expected_tag
+    ):
+        raise SystemExit(1)
+    version = versions.get(crate)
+    if not version:
+        raise SystemExit(1)
+    package_path = target_dir / "package" / f"{crate}-{version}.crate"
+    if not package_path.is_file() or package_path.is_symlink():
+        raise SystemExit(1)
+    payload = package_path.read_bytes()
+    if (
+        len(payload) != receipt.get("packageSize")
+        or hashlib.sha256(payload).hexdigest() != receipt.get("packageSha256")
+    ):
+        raise SystemExit(1)
+' \
+            "$PACKAGE_RECEIPT_DIR" \
+            "$EXPECTED_COMMIT" \
+            "$EXPECTED_TREE" \
+            "$EXPECTED_TAG" \
+            "${ALL_CRATES[@]}"
+}
+
 verify_published_crate() {
     local crate="$1"
     local version expected downloaded actual
@@ -464,12 +520,18 @@ if [[ "$PREFLIGHT_ONLY" -eq 1 ]]; then
     preflight_crates_io_credentials
 fi
 
-verify_cargo_packages
-if [[ -z "$DRY_RUN" ]]; then
-    verify_exact_release_source
-    for crate in "${ALL_CRATES[@]}"; do
-        bind_package_digest "$crate"
-    done
+if [[ "$PREFLIGHT_ONLY" -eq 0 && -z "$DRY_RUN" ]] \
+    && reuse_exact_preflight_package_receipts
+then
+    echo "[ok] Reusing exact verified Cargo package receipts from preflight."
+else
+    verify_cargo_packages
+    if [[ -z "$DRY_RUN" ]]; then
+        verify_exact_release_source
+        for crate in "${ALL_CRATES[@]}"; do
+            bind_package_digest "$crate"
+        done
+    fi
 fi
 if [[ "$PREFLIGHT_ONLY" -eq 1 || -n "$DRY_RUN" ]]; then
     echo "[ok] Every distributable Cargo package built successfully."
@@ -477,8 +539,22 @@ if [[ "$PREFLIGHT_ONLY" -eq 1 || -n "$DRY_RUN" ]]; then
 fi
 
 # The maintained payment dependencies must exist before the application crates.
+# nvpn-cdk-spilman and peer-payments have no dependency on each other, while
+# nvpn-cashu-service depends on nvpn-cdk-spilman.
+dep_tier_1=()
+dep_tier_2=()
 for crate in ${DEPENDENCY_CRATES[@]+"${DEPENDENCY_CRATES[@]}"}; do
-    publish_tier "Dependency" 1 "$crate"
+    case "$crate" in
+        nvpn-cdk-spilman|peer-payments) dep_tier_1+=("$crate") ;;
+        *) dep_tier_2+=("$crate") ;;
+    esac
+done
+if [[ ${#dep_tier_1[@]} -gt 0 ]]; then
+    publish_tier "Dependency Tier 1" 1 "${dep_tier_1[@]}"
+    [[ ${#FAILED_CRATES[@]} -eq 0 ]] || exit 1
+fi
+for crate in ${dep_tier_2[@]+"${dep_tier_2[@]}"}; do
+    publish_tier "Dependency Tier 2" 1 "$crate"
     [[ ${#FAILED_CRATES[@]} -eq 0 ]] || exit 1
 done
 publish_tier "Tier 1" 1 "${TIER_1_CRATES[@]}"

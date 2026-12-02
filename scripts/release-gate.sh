@@ -1918,38 +1918,37 @@ run_mobile_wireguard_exit_gates() {
   fi
 
   local port_base="$((53000 + $$ % 1000 * 2))"
-  local lanes=()
-  release_gate_parallel_start \
-    "Android physical WireGuard exit and DNS" \
-    release_gate_run_with_timeout \
-    "Android physical WireGuard exit and DNS" \
-    "$MOBILE_WG_EXIT_TIMEOUT_SECS" \
-    env NVPN_IDLE_CPU_GATE="$NVPN_IDLE_CPU_GATE" \
-      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com \
-      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/ \
-      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit \
-      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP= \
-      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0 \
-      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1 \
-      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org \
-      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready" \
-      NVPN_MOBILE_WG_EXIT_IMAGE="$image" \
-      NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD:-0}" \
-      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-android-$$" \
-      NVPN_MOBILE_WG_EXIT_HOST_PORT="$port_base" \
-      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.77.1 \
-      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.77.2 \
-      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.77.53 \
-      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$port_base" \
-      NVPN_ANDROID_DEBUG_RELEASE_SIGNING=1 \
-      NVPN_ANDROID_IDLE_CPU_MAX_PERCENT="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_MAX_PERCENT" \
-      NVPN_ANDROID_IDLE_CPU_SAMPLE_SECONDS="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_SAMPLE_SECONDS" \
-      NVPN_ANDROID_IDLE_CPU_OUTPUT="$evidence_dir/android-release-foreground-vpn-off-idle/idle-cpu.json" \
-      NVPN_MOBILE_WG_EXIT_INSTALL_ANDROID="$((1 - MOBILE_ANDROID_APP_READY))" \
-      NVPN_ANDROID_RESULT_DIR="$android_artifact_dir" \
-      NVPN_MOBILE_ANDROID_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/android-wireguard-dns.json" \
+  local -a android_cmd=(
+    release_gate_run_with_timeout
+    "Android physical WireGuard exit and DNS"
+    "$MOBILE_WG_EXIT_TIMEOUT_SECS"
+    env NVPN_IDLE_CPU_GATE="$NVPN_IDLE_CPU_GATE"
+      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com
+      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/
+      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit
+      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP=
+      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0
+      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1
+      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org
+      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready"
+      NVPN_MOBILE_WG_EXIT_IMAGE="$image"
+      NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD:-0}"
+      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-android-$$"
+      NVPN_MOBILE_WG_EXIT_HOST_PORT="$port_base"
+      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.77.1
+      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.77.2
+      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.77.53
+      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$port_base"
+      NVPN_ANDROID_DEBUG_RELEASE_SIGNING=1
+      NVPN_ANDROID_IDLE_CPU_MAX_PERCENT="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_MAX_PERCENT"
+      NVPN_ANDROID_IDLE_CPU_SAMPLE_SECONDS="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_SAMPLE_SECONDS"
+      NVPN_ANDROID_IDLE_CPU_SETTLE_SECONDS="${NVPN_ANDROID_IDLE_CPU_SETTLE_SECONDS:-15}"
+      NVPN_ANDROID_IDLE_CPU_OUTPUT="$evidence_dir/android-release-foreground-vpn-off-idle/idle-cpu.json"
+      NVPN_MOBILE_WG_EXIT_INSTALL_ANDROID="$((1 - MOBILE_ANDROID_APP_READY))"
+      NVPN_ANDROID_RESULT_DIR="$android_artifact_dir"
+      NVPN_MOBILE_ANDROID_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/android-wireguard-dns.json"
       ./scripts/mobile-wireguard-exit-e2e.sh android
-  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  )
 
   if bool_is_true "${NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD:-0}"; then
     # The reuse path verifies these against the installed runner before tests.
@@ -1960,40 +1959,53 @@ run_mobile_wireguard_exit_gates() {
       "$ios_artifact_dir/installed-runner-receipt.json"
   fi
 
-  release_gate_parallel_start \
-    "iOS physical WireGuard exit and DNS" \
-    release_gate_run_with_timeout \
-    "iOS physical WireGuard exit and DNS" \
-    "$MOBILE_WG_EXIT_TIMEOUT_SECS" \
-    env NVPN_IDLE_CPU_GATE=0 \
-      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com \
-      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/ \
-      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit \
-      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP= \
-      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0 \
-      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1 \
-      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org \
-      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready" \
-      NVPN_MOBILE_WG_EXIT_IMAGE="$image" \
-      NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD:-0}" \
-      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-ios-$$" \
-      NVPN_MOBILE_WG_EXIT_HOST_PORT="$((port_base + 1))" \
-      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.78.1 \
-      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.78.2 \
-      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.78.53 \
-      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$((port_base + 1))" \
-      NVPN_MOBILE_WG_EXIT_INSTALL_IOS="${NVPN_MOBILE_WG_EXIT_INSTALL_IOS:-1}" \
-      NVPN_MOBILE_WG_EXIT_IOS_UI_RESULT_DIR="$ios_artifact_dir" \
-      NVPN_MOBILE_IOS_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/ios-wireguard-dns.json" \
+  local -a ios_cmd=(
+    release_gate_run_with_timeout
+    "iOS physical WireGuard exit and DNS"
+    "$MOBILE_WG_EXIT_TIMEOUT_SECS"
+    env NVPN_IDLE_CPU_GATE=0
+      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com
+      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/
+      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit
+      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP=
+      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0
+      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1
+      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org
+      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready"
+      NVPN_MOBILE_WG_EXIT_IMAGE="$image"
+      NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD:-0}"
+      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-ios-$$"
+      NVPN_MOBILE_WG_EXIT_HOST_PORT="$((port_base + 1))"
+      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.78.1
+      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.78.2
+      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.78.53
+      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$((port_base + 1))"
+      NVPN_MOBILE_WG_EXIT_INSTALL_IOS="${NVPN_MOBILE_WG_EXIT_INSTALL_IOS:-1}"
+      NVPN_MOBILE_WG_EXIT_IOS_UI_RESULT_DIR="$ios_artifact_dir"
+      NVPN_MOBILE_IOS_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/ios-wireguard-dns.json"
       ./scripts/mobile-wireguard-exit-e2e.sh ios
-  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  )
 
-  # These phones have independent fixtures and receipts. Finish both bounded
-  # lanes so one unavailable test service does not discard the other proof.
-  local lane mobile_status=0
-  for lane in "${lanes[@]}"; do
-    release_gate_parallel_wait "$lane" || mobile_status=$?
-  done
+  # Two concurrent local Docker Desktop WireGuard exit containers can exhaust
+  # gvisor's forwarder ports (EADDRNOTAVAIL). Serialize locally while still
+  # running both phones independently; keep remote native Linux fixtures parallel.
+  local mobile_status=0
+  if [[ "$remote_native" -eq 1 ]]; then
+    local lanes=()
+    release_gate_parallel_start "Android physical WireGuard exit and DNS" "${android_cmd[@]}"
+    lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+    release_gate_parallel_start "iOS physical WireGuard exit and DNS" "${ios_cmd[@]}"
+    lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+    local lane
+    for lane in "${lanes[@]}"; do
+      release_gate_parallel_wait "$lane" || mobile_status=$?
+    done
+  else
+    release_gate_parallel_start "Android physical WireGuard exit and DNS" "${android_cmd[@]}"
+    release_gate_parallel_wait "$RELEASE_GATE_PARALLEL_LAST_INDEX" || mobile_status=$?
+    release_gate_parallel_start "iOS physical WireGuard exit and DNS" "${ios_cmd[@]}"
+    release_gate_parallel_wait "$RELEASE_GATE_PARALLEL_LAST_INDEX" || mobile_status=$?
+  fi
   ((mobile_status == 0)) || return "$mobile_status"
   MOBILE_ANDROID_APP_READY=1
   MOBILE_IOS_APP_READY=1
@@ -3136,10 +3148,14 @@ main() {
 
   release_gate_timing_run \
     "Local mobile QR join latency" \
-    run_mobile_qr_join_latency_gate
+    release_gate_checkpoint_run \
+      "Local mobile QR join latency" \
+      run_mobile_qr_join_latency_gate
   release_gate_timing_run \
     "Local FIPS public transit" \
-    run_local_fips_transit_gate
+    release_gate_checkpoint_run \
+      "Local FIPS public transit" \
+      run_local_fips_transit_gate
 
   # Routed idle CPU and roaming remain serial. The remaining functional Docker
   # projects have isolated names/subnets and no timing assertions, so overlap

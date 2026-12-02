@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash, X509Certificate } from 'node:crypto'
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads'
 import {
   constants,
   cpSync,
@@ -530,7 +531,65 @@ function readReleaseManifest(stageDir) {
   return readValidatedReleaseStage(stageDir).manifest
 }
 
-function verifyHtreeReleaseCid({
+function verifyHtreePathStream({ cid, path, metadata, asset }) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const child = spawn('htree', ['cat', `${cid}/${path}`], {
+      cwd: repoRoot,
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    const hash = createHash('sha256')
+    let size = 0
+    const stderrChunks = []
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length
+      hash.update(chunk)
+    })
+    child.stderr.on('data', (chunk) => {
+      stderrChunks.push(chunk)
+    })
+    child.on('error', (error) => {
+      rejectPromise(new Error(`Published htree CID could not read ${path}: ${error.message}`))
+    })
+    child.on('close', (code) => {
+      if (code !== 0) {
+        const stderr = Buffer.concat(stderrChunks).toString('utf8').trim()
+        rejectPromise(
+          new Error(`Published htree CID does not contain ${path}${stderr ? `: ${stderr}` : ''}`),
+        )
+        return
+      }
+      const digest = hash.digest('hex')
+      if (metadata && size !== metadata.size) {
+        rejectPromise(
+          new Error(
+            `Published htree CID size mismatch for ${path}: staged ${metadata.size} bytes, htree cat returned ${size} bytes.`,
+          ),
+        )
+        return
+      }
+      if (metadata && digest !== metadata.sha256) {
+        rejectPromise(new Error(`Published htree CID SHA-256 mismatch for ${path}.`))
+        return
+      }
+      if (asset && size !== asset.size) {
+        rejectPromise(
+          new Error(
+            `Published htree CID size mismatch for ${path}: manifest ${asset.size} bytes, htree cat returned ${size} bytes.`,
+          ),
+        )
+        return
+      }
+      if (asset && digest !== asset.sha256) {
+        rejectPromise(new Error(`Published htree CID SHA-256 mismatch for ${path}.`))
+        return
+      }
+      resolvePromise()
+    })
+  })
+}
+
+async function verifyHtreeReleaseCid({
   cid,
   manifest,
   metadataBindings,
@@ -559,45 +618,44 @@ function verifyHtreeReleaseCid({
     ...htreeReleaseMetadataPaths,
     ...manifest.assets.map((asset) => asset.path),
   ]
-  for (const path of paths) {
-    const result = spawnSync('htree', ['cat', `${cid}/${path}`], {
-      cwd: repoRoot,
-      env: process.env,
-      encoding: 'buffer',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: 512 * 1024 * 1024,
-    })
-    if (result.status !== 0) {
-      const stderr = result.stderr ? result.stderr.toString('utf8').trim() : ''
-      throw new Error(`Published htree CID does not contain ${path}${stderr ? `: ${stderr}` : ''}`)
+  const assetsByPath = new Map(manifest.assets.map((asset) => [asset.path, asset]))
+  const requestedConcurrency = Number(process.env.NVPN_HTREE_VERIFY_CONCURRENCY || 4)
+  const concurrency = Math.max(
+    1,
+    Math.min(
+      paths.length,
+      Number.isInteger(requestedConcurrency) && requestedConcurrency > 0
+        ? requestedConcurrency
+        : 4,
+    ),
+  )
+  let nextIndex = 0
+  let firstError = null
+  const workers = Array.from({ length: concurrency }, async () => {
+    while (firstError === null) {
+      const index = nextIndex
+      nextIndex += 1
+      if (index >= paths.length) {
+        return
+      }
+      const path = paths[index]
+      try {
+        await verifyHtreePathStream({
+          cid,
+          path,
+          metadata: metadataBindings?.[path] ?? null,
+          asset: assetsByPath.get(path) ?? null,
+        })
+      } catch (error) {
+        if (firstError === null) {
+          firstError = error
+        }
+      }
     }
-
-    const metadata = metadataBindings?.[path]
-    if (metadata && result.stdout.length !== metadata.size) {
-      throw new Error(
-        `Published htree CID size mismatch for ${path}: staged ${metadata.size} bytes, htree cat returned ${result.stdout.length} bytes.`,
-      )
-    }
-    if (
-      metadata
-      && createHash('sha256').update(result.stdout).digest('hex')
-        !== metadata.sha256
-    ) {
-      throw new Error(`Published htree CID SHA-256 mismatch for ${path}.`)
-    }
-
-    const asset = manifest.assets.find((candidate) => candidate.path === path)
-    if (asset && result.stdout.length !== asset.size) {
-      throw new Error(
-        `Published htree CID size mismatch for ${path}: manifest ${asset.size} bytes, htree cat returned ${result.stdout.length} bytes.`,
-      )
-    }
-    if (
-      asset
-      && createHash('sha256').update(result.stdout).digest('hex') !== asset.sha256
-    ) {
-      throw new Error(`Published htree CID SHA-256 mismatch for ${path}.`)
-    }
+  })
+  await Promise.all(workers)
+  if (firstError !== null) {
+    throw firstError
   }
 }
 
@@ -1969,7 +2027,7 @@ function stageRelease({
   return { assetPaths, stageDir, stagedAndroidApkPath }
 }
 
-function withFinalReleaseStage(stageDir, action) {
+async function withFinalReleaseStage(stageDir, action) {
   const finalStageParent = mkdtempSync(
     join(os.tmpdir(), 'nvpn-final-release-stage-'),
   )
@@ -1988,24 +2046,24 @@ function withFinalReleaseStage(stageDir, action) {
       manifest.draft = false
       writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`)
     }
-    return action(finalStageDir, readReleaseManifest(finalStageDir))
+    return await action(finalStageDir, readReleaseManifest(finalStageDir))
   } finally {
     rmSync(finalStageParent, { recursive: true, force: true })
   }
 }
 
-function publishHapsSource({ stageDir, tag, draft, env, dryRun }) {
+async function publishHapsSource({ stageDir, tag, draft, env, dryRun }) {
   const publish = (directory) => run(
     'haps',
     ['import-release', directory, '--config', join(repoRoot, 'haps-release.json'), '--tag', tag, '--publish-source'],
     { env, dryRun },
   )
   // Haps requires final metadata even when publishing only the pinned source.
-  if (draft && !dryRun) return withFinalReleaseStage(stageDir, publish)
+  if (draft && !dryRun) return await withFinalReleaseStage(stageDir, publish)
   return publish(stageDir)
 }
 
-function publishRelease({
+async function publishRelease({
   stageDir,
   releaseTree,
   tag,
@@ -2033,7 +2091,7 @@ function publishRelease({
   // Publish and cold-verify the pinned source before uploading release assets.
   if (!sourcePublished) {
     beforeMutation()
-    publishHapsSource({ stageDir, tag, draft, env, dryRun })
+    await publishHapsSource({ stageDir, tag, draft, env, dryRun })
   }
   // The validated stage is an exact allowlist; Git ignores must not omit assets.
   // Installed 4.1.20 readers require 32-byte keys throughout the release tree.
@@ -2045,8 +2103,10 @@ function publishRelease({
 
   const cid = match[1]
   beforeMutation()
-  run('htree', ['push', '--force', cid], { dryRun })
-  verifyHtreeReleaseCid({
+  // Draft publication force-pushes every asset blob; final promotion only
+  // changes manifest draft metadata, so let Blossom preflight skip existing blobs.
+  run('htree', draft ? ['push', '--force', cid] : ['push', cid], { dryRun })
+  await verifyHtreeReleaseCid({
     cid,
     manifest,
     metadataBindings,
@@ -2066,7 +2126,7 @@ function publishRelease({
   return cid
 }
 
-function promoteStagedDraft({
+async function promoteStagedDraft({
   stageDir,
   releaseTree,
   tag,
@@ -2095,8 +2155,8 @@ function promoteStagedDraft({
     stagedManifest.android_release_gate.apk_path,
   )
 
-  return withFinalReleaseStage(stageDir, (finalStageDir, finalManifest) => ({
-    cid: publishRelease({
+  return await withFinalReleaseStage(stageDir, async (finalStageDir, finalManifest) => ({
+    cid: await publishRelease({
       stageDir: finalStageDir,
       releaseTree,
       tag,
@@ -2205,7 +2265,114 @@ function resolveReleaseCommit(tag, { dryRun = false } = {}) {
   return run('git', ['rev-parse', 'HEAD'], { capture: true, dryRun }) || 'HEAD'
 }
 
-function main() {
+function runPromoteWorkerTask({ task, payload }) {
+  const {
+    stageDir,
+    tag,
+    env,
+    mutationEnv,
+    stagedManifest,
+    stagedCommit,
+    repository,
+    umbrelImageRepo,
+    apkPath,
+    requireZapstore,
+    dryRun,
+  } = payload
+  const beforeMutation = () => replayCanonicalMutationGate({
+    stageDir,
+    tag,
+    env: mutationEnv,
+    requireTag: true,
+  })
+  switch (task) {
+    case 'preflight-crates':
+      preflightRustCrates({ dryRun, env, stageDir, stagedManifest })
+      return { ok: true }
+    case 'github': {
+      const githubRelease = publishExactGithubRelease({
+        repoRoot,
+        stageDir,
+        manifest: stagedManifest,
+        tag,
+        commit: stagedCommit,
+        repository,
+        beforeMutation,
+        dryRun,
+      })
+      return {
+        message: `${githubRelease.created ? 'Created and verified' : 'Verified existing'} exact GitHub release ${tag}.`,
+      }
+    }
+    case 'umbrel': {
+      const umbrel = publishVerifiedUmbrelRelease({
+        beforeMutation,
+        dryRun,
+        imageRepo: umbrelImageRepo,
+        outputDir: join(distDir, `umbrel-${tag}`),
+        platforms: ['linux/amd64', 'linux/arm64'],
+        tag,
+      })
+      return {
+        message: `${umbrel.published ? 'Published and anonymously verified' : 'Would publish'} ${tag} for Umbrel.`,
+      }
+    }
+    case 'crates':
+      publishRustCrates({ dryRun, env, stageDir, stagedManifest })
+      return { message: `Published and verified Rust crates for ${tag}.` }
+    case 'zapstore': {
+      const zapstore = publishExactZapstoreRelease({
+        repoRoot,
+        env,
+        mutationEnv,
+        tag,
+        apkPath,
+        expectedApk: {
+          sha256: stagedManifest.android_release_gate.apk_sha256,
+          signerSha256:
+            stagedManifest.android_release_gate.signer_certificate_sha256,
+        },
+        dryRun,
+        required: requireZapstore,
+      })
+      return {
+        message: `${zapstore.published ? 'Published and verified' : 'Would publish'} ${tag} on Zapstore.`,
+      }
+    }
+    default:
+      throw new Error(`Unknown release promotion worker task: ${task}`)
+  }
+}
+
+function runPromotionWorker(task, payload) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const worker = new Worker(fileURLToPath(import.meta.url), {
+      workerData: { task, payload },
+    })
+    let settled = false
+    worker.on('message', (message) => {
+      if (settled) return
+      settled = true
+      if (message?.ok) {
+        resolvePromise(message.result)
+      } else {
+        rejectPromise(new Error(message?.error || `Promotion worker ${task} failed.`))
+      }
+    })
+    worker.on('error', (error) => {
+      if (settled) return
+      settled = true
+      rejectPromise(error)
+    })
+    worker.on('exit', (code) => {
+      if (settled) return
+      settled = true
+      rejectPromise(new Error(`Promotion worker ${task} exited unexpectedly with status ${code}.`))
+    })
+  })
+}
+
+async function main() {
   const options = parseArgs(process.argv.slice(2))
   const { loaded, loadedPaths } = readOptionalEnvFiles([...defaultEnvFiles, ...options.envFiles])
   const sourceDateEpoch = process.env.SOURCE_DATE_EPOCH || loaded.SOURCE_DATE_EPOCH || gitHeadEpoch() || '0'
@@ -2523,7 +2690,7 @@ function main() {
       env: mutationEnv,
       dryRun: options.dryRun,
     })
-    const cid = publishRelease({
+    const cid = await publishRelease({
       stageDir,
       releaseTree,
       tag,
@@ -2603,50 +2770,73 @@ function main() {
       stageDir,
       stagedManifest,
     })
-    preflightHtreeRelease({
-      repoRoot,
-      env: mutationEnv,
-      dryRun: options.dryRun,
-    })
-    const githubPreflight = preflightGithubRelease({
-      repoRoot,
-      tag,
-      commit: stagedCommit,
-      dryRun: options.dryRun,
-    })
-    const iosPublication = preflightIosPublication({
-      repoRoot,
-      stagedManifest,
-      mutationEnv,
-      dryRun: options.dryRun,
-    })
-    if (!options.skipUmbrel) {
-      preflightUmbrelPublication({
-        dryRun: options.dryRun,
-        imageRepo: umbrelImageRepo,
-        platforms: ['linux/amd64', 'linux/arm64'],
-      })
-    }
-    if (!options.dryRun && !options.skipZapstore) {
-      preflightExactZapstorePublication({
-        repoRoot,
-        env,
-        mutationEnv,
-        requireApk: true,
-        apkPath: join(
+    const parallelPromote =
+      !options.dryRun
+      && !/^(1|true|yes|on)$/i.test(String(env.NVPN_PROMOTE_SERIAL || '').trim())
+    const cratesPreflightPromise =
+      parallelPromote && (options.cargoPublish || !options.skipCargoPublish)
+        ? runPromotionWorker('preflight-crates', {
+          dryRun: false,
+          env,
           stageDir,
-          stagedManifest.android_release_gate.apk_path,
-        ),
-        expectedApk: {
-          sha256: stagedManifest.android_release_gate.apk_sha256,
-          signerSha256:
-            stagedManifest.android_release_gate
-              .signer_certificate_sha256,
-        },
-        tag,
+          stagedManifest,
+        })
+        : null
+    let githubPreflight
+    let iosPublication
+    try {
+      preflightHtreeRelease({
+        repoRoot,
+        env: mutationEnv,
+        dryRun: options.dryRun,
       })
+      githubPreflight = preflightGithubRelease({
+        repoRoot,
+        tag,
+        commit: stagedCommit,
+        dryRun: options.dryRun,
+      })
+      iosPublication = preflightIosPublication({
+        repoRoot,
+        stagedManifest,
+        mutationEnv,
+        dryRun: options.dryRun,
+      })
+      if (!options.skipUmbrel) {
+        preflightUmbrelPublication({
+          dryRun: options.dryRun,
+          imageRepo: umbrelImageRepo,
+          platforms: ['linux/amd64', 'linux/arm64'],
+        })
+      }
+      if (!options.dryRun && !options.skipZapstore) {
+        preflightExactZapstorePublication({
+          repoRoot,
+          env,
+          mutationEnv,
+          requireApk: true,
+          apkPath: join(
+            stageDir,
+            stagedManifest.android_release_gate.apk_path,
+          ),
+          expectedApk: {
+            sha256: stagedManifest.android_release_gate.apk_sha256,
+            signerSha256:
+              stagedManifest.android_release_gate
+                .signer_certificate_sha256,
+          },
+          tag,
+        })
+      }
+    } catch (error) {
+      if (cratesPreflightPromise) {
+        await Promise.allSettled([cratesPreflightPromise])
+      }
+      throw error
     }
-    if (options.cargoPublish || !options.skipCargoPublish) {
+    if (cratesPreflightPromise) {
+      await cratesPreflightPromise
+    } else if (options.cargoPublish || !options.skipCargoPublish) {
       preflightRustCrates({
         dryRun: options.dryRun,
         env,
@@ -2661,7 +2851,7 @@ function main() {
       env: mutationEnv,
       requireTag: true,
     })
-    publishHapsSource({
+    await publishHapsSource({
       stageDir, tag, draft: stagedManifest.draft, env: mutationEnv, dryRun: options.dryRun,
     })
     const apple = publishExactIosDistribution({
@@ -2680,7 +2870,7 @@ function main() {
     console.log(
       `${apple.submitted ? 'Submitted and verified' : 'Would submit'} ${tag} for internal and external TestFlight plus App Review.`,
     )
-    const promoted = promoteStagedDraft({
+    const promoted = await promoteStagedDraft({
       stageDir,
       env: mutationEnv,
       releaseTree,
@@ -2708,26 +2898,75 @@ function main() {
       env: mutationEnv,
       requireTag: true,
     })
-    const githubRelease = publishExactGithubRelease({
-      repoRoot,
-      stageDir,
-      manifest: stagedManifest,
-      tag,
-      commit: stagedCommit,
-      repository: githubPreflight.repository,
-      beforeMutation: () => replayCanonicalMutationGate({
+    if (parallelPromote) {
+      const channelTasks = [
+        ['GitHub', runPromotionWorker('github', {
+          dryRun: false,
+          mutationEnv,
+          repository: githubPreflight.repository,
+          stageDir,
+          stagedCommit,
+          stagedManifest,
+          tag,
+        })],
+      ]
+      if (!options.skipUmbrel) {
+        channelTasks.push(['Umbrel', runPromotionWorker('umbrel', {
+          dryRun: false,
+          mutationEnv,
+          stageDir,
+          tag,
+          umbrelImageRepo,
+        })])
+      }
+      if (options.cargoPublish || !options.skipCargoPublish) {
+        channelTasks.push(['crates.io', runPromotionWorker('crates', {
+          dryRun: false,
+          env,
+          mutationEnv,
+          stageDir,
+          stagedManifest,
+          tag,
+        })])
+      }
+      if (!options.skipZapstore) {
+        channelTasks.push(['Zapstore', runPromotionWorker('zapstore', {
+          apkPath: promoted.stagedAndroidApkPath,
+          dryRun: false,
+          env,
+          mutationEnv,
+          requireZapstore,
+          stageDir,
+          stagedManifest,
+          tag,
+        })])
+      }
+      const results = await Promise.allSettled(channelTasks.map(([, promise]) => promise))
+      const failures = []
+      results.forEach((outcome, index) => {
+        const [label] = channelTasks[index]
+        if (outcome.status === 'fulfilled') {
+          if (outcome.value?.message) {
+            console.log(outcome.value.message)
+          }
+        } else {
+          const reason = outcome.reason instanceof Error
+            ? outcome.reason.message
+            : String(outcome.reason)
+          failures.push(`${label}: ${reason}`)
+        }
+      })
+      if (failures.length > 0) {
+        throw new Error(`Post-promotion publication failed:\n${failures.join('\n')}`)
+      }
+    } else {
+      const githubRelease = publishExactGithubRelease({
+        repoRoot,
         stageDir,
+        manifest: stagedManifest,
         tag,
-        env: mutationEnv,
-        requireTag: true,
-      }),
-      dryRun: options.dryRun,
-    })
-    console.log(
-      `${githubRelease.created ? 'Created and verified' : 'Verified existing'} exact GitHub release ${tag}.`,
-    )
-    if (!options.skipUmbrel) {
-      const umbrel = publishVerifiedUmbrelRelease({
+        commit: stagedCommit,
+        repository: githubPreflight.repository,
         beforeMutation: () => replayCanonicalMutationGate({
           stageDir,
           tag,
@@ -2735,42 +2974,56 @@ function main() {
           requireTag: true,
         }),
         dryRun: options.dryRun,
-        imageRepo: umbrelImageRepo,
-        outputDir: join(distDir, `umbrel-${tag}`),
-        platforms: ['linux/amd64', 'linux/arm64'],
-        tag,
       })
       console.log(
-        `${umbrel.published ? 'Published and anonymously verified' : 'Would publish'} ${tag} for Umbrel.`,
+        `${githubRelease.created ? 'Created and verified' : 'Verified existing'} exact GitHub release ${tag}.`,
       )
-    }
-    if (options.cargoPublish || !options.skipCargoPublish) {
-      publishRustCrates({
-        dryRun: options.dryRun,
-        env,
-        stageDir,
-        stagedManifest,
-      })
-    }
-    if (!options.skipZapstore) {
-      const zapstore = publishExactZapstoreRelease({
-        repoRoot,
-        env,
-        mutationEnv,
-        tag,
-        apkPath: promoted.stagedAndroidApkPath,
-        expectedApk: {
-          sha256: stagedManifest.android_release_gate.apk_sha256,
-          signerSha256:
-            stagedManifest.android_release_gate
-              .signer_certificate_sha256,
-        },
-        dryRun: options.dryRun,
-        required: requireZapstore,
-      })
-      console.log(
-        `${zapstore.published ? 'Published and verified' : 'Would publish'} ${tag} on Zapstore.`,
-      )
+      if (!options.skipUmbrel) {
+        const umbrel = publishVerifiedUmbrelRelease({
+          beforeMutation: () => replayCanonicalMutationGate({
+            stageDir,
+            tag,
+            env: mutationEnv,
+            requireTag: true,
+          }),
+          dryRun: options.dryRun,
+          imageRepo: umbrelImageRepo,
+          outputDir: join(distDir, `umbrel-${tag}`),
+          platforms: ['linux/amd64', 'linux/arm64'],
+          tag,
+        })
+        console.log(
+          `${umbrel.published ? 'Published and anonymously verified' : 'Would publish'} ${tag} for Umbrel.`,
+        )
+      }
+      if (options.cargoPublish || !options.skipCargoPublish) {
+        publishRustCrates({
+          dryRun: options.dryRun,
+          env,
+          stageDir,
+          stagedManifest,
+        })
+      }
+      if (!options.skipZapstore) {
+        const zapstore = publishExactZapstoreRelease({
+          repoRoot,
+          env,
+          mutationEnv,
+          tag,
+          apkPath: promoted.stagedAndroidApkPath,
+          expectedApk: {
+            sha256: stagedManifest.android_release_gate.apk_sha256,
+            signerSha256:
+              stagedManifest.android_release_gate
+                .signer_certificate_sha256,
+          },
+          dryRun: options.dryRun,
+          required: requireZapstore,
+        })
+        console.log(
+          `${zapstore.published ? 'Published and verified' : 'Would publish'} ${tag} on Zapstore.`,
+        )
+      }
     }
     // Downstream maintainers update asynchronously. Report lag without turning
     // their availability into a failure of an already-published release.
@@ -2987,9 +3240,19 @@ function main() {
   }
 }
 
-try {
-  main()
-} catch (error) {
-  console.error(error instanceof Error ? error.message : String(error))
-  process.exit(1)
+if (!isMainThread) {
+  try {
+    const result = runPromoteWorkerTask(workerData)
+    parentPort?.postMessage({ ok: true, result })
+  } catch (error) {
+    parentPort?.postMessage({
+      ok: false,
+      error: error instanceof Error ? error.message : String(error),
+    })
+  }
+} else {
+  main().catch((error) => {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  })
 }
