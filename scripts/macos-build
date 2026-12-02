@@ -361,6 +361,22 @@ run_macos_rust() {
     esac
     target_rustflags="-C linker=$cc_bin -C link-arg=-target -C link-arg=$arch_target -C link-arg=-mmacosx-version-min=${min_version}"
 
+    local -a macos_env=(
+      SDKROOT="$sdkroot"
+      MACOSX_DEPLOYMENT_TARGET="$min_version"
+      CC="$cc_bin"
+      CXX="$cxx_bin"
+      AR="$ar_bin"
+      RANLIB="$ranlib_bin"
+      CARGO_TARGET_DIR="$(macos_rust_target_root)"
+      CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}"
+      CFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}"
+      CXXFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}"
+      CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}"
+      CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$cc_bin"
+      CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="$cc_bin"
+    )
+    local -a profile_args=()
     if [[ "$PROFILE" == "release" ]]; then
       local encoded_flags
       local flags=(-C "linker=$cc_bin" -C "link-arg=-target" -C "link-arg=$arch_target"
@@ -371,73 +387,29 @@ run_macos_rust() {
       encoded_flags="$(release_encoded_rustflags "$ROOT" "${flags[@]}")"
       # Apple's linker otherwise retains private object paths in its debug map.
       encoded_flags+=$'\x1f-C\x1flink-arg=-Wl,-S'
-      env \
-        SDKROOT="$sdkroot" \
-        MACOSX_DEPLOYMENT_TARGET="$min_version" \
-        CC="$cc_bin" \
-        CXX="$cxx_bin" \
-        AR="$ar_bin" \
-        RANLIB="$ranlib_bin" \
-        CARGO_TARGET_DIR="$(macos_rust_target_root)" \
-        CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$cc_bin" \
-        CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="$cc_bin" \
-        CARGO_ENCODED_RUSTFLAGS="$encoded_flags" \
-        "${cargo_prefix[@]}" build "${cargo_app_core_package_args[@]+"${cargo_app_core_package_args[@]}"}" "${cargo_app_core_feature_args[@]+"${cargo_app_core_feature_args[@]}"}" --release --target "$target"
-
-      env \
-        SDKROOT="$sdkroot" \
-        MACOSX_DEPLOYMENT_TARGET="$min_version" \
-        CC="$cc_bin" \
-        CXX="$cxx_bin" \
-        AR="$ar_bin" \
-        RANLIB="$ranlib_bin" \
-        CARGO_TARGET_DIR="$(macos_rust_target_root)" \
-        CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$cc_bin" \
-        CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="$cc_bin" \
-        CARGO_ENCODED_RUSTFLAGS="$encoded_flags" \
-        "${cargo_prefix[@]}" build -p nvpn "${cargo_nvpn_feature_args[@]+"${cargo_nvpn_feature_args[@]}"}" --release --bin nvpn --target "$target"
+      macos_env+=(CARGO_ENCODED_RUSTFLAGS="$encoded_flags")
+      profile_args=(--release)
     else
-      env \
-        SDKROOT="$sdkroot" \
-        MACOSX_DEPLOYMENT_TARGET="$min_version" \
-        CC="$cc_bin" \
-        CXX="$cxx_bin" \
-        AR="$ar_bin" \
-        RANLIB="$ranlib_bin" \
-        CARGO_TARGET_DIR="$(macos_rust_target_root)" \
-        CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$cc_bin" \
-        CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="$cc_bin" \
-        "$rustflags_env_var=$target_rustflags" \
-        "${cargo_prefix[@]}" build "${cargo_app_core_package_args[@]+"${cargo_app_core_package_args[@]}"}" "${cargo_app_core_feature_args[@]+"${cargo_app_core_feature_args[@]}"}" --target "$target"
+      macos_env+=("$rustflags_env_var=$target_rustflags")
+    fi
 
-      env \
-        SDKROOT="$sdkroot" \
-        MACOSX_DEPLOYMENT_TARGET="$min_version" \
-        CC="$cc_bin" \
-        CXX="$cxx_bin" \
-        AR="$ar_bin" \
-        RANLIB="$ranlib_bin" \
-        CARGO_TARGET_DIR="$(macos_rust_target_root)" \
-        CFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_aarch64_apple_darwin="-target arm64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CXXFLAGS_x86_64_apple_darwin="-target x86_64-apple-macos${min_version} -mmacosx-version-min=${min_version}" \
-        CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="$cc_bin" \
-        CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="$cc_bin" \
-        "$rustflags_env_var=$target_rustflags" \
-        "${cargo_prefix[@]}" build -p nvpn "${cargo_nvpn_feature_args[@]+"${cargo_nvpn_feature_args[@]}"}" --bin nvpn --target "$target"
+    if [[ "${cargo_app_core_feature_args[*]-}" == "${cargo_nvpn_feature_args[*]-}" ]]; then
+      env "${macos_env[@]}" \
+        "${cargo_prefix[@]}" build \
+        "${cargo_app_core_package_args[@]+"${cargo_app_core_package_args[@]}"}" --lib \
+        -p nvpn --bin nvpn \
+        "${cargo_app_core_feature_args[@]+"${cargo_app_core_feature_args[@]}"}" \
+        "${profile_args[@]+"${profile_args[@]}"}" --target "$target"
+    else
+      env "${macos_env[@]}" \
+        "${cargo_prefix[@]}" build \
+        "${cargo_app_core_package_args[@]+"${cargo_app_core_package_args[@]}"}" \
+        "${cargo_app_core_feature_args[@]+"${cargo_app_core_feature_args[@]}"}" \
+        "${profile_args[@]+"${profile_args[@]}"}" --target "$target"
+      env "${macos_env[@]}" \
+        "${cargo_prefix[@]}" build -p nvpn \
+        "${cargo_nvpn_feature_args[@]+"${cargo_nvpn_feature_args[@]}"}" \
+        "${profile_args[@]+"${profile_args[@]}"}" --bin nvpn --target "$target"
     fi
   done
 }

@@ -804,10 +804,11 @@ if (sha256FileSync(installerPath) !== receipt.installerSha256) {
 JS
   local guest_repo="${NVPN_WINDOWS_GUEST_REPO_PATH:-C:\\src\\nostr-vpn}"
   local guest_receipt="$guest_repo\\artifacts\\windows-installer-gate\\installer-receipt.json"
-  local remote_sha
+  local ps_script ps_encoded remote_sha
+  ps_script="if (Test-Path -LiteralPath '$guest_receipt' -PathType Leaf) { (Get-FileHash -Algorithm SHA256 -LiteralPath '$guest_receipt').Hash.ToLowerInvariant() }"
+  ps_encoded="$(printf '%s' "$ps_script" | iconv -t UTF-16LE | base64 | tr -d '\n')"
   windows_ssh_command "$host"
-  remote_sha="$("${WINDOWS_SSH_CMD[@]}" powershell.exe -NoProfile -NonInteractive -Command \
-    "if (Test-Path -LiteralPath '$guest_receipt' -PathType Leaf) { (Get-FileHash -Algorithm SHA256 -LiteralPath '$guest_receipt').Hash.ToLowerInvariant() }" 2>/dev/null | tr -d '\r\n')"
+  remote_sha="$("${WINDOWS_SSH_CMD[@]}" powershell.exe -NoProfile -NonInteractive -EncodedCommand "$ps_encoded" 2>/dev/null | tr -d '\r\n')"
   [[ -n "$remote_sha" && "$remote_sha" == "$expected_receipt_sha" ]]
 }
 
@@ -2992,6 +2993,16 @@ main() {
 
   local concurrent_validation_lanes=()
   if [[ "$windows_platform_requested_for_gate" == "1" ]]; then
+    if [[ -f "$log_dir/windows-installer/installer-receipt.json" \
+      && -f "$log_dir/desktop-dns-ui/windows/automatic.json" ]]
+    then
+      local current_win_cli_sha cached_win_ui_cli_sha
+      current_win_cli_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig")).get("payloads",{}).get("cli",{}).get("sha256",""))' "$log_dir/windows-installer/installer-receipt.json" 2>/dev/null || true)"
+      cached_win_ui_cli_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig")).get("cliExecutableSha256",""))' "$log_dir/desktop-dns-ui/windows/automatic.json" 2>/dev/null || true)"
+      if [[ -z "$current_win_cli_sha" || "$current_win_cli_sha" != "$cached_win_ui_cli_sha" ]]; then
+        rm -rf "$log_dir/desktop-dns-ui/windows"
+      fi
+    fi
     release_gate_parallel_start "Windows platform" \
       release_gate_checkpoint_run_with_receipts \
         "Windows platform UI" \

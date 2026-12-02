@@ -83,29 +83,23 @@ python3 "$cargo_cache_verifier" audit \
   /workspace/app/Cargo.lock /workspace/app/linux/Cargo.lock
 export CARGO_NET_OFFLINE=true
 
-if [[ "$BUILD_SCOPE" == full ]]; then
-  cd /workspace/app/linux
-  CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 \
-    cargo "${fips_config[@]}" check --frozen
-  # Scratch builds discard dev outputs; retained validation reuses them.
-  if [[ "${NVPN_HOST_LINUX_VM_RETAIN_TARGET:-0}" != 1 ]]; then
-    cargo "${fips_config[@]}" clean --profile dev
-  fi
-fi
-
 cd /workspace/app
-cargo "${fips_config[@]}" build --frozen --release -p nvpn
+if [[ "$BUILD_SCOPE" == full ]]; then
+  cargo "${fips_config[@]}" build --frozen --release \
+    -p nvpn --bin nvpn \
+    -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
+else
+  cargo "${fips_config[@]}" build --frozen --release -p nvpn --bin nvpn
+fi
 cargo "${fips_config[@]}" build --frozen --release \
   --target x86_64-unknown-linux-musl \
-  -p nvpn
+  -p nvpn --bin nvpn
 install -m 0555 /target-root/release/nvpn /output/nvpn
 install -m 0555 \
   /target-root/x86_64-unknown-linux-musl/release/nvpn \
   /output/nvpn-x86_64-unknown-linux-musl
 artifacts=(nvpn nvpn-x86_64-unknown-linux-musl)
 if [[ "$BUILD_SCOPE" == full ]]; then
-  cargo "${fips_config[@]}" build --frozen --release \
-    -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
   cd /workspace/app/linux
   cargo "${fips_config[@]}" build --frozen --release
   install -m 0555 /target-root/release/examples/desktop_manual_join_e2e_fixture \

@@ -546,7 +546,17 @@ function Observe-Recovery {
     $wireGuardProbeBefore
 
   # Stable state is still audited, but audit latency is deliberately excluded
-  # from the product recovery measurement above.
+  # from the product recovery measurement above. Wait briefly for the Windows
+  # WireGuard endpoint bypass refresh that runs right after the FIPS rebind log.
+  $endpointHost = Get-WireGuardEndpointHost
+  Wait-ForCondition "$Label WireGuard endpoint bypass route" 2000 {
+    try {
+      [int](Get-BestRoute $endpointHost).InterfaceIndex -eq $ExpectedPhysicalIndex
+    }
+    catch {
+      $false
+    }
+  } 25 $true | Out-Null
   Assert-ActiveExit $ExpectedPhysicalIndex $ExpectedDaemonPid
   $dnsRuleNames = @((Get-SecureDnsRules).Name | Sort-Object)
   if (

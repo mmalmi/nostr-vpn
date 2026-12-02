@@ -33,10 +33,15 @@ impl ExitFlowFilter {
 
     /// Stateful outbound-initiated admission without requiring a public source IP
     /// (e.g. WireGuard upstreams whose DNS/gateway addresses can be private).
+    /// Also admits inbound ICMP/ICMPv6 Echo Requests so the configured WireGuard
+    /// peer can probe tunnel reachability while unsolicited TCP/UDP remains blocked.
     pub fn admits_tracked_inbound(&mut self, peer: [u8; 16], packet: &[u8]) -> bool {
         let Some(transport) = complete_ip_transport(packet) else {
             return false;
         };
+        if is_icmp_echo_request(packet, transport) {
+            return true;
+        }
         inbound_exit_flow_key(peer, packet, transport)
             .is_some_and(|key| self.admits_inbound_key(key, Instant::now()))
     }
@@ -239,6 +244,17 @@ fn inbound_exit_flow_key(
         }
         _ => None,
     }
+}
+
+fn is_icmp_echo_request(packet: &[u8], transport: ParsedTransport) -> bool {
+    let Some(icmp) = packet.get(transport.header_offset..transport.payload_end) else {
+        return false;
+    };
+    if icmp.len() < 8 || icmp[1] != 0 {
+        return false;
+    }
+    (transport.protocol == IPPROTO_ICMP && icmp[0] == 8)
+        || (transport.protocol == IPPROTO_ICMPV6 && icmp[0] == 128)
 }
 
 fn exit_flow_timeout(protocol: u8) -> Duration {
