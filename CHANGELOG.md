@@ -9,10 +9,13 @@ All notable changes to this project are documented in this file.
 - Significantly reduced app download and install sizes across macOS, iOS,
   Android, Linux, Windows, Umbrel, and StartOS while keeping VPN dataplane and
   cryptographic code optimized for speed.
+- Restricted the StartOS control panel to its authenticated StartOS proxy and
+  honored the selected system service profile (`--config`) in the Linux desktop
+  app.
 - Desktop apps now let you dismiss update notices and automatically clear
   completed update banners.
-- Cleaned up Linux updater logging and improved release packaging and
-  verification reliability.
+- Cleaned up Linux updater logging, added store listing metadata, and improved
+  release packaging and verification reliability.
 
 ## 4.1.24 - 2026-12-01
 
