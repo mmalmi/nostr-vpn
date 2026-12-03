@@ -1,7 +1,19 @@
 #[cfg(any(target_os = "android", target_os = "ios"))]
 use std::ffi::c_void;
+#[cfg(not(target_os = "android"))]
 use std::ffi::{CStr, CString, c_char};
-use std::panic::{self, AssertUnwindSafe};
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    test,
+    all(
+        feature = "updater",
+        not(any(target_os = "android", target_os = "ios"))
+    )
+))]
+use std::panic;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+use std::panic::AssertUnwindSafe;
 use std::ptr;
 use std::sync::Arc;
 #[cfg(target_os = "android")]
@@ -15,7 +27,7 @@ use jni::JNIEnv;
 use jni::objects::{GlobalRef, JClass, JObject, JString};
 #[cfg(target_os = "android")]
 use jni::sys::{jboolean, jint, jlong, jstring};
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 use nostr_vpn_core::updater::{
     ProductUpdateMode, ProductUpdateResult, ProductUpdateSource, check_product_update_blocking,
     check_product_update_blocking_with_config, download_product_update_blocking,
@@ -24,20 +36,24 @@ use nostr_vpn_core::updater::{
 use qrcode::QrCode;
 use serde::Serialize;
 
-use crate::mobile_tunnel::{
-    MobileTunnel, mobile_debug_log, tunnel_config_json, tunnel_provider_options_config_json,
-};
+#[cfg(any(target_os = "ios", test))]
+use crate::mobile_tunnel::tunnel_provider_options_config_json;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+use crate::mobile_tunnel::{MobileTunnel, mobile_debug_log, tunnel_config_json};
 use crate::{FfiApp, NativeAppAction, NativeAppState};
 
 pub struct NvpnAppHandle {
     app: Arc<FfiApp>,
 }
 
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 pub struct NvpnMobileTunnelHandle {
     tunnel: MobileTunnel,
 }
 
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 include!("c_abi/mobile_network.rs");
+#[cfg(any(target_os = "ios", test))]
 include!("c_abi/lan_discovery.rs");
 #[cfg(target_os = "ios")]
 include!("c_abi/ios_packet_flow.rs");
@@ -57,13 +73,14 @@ struct QrDecodeResult {
     error: String,
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateJsonError {
     error: String,
 }
 
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_app_new(
     data_dir: *const c_char,
@@ -80,6 +97,7 @@ pub extern "C" fn nostr_vpn_app_new(
 ///
 /// `handle` must be null or a pointer returned by `nostr_vpn_app_new` that has not already been
 /// freed.
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_app_free(handle: *mut NvpnAppHandle) {
     if handle.is_null() {
@@ -90,6 +108,7 @@ pub unsafe extern "C" fn nostr_vpn_app_free(handle: *mut NvpnAppHandle) {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_app_state_json(handle: *const NvpnAppHandle) -> *mut c_char {
     let state = app_from_handle(handle).map_or_else(
@@ -99,6 +118,7 @@ pub extern "C" fn nostr_vpn_app_state_json(handle: *const NvpnAppHandle) -> *mut
     json_string(&state)
 }
 
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_app_refresh_json(handle: *const NvpnAppHandle) -> *mut c_char {
     let state = app_from_handle(handle).map_or_else(
@@ -108,6 +128,7 @@ pub extern "C" fn nostr_vpn_app_refresh_json(handle: *const NvpnAppHandle) -> *m
     json_string(&state)
 }
 
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_app_dispatch_json(
     handle: *const NvpnAppHandle,
@@ -130,6 +151,7 @@ pub extern "C" fn nostr_vpn_app_dispatch_json(
     json_string(&state)
 }
 
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_qr_matrix_json(text: *const c_char) -> *mut c_char {
     let result = qr_matrix(&c_string_lossy(text)).unwrap_or_else(|error| QrMatrixResult {
@@ -140,6 +162,7 @@ pub extern "C" fn nostr_vpn_qr_matrix_json(text: *const c_char) -> *mut c_char {
     json_string(&result)
 }
 
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_decode_qr_image_json(path: *const c_char) -> *mut c_char {
     let result = decode_qr_image(&c_string_lossy(path)).map_or_else(
@@ -155,12 +178,14 @@ pub extern "C" fn nostr_vpn_decode_qr_image_json(path: *const c_char) -> *mut c_
     json_string(&result)
 }
 
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_mobile_tunnel_config_json(data_dir: *const c_char) -> *mut c_char {
     let config_json = tunnel_config_json(&c_string_lossy(data_dir));
     json_raw_string(&config_json)
 }
 
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_mobile_tunnel_provider_options_config_json(
     data_dir: *const c_char,
@@ -172,6 +197,7 @@ pub extern "C" fn nostr_vpn_mobile_tunnel_provider_options_config_json(
 /// # Safety
 ///
 /// `handle` must be a live mobile tunnel handle.
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_runtime_state_json(
     handle: *const NvpnMobileTunnelHandle,
@@ -192,6 +218,7 @@ pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_runtime_state_json(
 /// # Safety
 ///
 /// `handle` must be a live mobile tunnel handle.
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_take_app_config_toml(
     handle: *const NvpnMobileTunnelHandle,
@@ -213,6 +240,7 @@ pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_take_app_config_toml(
 ///
 /// `handle` must be a live mobile tunnel handle and `expected_toml` must be a
 /// valid NUL-terminated C string.
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_ack_app_config_toml(
     handle: *const NvpnMobileTunnelHandle,
@@ -229,6 +257,7 @@ pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_ack_app_config_toml(
         .unwrap_or(false)
 }
 
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_mobile_tunnel_new(
     config_json: *const c_char,
@@ -237,7 +266,7 @@ pub extern "C" fn nostr_vpn_mobile_tunnel_new(
     start_mobile_tunnel_handle(&config_json)
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_update_check_json(
     current_version: *const c_char,
@@ -252,7 +281,7 @@ pub extern "C" fn nostr_vpn_update_check_json(
     update_result_json(result)
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_update_check_with_config_json(
     current_version: *const c_char,
@@ -270,7 +299,7 @@ pub extern "C" fn nostr_vpn_update_check_with_config_json(
     update_result_json(result)
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_update_download_json(
     current_version: *const c_char,
@@ -290,7 +319,7 @@ pub extern "C" fn nostr_vpn_update_download_json(
     update_result_json(result)
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 #[unsafe(no_mangle)]
 pub extern "C" fn nostr_vpn_update_download_with_config_json(
     current_version: *const c_char,
@@ -336,6 +365,7 @@ pub extern "C" fn nostr_vpn_desktop_update_json(
 ///
 /// `handle` must be null or a pointer returned by `nostr_vpn_mobile_tunnel_new` that has not
 /// already been freed.
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_free(handle: *mut NvpnMobileTunnelHandle) {
     if handle.is_null() {
@@ -362,6 +392,7 @@ fn reject_unattached_mobile_tun_fd(fd: std::os::raw::c_int) {
 /// # Safety
 ///
 /// `handle` must be a live mobile tunnel handle.
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_wg_excluded_route(
     handle: *const NvpnMobileTunnelHandle,
@@ -381,6 +412,7 @@ pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_wg_excluded_route(
 /// # Safety
 ///
 /// `value` must be null or a pointer returned by this library that has not already been freed.
+#[cfg(not(target_os = "android"))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_string_free(value: *mut c_char) {
     if value.is_null() {
@@ -599,6 +631,7 @@ pub extern "system" fn Java_org_nostrvpn_app_core_NativeCore_mobileTunnelWgSocke
     tunnel.tunnel.wg_upstream_socket_fd()
 }
 
+#[cfg(not(target_os = "android"))]
 fn app_from_handle<'a>(handle: *const NvpnAppHandle) -> Result<&'a NvpnAppHandle> {
     if handle.is_null() {
         return Err(anyhow!("native app handle is null"));
@@ -622,6 +655,7 @@ fn tunnel_from_jlong<'a>(handle: jlong) -> Option<&'a NvpnMobileTunnelHandle> {
     Some(unsafe { &*(handle as *const NvpnMobileTunnelHandle) })
 }
 
+#[cfg(not(target_os = "android"))]
 fn c_string_lossy(value: *const c_char) -> String {
     if value.is_null() {
         return String::new();
@@ -665,6 +699,7 @@ fn jni_raw_string(env: JNIEnv<'_>, value: String) -> jstring {
         .map_or(ptr::null_mut(), |value| value.into_raw())
 }
 
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 fn start_mobile_tunnel_handle(config_json: &str) -> *mut NvpnMobileTunnelHandle {
     mobile_debug_log("mobile tunnel start enter");
     match panic::catch_unwind(AssertUnwindSafe(|| MobileTunnel::start(config_json))) {
@@ -686,6 +721,7 @@ fn start_mobile_tunnel_handle(config_json: &str) -> *mut NvpnMobileTunnelHandle 
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn json_string(value: &impl Serialize) -> *mut c_char {
     match serde_json::to_string(value) {
         Ok(json) => into_c_string(&json),
@@ -693,11 +729,12 @@ fn json_string(value: &impl Serialize) -> *mut c_char {
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn json_raw_string(value: &str) -> *mut c_char {
     into_c_string(value)
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 fn update_result_json(result: Result<ProductUpdateResult>) -> *mut c_char {
     match result {
         Ok(result) => json_string(&result),
@@ -707,7 +744,7 @@ fn update_result_json(result: Result<ProductUpdateResult>) -> *mut c_char {
     }
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 fn parse_update_mode(value: &str) -> ProductUpdateMode {
     if value.eq_ignore_ascii_case("app") {
         ProductUpdateMode::App
@@ -716,7 +753,7 @@ fn parse_update_mode(value: &str) -> ProductUpdateMode {
     }
 }
 
-#[cfg(feature = "updater")]
+#[cfg(all(feature = "updater", not(target_os = "android")))]
 fn parse_update_source(value: &str) -> ProductUpdateSource {
     if value.eq_ignore_ascii_case("github") {
         ProductUpdateSource::Github
@@ -727,6 +764,7 @@ fn parse_update_source(value: &str) -> ProductUpdateSource {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn into_c_string(value: &str) -> *mut c_char {
     match CString::new(value.replace('\0', "")) {
         Ok(value) => value.into_raw(),
@@ -783,6 +821,7 @@ fn decode_qr_image(path: &str) -> Result<String> {
     Err(anyhow!("no QR code found in image"))
 }
 
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 fn panic_payload_message(payload: &(dyn std::any::Any + Send)) -> String {
     if let Some(message) = payload.downcast_ref::<&str>() {
         (*message).to_string()

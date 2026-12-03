@@ -739,7 +739,7 @@ function packageUnixCliTarball({ binaryPath, targetTriple, tag, dryRun }) {
     dryRun,
     env: { ...process.env, COPYFILE_DISABLE: '1' },
   })
-  run('gzip', ['-n', '-f', tarPath], { dryRun })
+  run('gzip', ['-9', '-n', '-f', tarPath], { dryRun })
   if (!dryRun) {
     copyFileSync(unversioned, versioned)
   }

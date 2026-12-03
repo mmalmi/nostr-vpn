@@ -444,6 +444,9 @@ run_macos_xcframework() {
   for target in $TARGETS; do
     libs+=("$(target_static_lib "$target")")
     cp "$(target_cli_bin "$target")" "$MACOS_DIR/Resources/binaries/nvpn"
+    if [[ "$PROFILE" == "release" ]]; then
+      strip "$MACOS_DIR/Resources/binaries/nvpn"
+    fi
   done
 
   if [[ "${#libs[@]}" -eq 1 ]]; then
@@ -898,7 +901,8 @@ run_macos_updater_archive() {
   app_path="$(release_app_path)"
   archive_path="$(release_asset_path ".app.tar.gz")"
   rm -f "$archive_path"
-  tar -czf "$archive_path" -C "$(dirname "$app_path")" "$(basename "$app_path")"
+  COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$(dirname "$app_path")" "$(basename "$app_path")" \
+    | gzip -9 -n > "$archive_path"
   printf '%s\n' "$archive_path"
 }
 
@@ -923,7 +927,7 @@ run_macos_dmg() {
     -volname "$VOLUME_NAME" \
     -srcfolder "$stage_dir" \
     -fs HFS+ \
-    -format UDZO \
+    -format ULMO \
     -ov \
     "$dmg_path"
 
@@ -956,7 +960,8 @@ run_macos_release_artifacts() {
   prepare_signed_notarized_app "${NVPN_MACOS_FORCE_REBUILD_APP:-true}"
   updater_path="$(release_asset_path ".app.tar.gz")"
   rm -f "$updater_path"
-  tar -czf "$updater_path" -C "$MACOS_DIST_DIR" "$APP_NAME"
+  COPYFILE_DISABLE=1 tar --no-xattrs -cf - -C "$MACOS_DIST_DIR" "$APP_NAME" \
+    | gzip -9 -n > "$updater_path"
 
   NVPN_MACOS_FORCE_REBUILD_APP=0 run_macos_dmg
   dmg_path="$(release_asset_path ".dmg")"

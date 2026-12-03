@@ -350,6 +350,7 @@ async fn run_pending_join_roster_receipt_delivery(
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn pending_app_config_toml(
     app_config: &Arc<RwLock<AppConfig>>,
     config: &Arc<RwLock<MobileTunnelConfig>>,
@@ -370,6 +371,7 @@ fn pending_app_config_toml(
     persisted_app_config_toml(&app, &config_path)
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn acknowledge_pending_app_config_toml(
     app_config: &Arc<RwLock<AppConfig>>,
     config: &Arc<RwLock<MobileTunnelConfig>>,

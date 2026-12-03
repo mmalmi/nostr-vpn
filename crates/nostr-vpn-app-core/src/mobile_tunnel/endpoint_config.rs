@@ -581,6 +581,7 @@ fn endpoint_addr_ip(endpoint: &str) -> Option<IpAddr> {
     host.trim().parse::<IpAddr>().ok()
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn wg_upstream_excluded_route_for_addr(upstream: SocketAddr) -> Option<String> {
     match upstream.ip() {
         IpAddr::V4(ip) => Some(format!("{ip}/32")),

@@ -66,11 +66,10 @@ RUN --mount=type=bind,from=bookworm-index,target=/snapshot \
       iproute2 \
       iptables \
       iputils-ping \
-      libdbus-1-3 \
       nftables \
       procps \
       wireguard-tools \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/doc/* /usr/share/man/* /usr/share/info/*
 
 COPY --from=rust-builder /out/nvpn /usr/local/bin/nvpn
 COPY --from=rust-builder /out/nvpn-web /usr/local/bin/nvpn-web

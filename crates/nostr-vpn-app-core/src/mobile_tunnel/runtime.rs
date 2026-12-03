@@ -770,12 +770,14 @@ impl MobileTunnel {
         Ok(())
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn wg_upstream_excluded_route(&self) -> Option<String> {
         self.wg_upstream
             .as_ref()
             .and_then(|runtime| wg_upstream_excluded_route_for_addr(runtime.upstream()))
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn runtime_state_json(&self) -> Result<String> {
         let tun_counters = self.tun_counters.snapshot();
         let secure_dns_counters = self.secure_dns.as_ref().map(SecureDnsResolver::counters);
@@ -841,10 +843,12 @@ impl MobileTunnel {
         self.pending_join_roster_receipts.has_pending_receipts()
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn take_app_config_toml(&self) -> Result<String> {
         pending_app_config_toml(&self.app_config, &self.config, &self.app_config_dirty)
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn acknowledge_app_config_toml(&self, expected_toml: &str) -> Result<bool> {
         acknowledge_pending_app_config_toml(
             &self.app_config,

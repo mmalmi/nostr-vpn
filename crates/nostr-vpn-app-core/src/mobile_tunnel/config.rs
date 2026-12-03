@@ -614,6 +614,7 @@ impl MobileTunnelConfig {
         }
     }
 
+    #[cfg(any(target_os = "ios", test))]
     fn detach_from_persisted_config_path(&mut self) {
         self.config_path.clear();
     }
@@ -651,6 +652,7 @@ fn plaintext_app_config_toml(app: &AppConfig) -> Result<String> {
         .context("failed to encode mobile app config TOML")
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn persisted_app_config_toml(app: &AppConfig, config_path: &Path) -> Result<String> {
     if config_path.as_os_str().is_empty() {
         return plaintext_app_config_toml(app);
@@ -680,6 +682,7 @@ pub(crate) fn tunnel_config_json(data_dir: &str) -> String {
     })
 }
 
+#[cfg(any(target_os = "ios", test))]
 pub(crate) fn tunnel_provider_options_config_json(data_dir: &str) -> String {
     let mut launch = MobileTunnelLaunchConfig::from_data_dir(data_dir).unwrap_or_else(|error| {
         MobileTunnelLaunchConfig {
@@ -728,14 +731,20 @@ pub(crate) struct MobileTunnel {
     runtime: Runtime,
     endpoint: Option<Arc<FipsEndpoint>>,
     control_pubsub: Option<ControlPubsubFipsRuntime>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     mesh: MobileMesh,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     presence: Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     config: Arc<RwLock<MobileTunnelConfig>>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     peer_hints: Arc<RwLock<HashMap<String, Vec<FipsPeerAddressHint>>>>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     app_config: Arc<RwLock<AppConfig>>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     app_config_dirty: Arc<AtomicBool>,
     pending_join_roster_receipts: PendingJoinRosterReceipts,
     tun_counters: Arc<MobileTunAtomicCounters>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     secure_dns: Option<SecureDnsResolver>,
     #[cfg(any(target_os = "android", target_os = "ios"))]
     outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,

@@ -187,6 +187,7 @@ impl PendingJoinRosterReceiptQueue {
         Ok(())
     }
 
+    #[cfg(any(target_os = "ios", test))]
     fn mark_committed(&self) -> Result<usize> {
         let mut receipts = self
             .receipts

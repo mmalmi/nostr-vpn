@@ -5,6 +5,7 @@
 /// # Safety
 ///
 /// `handle` must be a live mobile tunnel handle.
+#[cfg(any(target_os = "ios", test))]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_network_changed(
     handle: *const NvpnMobileTunnelHandle,

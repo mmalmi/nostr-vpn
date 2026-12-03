@@ -209,7 +209,7 @@ tar \
   -cf /output/nvpn-x86_64-unknown-linux-musl.tar \
   -C "$archive_root" \
   nvpn/README.txt nvpn/install.sh nvpn/nvpn
-gzip -n -f /output/nvpn-x86_64-unknown-linux-musl.tar
+gzip -9 -n -f /output/nvpn-x86_64-unknown-linux-musl.tar
 tar -xOf /output/nvpn-x86_64-unknown-linux-musl.tar.gz nvpn/nvpn \
   | cmp -s - /output/nvpn-x86_64-unknown-linux-musl
 rm -rf "$archive_root" /output/deb-root

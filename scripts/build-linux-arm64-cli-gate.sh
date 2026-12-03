@@ -168,7 +168,7 @@ PY
 rm -f "$ARCHIVE" "$RECEIPT"
 COPYFILE_DISABLE=1 tar --no-xattrs -cf "$TEMP_DIR/nvpn-$TARGET.tar" \
   -C "$archive_root" nvpn/README.txt nvpn/install.sh nvpn/nvpn
-gzip -n "$TEMP_DIR/nvpn-$TARGET.tar"
+gzip -9 -n "$TEMP_DIR/nvpn-$TARGET.tar"
 mv "$TEMP_DIR/nvpn-$TARGET.tar.gz" "$ARCHIVE"
 
 smoke_dir="$TEMP_DIR/smoke"

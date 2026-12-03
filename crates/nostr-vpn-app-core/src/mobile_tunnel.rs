@@ -78,6 +78,7 @@ include!("mobile_tunnel/config.rs");
 include!("mobile_tunnel/runtime.rs");
 include!("mobile_tunnel/endpoint_control.rs");
 include!("mobile_tunnel/runtime_state.rs");
+#[cfg(any(target_os = "ios", test))]
 include!("mobile_tunnel/lan_discovery.rs");
 include!("mobile_tunnel/endpoint_config.rs");
 include!("mobile_tunnel/magic_dns.rs");

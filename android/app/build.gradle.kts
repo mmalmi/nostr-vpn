@@ -56,6 +56,10 @@ android {
         }
     }
 
+    androidResources {
+        localeFilters += "en"
+    }
+
     val updateManifestUrl =
         providers.environmentVariable("NVPN_UPDATE_MANIFEST_URL").orNull?.takeIf { it.isNotBlank() } ?: ""
     val updatePollSeconds =
@@ -88,7 +92,8 @@ android {
             buildConfigField("boolean", "SELF_UPDATE_ENABLED", "false")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (releaseSigningConfig != null) {
                 signingConfig = releaseSigningConfig
             }
@@ -117,9 +122,10 @@ android {
             if (androidLegacyFixtureWithoutNativeLibs) {
                 excludes += "**/*.so"
             } else {
+                // Cargo already strips libnostr_vpn_app_core.so via [profile.release];
+                // keep the prebuilt AAR libs untouched so AGP does not emit strip warnings.
                 keepDebugSymbols += setOf(
                     "**/libbarhopper_v3.so",
-                    "**/libboringtun-*.so",
                     "**/libandroidx.graphics.path.so",
                     "**/libimage_processing_util_jni.so",
                     "**/libnostr_vpn_app_core.so",
@@ -128,7 +134,13 @@ android {
             }
         }
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/androidx/**/LICENSE.txt",
+                "/META-INF/versions/9/OSGI-INF/MANIFEST.MF",
+                "/DebugProbesKt.bin",
+                "/kotlin-tooling-metadata.json",
+            )
         }
     }
 }
@@ -168,9 +180,21 @@ tasks.register<Exec>("buildRustArm64") {
             ) + listOf(
                 "--package",
                 "nostr-vpn-app-core",
+                "--no-default-features",
+                "--features",
+                "paid-exit",
                 "--release",
             )).toTypedArray()
     )
+    doLast {
+        // cargo-ndk copies cdylib artifacts from transitive deps (boringtun,
+        // android-native-keyring-store) that libnostr_vpn_app_core.so links
+        // statically and never loads at runtime.
+        val arm64Dir = rustOutputDir.dir("arm64-v8a").asFile
+        arm64Dir.listFiles()
+            ?.filter { it.isFile && it.name != "libnostr_vpn_app_core.so" }
+            ?.forEach { it.delete() }
+    }
 }
 
 tasks.matching { task ->

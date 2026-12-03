@@ -49,3 +49,12 @@ assets = [
     ["resources/nvpn-sendto.desktop", "usr/share/Thunar/sendto/nvpn.desktop", "644"],
     ["resources/nvpn-sendfiles.desktop", "usr/share/kio/servicemenus/nvpn-sendfiles.desktop", "644"],
 ]
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.build-override]
+strip = "none"
