@@ -67,7 +67,7 @@ impl FipsPrivateTunnelRuntime {
     mesh_delegate!(fn peer_statuses() -> Vec<MeshPeerStatus>);
     mesh_delegate!(
         #[cfg(feature = "paid-exit")]
-        fn has_paid_route_accounting_peers() -> bool
+        fn has_pending_paid_route_usage() -> bool
     );
     mesh_delegate!(
         #[cfg(feature = "paid-exit")]

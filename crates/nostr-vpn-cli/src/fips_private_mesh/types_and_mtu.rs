@@ -96,6 +96,7 @@ impl DirectTunWriteBatch {
 struct FipsPaidRouteAccountingCell {
     outbound_active: AtomicBool,
     inbound_active: AtomicBool,
+    pending_usage: AtomicBool,
     inner: Mutex<FipsPaidRouteAccounting>,
 }
 
@@ -130,6 +131,9 @@ impl Drop for FipsPaidRouteAccountingGuard<'_> {
         self.cell
             .outbound_active
             .store(outbound_active, Ordering::Release);
+        self.cell
+            .pending_usage
+            .store(self.guard.pending_peers > 0, Ordering::Release);
     }
 }
 
@@ -157,8 +161,8 @@ impl FipsPaidRouteAccountingCell {
         self.lock().map(Some)
     }
 
-    fn has_active_peers(&self) -> bool {
-        self.inbound_active.load(Ordering::Acquire)
+    fn has_pending_usage(&self) -> bool {
+        self.pending_usage.load(Ordering::Acquire)
     }
 }
 
@@ -167,6 +171,7 @@ impl FipsPaidRouteAccountingCell {
 struct FipsPaidRouteAccounting {
     credit_uploads: HashMap<ParticipantPubkeyBytes, credit::BuyerMeter>,
     peers: HashMap<ParticipantPubkeyBytes, FipsPaidRoutePeerAccounting>,
+    pending_peers: usize,
 }
 
 #[cfg(feature = "paid-exit")]
@@ -223,6 +228,11 @@ impl FipsPaidRouteAccounting {
             next_peers.insert(peer.participant_pubkey, state);
         }
         self.peers = next_peers;
+        self.pending_peers = self
+            .peers
+            .values()
+            .filter(|peer| !peer.pending.is_empty())
+            .count();
     }
 
     fn record_outbound(
@@ -239,19 +249,26 @@ impl FipsPaidRouteAccounting {
         {
             meter.observe(packet)
         }
-        let Some(peer) = self.peer_mut(participant, participant_key) else {
-            return;
+        let became_non_empty = {
+            let Some(peer) = self.peer_mut(participant, participant_key) else {
+                return;
+            };
+            let delta = match peer.role {
+                Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
+                    peer.accountant.record_outbound_packet(packet)
+                }
+                Some(FipsPaidRouteAccountingRole::LocalSeller) => {
+                    peer.accountant.record_inbound_packet(packet)
+                }
+                None => return,
+            };
+            let was_empty = peer.pending.is_empty();
+            peer.pending.add_assign(&delta);
+            was_empty && !peer.pending.is_empty()
         };
-        let delta = match peer.role {
-            Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
-                peer.accountant.record_outbound_packet(packet)
-            }
-            Some(FipsPaidRouteAccountingRole::LocalSeller) => {
-                peer.accountant.record_inbound_packet(packet)
-            }
-            None => return,
-        };
-        peer.pending.add_assign(&delta);
+        if became_non_empty {
+            self.pending_peers = self.pending_peers.saturating_add(1);
+        }
     }
 
     fn record_inbound(
@@ -260,26 +277,37 @@ impl FipsPaidRouteAccounting {
         participant_key: Option<&ParticipantPubkeyBytes>,
         packet: &[u8],
     ) {
-        let Some(peer) = self.peer_mut(participant, participant_key) else {
-            return;
+        let became_non_empty = {
+            let Some(peer) = self.peer_mut(participant, participant_key) else {
+                return;
+            };
+            let delta = match peer.role {
+                Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
+                    peer.accountant.record_inbound_packet(packet)
+                }
+                Some(FipsPaidRouteAccountingRole::LocalSeller) => {
+                    peer.accountant.record_outbound_packet(packet)
+                }
+                None => return,
+            };
+            let was_empty = peer.pending.is_empty();
+            peer.pending.add_assign(&delta);
+            was_empty && !peer.pending.is_empty()
         };
-        let delta = match peer.role {
-            Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
-                peer.accountant.record_inbound_packet(packet)
-            }
-            Some(FipsPaidRouteAccountingRole::LocalSeller) => {
-                peer.accountant.record_outbound_packet(packet)
-            }
-            None => return,
-        };
-        peer.pending.add_assign(&delta);
+        if became_non_empty {
+            self.pending_peers = self.pending_peers.saturating_add(1);
+        }
     }
 
     fn drain(&mut self, participant: &str) -> PaidRouteUsage {
         if let Some(key) = participant_pubkey_bytes(participant)
             && let Some(peer) = self.peers.get_mut(&key)
         {
-            return std::mem::take(&mut peer.pending);
+            let drained = std::mem::take(&mut peer.pending);
+            if !drained.is_empty() {
+                self.pending_peers = self.pending_peers.saturating_sub(1);
+            }
+            return drained;
         }
         PaidRouteUsage::default()
     }

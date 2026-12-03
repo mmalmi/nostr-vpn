@@ -397,12 +397,15 @@
                     &participant, FipsPaidRouteAccountingRole::LocalBuyer,
                 ).expect("buyer");
                 runtime.set_paid_route_accounting_peers(vec![buyer]).unwrap();
+                assert!(!runtime.has_pending_paid_route_usage());
             }
             TunPipelinePacket::new(paid_route_test_ipv4_udp_packet(64))
         });
         runtime.build_tun_pipeline_send_runs(packets, 2, &mut Vec::new()).unwrap();
+        assert!(runtime.has_pending_paid_route_usage());
         let usage = runtime.drain_paid_route_usage(&participant).unwrap();
         assert_eq!((usage.tx_packets, usage.tx_bytes), (1, 64));
+        assert!(!runtime.has_pending_paid_route_usage());
         runtime.endpoint().shutdown().await.unwrap();
     }
 

@@ -398,8 +398,8 @@ impl FipsPrivateMeshRuntime {
     }
 
     #[cfg(feature = "paid-exit")]
-    pub(crate) fn has_paid_route_accounting_peers(&self) -> bool {
-        self.paid_route_accounting.has_active_peers()
+    pub(crate) fn has_pending_paid_route_usage(&self) -> bool {
+        self.paid_route_accounting.has_pending_usage()
     }
 
     #[cfg(feature = "paid-exit")]
