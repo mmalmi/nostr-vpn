@@ -86,7 +86,7 @@ PY
   archive_symbols="$(mktemp "${TMPDIR:-/tmp}/nvpn-ios-release-symbols.XXXXXX")"
   strings "$archive" >"$archive_strings"
   local fips_path="${NVPN_FIPS_REPO_PATH%/}"
-  if ! nm -arch arm64 -gU "$archive" >"$archive_symbols" 2>/dev/null \
+  if ! nm --no-llvm-bc -arch arm64 -gU "$archive" >"$archive_symbols" 2>/dev/null \
     && [[ ! -s "$archive_symbols" ]]
   then
     rm -f "$archive_strings" "$archive_symbols"
