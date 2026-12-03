@@ -68,6 +68,7 @@ RUN --mount=type=bind,from=bookworm-index,target=/snapshot \
       iputils-ping \
       nftables \
       procps \
+      socat \
       wireguard-tools \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /usr/share/doc/* /usr/share/man/* /usr/share/info/*
 
