@@ -871,10 +871,16 @@
 				);
 				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Bindings";
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_EXPORT_SYMBOLS = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_start",
+					"-Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_send",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = fi.siriusbusiness.nvpn.PacketTunnel;
 				PRODUCT_MODULE_NAME = PacketTunnel;

@@ -136,6 +136,11 @@ targets:
         Release:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: $(NVPN_IOS_CODE_SIGN_IDENTITY)
+          LD_EXPORT_SYMBOLS: YES
+          OTHER_LDFLAGS:
+            - $(inherited)
+            - -Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_start
+            - -Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_send
           PROVISIONING_PROFILE: $(NVPN_IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_UUID)
     dependencies:
       - framework: Frameworks/NostrVpnAppCore.xcframework
