@@ -97,6 +97,7 @@ internal static class Program
             File.WriteAllText(marker, """{"version":"v4.1.22"}""");
             Show(model, AppCoreClient.DesktopUpdate("resume", "4.1.19", config));
             Require(model.UpdateFailed && model.UpdateBannerVisible && !model.UpdateProgressVisible
+                && model.UpdateDismissVisible
                 && model.UpdateStripeText == "The update to v4.1.22 didn't finish."
                 && model.UpdatePrimaryVisible && model.UpdatePrimaryLabel == "Retry"
                 && model.UpdateSecondaryVisible && model.UpdateSecondaryLabel == "Download page",
@@ -109,9 +110,15 @@ internal static class Program
             File.WriteAllText(marker, """{"version":"v4.1.22"}""");
             Show(model, AppCoreClient.DesktopUpdate("resume", "4.1.22", config));
             Require(model.UpdateBannerVisible && model.UpdateStripeText == "Updated to v4.1.22"
+                && model.UpdateDismissVisible && model.UpdateView.AutoDismissMs == 20_000
                 && !model.UpdatePrimaryVisible && !File.Exists(marker), "a finished install reports the new version once");
             Render(model, shots, "06-updated");
             Pass("update result after restart");
+
+            Show(model, AppCoreClient.DesktopUpdate("dismiss", "4.1.22", config));
+            Require(!model.UpdateBannerVisible && !model.UpdateDismissVisible && !model.UpdateView.Active,
+                "dismissing the update notice hides the banner");
+            Pass("dismiss update notice");
         }
         finally
         {

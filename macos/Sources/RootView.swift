@@ -436,10 +436,13 @@ struct RootView: View {
     var updateStripe: some View {
         let update = manager.updateView
         let failed = update.step == "failed"
+        let completed = update.step == "updated" || update.step == "up_to_date"
+        let iconName = failed ? "exclamationmark.triangle.fill" : completed ? "checkmark.circle.fill" : "arrow.down.circle.fill"
+        let iconColor: Color = failed ? .orange : completed ? .green : .secondary
         return HStack(spacing: 10) {
-            Image(systemName: failed ? "exclamationmark.triangle.fill" : "arrow.down.circle.fill")
+            Image(systemName: iconName)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(failed ? Color.orange : Color.secondary)
+                .foregroundStyle(iconColor)
             Text(updateStripeText)
                 .font(.callout)
                 .foregroundStyle(.primary)
@@ -479,6 +482,19 @@ struct RootView: View {
                 }
                 .controlSize(.small)
                 .disabled(update.active ? manager.updateChecking : !manager.updateInstallEnabled)
+            }
+            if update.dismissible {
+                Button {
+                    manager.dismissUpdate()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("update-dismiss")
             }
         }
         .padding(.leading, 104)

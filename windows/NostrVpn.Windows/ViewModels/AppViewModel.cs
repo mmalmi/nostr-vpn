@@ -82,6 +82,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     private bool _updateChecking;
     private DesktopUpdateView _updateView = new();
     private readonly DispatcherTimer _updateViewTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private bool _updateNoticePolling;
     private bool _updateQuitRequested;
     private bool _updateAvailable;
     private bool _autoInstallUpdates;
@@ -168,6 +169,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
         CheckUpdatesCommand = new AsyncRelayCommand(_ => CheckUpdatesAsync(), _ => !UpdateChecking && !UpdateInstalling);
         InstallUpdateCommand = new AsyncRelayCommand(_ => RunUpdatePrimaryAsync(), _ => UpdatePrimaryEnabled);
         UpdateSecondaryCommand = new AsyncRelayCommand(_ => PerformUpdateActionAsync(_updateView.SecondaryAction), _ => !string.IsNullOrEmpty(_updateView.SecondaryAction));
+        DismissUpdateCommand = new AsyncRelayCommand(_ => PerformUpdateActionAsync("dismiss"), _ => UpdateDismissVisible);
         _updateViewTimer.Tick += async (_, _) => await PollUpdateViewAsync();
         _ = PerformUpdateActionAsync("resume");
 
@@ -427,6 +429,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
             OnPropertyChanged(nameof(UpdatePrimaryVisible));
             OnPropertyChanged(nameof(UpdateSecondaryLabel));
             OnPropertyChanged(nameof(UpdateSecondaryVisible));
+            OnPropertyChanged(nameof(UpdateDismissVisible));
             OnPropertyChanged(nameof(UpdateAutoInstallVisible));
             OnPropertyChanged(nameof(UpdateSettingsText));
             CommandManager.InvalidateRequerySuggested();
@@ -444,6 +447,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     public bool UpdatePrimaryEnabled => _updateView.Active ? !UpdateChecking && UpdatePrimaryVisible : UpdateInstallEnabled;
     public string UpdateSecondaryLabel => _updateView.SecondaryLabel;
     public bool UpdateSecondaryVisible => !string.IsNullOrEmpty(_updateView.SecondaryAction);
+    public bool UpdateDismissVisible => _updateView.Dismissible;
     public bool UpdateAutoInstallVisible => !_updateView.Active;
     public string UpdateSettingsText => _updateView.Active
         ? string.IsNullOrWhiteSpace(_updateView.Detail) ? _updateView.Title : $"{_updateView.Title} {_updateView.Detail}"
@@ -746,6 +750,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     public ICommand CheckUpdatesCommand { get; }
     public ICommand InstallUpdateCommand { get; }
     public ICommand UpdateSecondaryCommand { get; }
+    public ICommand DismissUpdateCommand { get; }
 
     public async Task RefreshAsync()
     {
@@ -876,19 +881,34 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     private void ApplyUpdateView(DesktopUpdateView view)
     {
         UpdateView = view;
-        if (view.Busy)
-        {
-            _updateViewTimer.Start();
-        }
-        else
-        {
-            _updateViewTimer.Stop();
-        }
         if (view.Quit && !_updateQuitRequested && !UpdateService.SkipOpen)
         {
             _updateQuitRequested = true;
+            _updateNoticePolling = false;
             _updateViewTimer.Stop();
             App.QuitForUpdate();
+            return;
+        }
+        if (view.Busy)
+        {
+            _updateNoticePolling = false;
+            var poll = TimeSpan.FromMilliseconds(250);
+            if (_updateViewTimer.Interval != poll) _updateViewTimer.Interval = poll;
+            if (!_updateViewTimer.IsEnabled) _updateViewTimer.Start();
+        }
+        else if (view.AutoDismissMs is > 0)
+        {
+            var delay = _updateNoticePolling
+                ? TimeSpan.FromMilliseconds(250)
+                : TimeSpan.FromMilliseconds((double)view.AutoDismissMs.Value + 50);
+            _updateNoticePolling = true;
+            _updateViewTimer.Interval = delay;
+            if (!_updateViewTimer.IsEnabled) _updateViewTimer.Start();
+        }
+        else
+        {
+            _updateNoticePolling = false;
+            _updateViewTimer.Stop();
         }
     }
 

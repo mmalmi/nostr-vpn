@@ -168,6 +168,7 @@ fn quick_timeouts() -> Timeouts {
         verify: Duration::from_secs(5),
         install: Duration::from_secs(5),
         close: Duration::from_millis(300),
+        notice: Duration::from_secs(5),
     }
 }
 
@@ -220,8 +221,18 @@ fn install_shows_every_step_then_restarts_and_reports_the_result_after_relaunch(
     relaunched.resume(&new_version);
     let updated = desktop_update_view(&relaunched.snapshot(), DesktopPlatform::Macos);
     assert_eq!(updated.title, "Updated to v4.1.23");
-    assert!(updated.active && !updated.busy && updated.primary_action.is_empty());
+    assert!(
+        updated.active
+            && !updated.busy
+            && updated.dismissible
+            && updated.auto_dismiss_ms == Some(20_000)
+            && updated.primary_action.is_empty()
+    );
     assert!(!harness.marker().exists(), "the result is reported once");
+
+    relaunched.perform(ACTION_DISMISS, &new_version);
+    let dismissed = desktop_update_view(&relaunched.snapshot(), DesktopPlatform::Macos);
+    assert!(!dismissed.active && !dismissed.dismissible && dismissed.step == "idle");
 }
 
 #[test]
@@ -460,7 +471,75 @@ fn installing_when_already_current_says_so() {
     );
     harness.flow.start(&harness.request);
     let view = harness.advance_to("Nostr VPN is up to date");
-    assert!(!view.busy && view.primary_action.is_empty());
+    assert!(
+        !view.busy
+            && view.dismissible
+            && view.auto_dismiss_ms == Some(20_000)
+            && view.primary_action.is_empty()
+    );
+    harness.flow.perform(ACTION_DISMISS, &harness.request);
+    let dismissed = harness.view(DesktopPlatform::Macos);
+    assert!(!dismissed.active && !dismissed.dismissible);
+}
+
+#[test]
+fn dismiss_clears_finished_and_failed_notices_but_ignores_busy_steps() {
+    let harness = Harness::new(
+        vec![Script {
+            events: vec![found()],
+            result: Err(StepError::new(
+                UpdateFailure::DownloadFailed,
+                "network reset",
+            )),
+        }],
+        quick_timeouts(),
+    );
+    harness.flow.start(&harness.request);
+    harness.wait_for("Finding the update…");
+    let downloading = harness.advance_to("Downloading v4.1.23… 0.0 MB");
+    assert!(downloading.busy && !downloading.dismissible);
+
+    harness.flow.perform(ACTION_DISMISS, &harness.request);
+    assert!(
+        harness.view(DesktopPlatform::Macos).busy,
+        "dismiss must not interrupt an active install"
+    );
+
+    let failed = harness.advance_to("The download failed.");
+    assert!(failed.active && failed.dismissible && failed.auto_dismiss_ms.is_none());
+    harness.flow.perform(ACTION_DISMISS, &harness.request);
+    let idle = harness.view(DesktopPlatform::Macos);
+    assert!(!idle.active && !idle.dismissible && idle.step == "idle");
+}
+
+#[test]
+fn updated_and_up_to_date_notices_clear_automatically_when_their_timeout_elapses() {
+    let timeouts = Timeouts {
+        notice: Duration::from_millis(120),
+        ..quick_timeouts()
+    };
+    let harness = Harness::new(
+        vec![Script {
+            events: vec![],
+            result: Ok(DownloadResult::UpToDate {
+                tag: "v4.1.22".to_string(),
+            }),
+        }],
+        timeouts.clone(),
+    );
+    std::fs::write(harness.marker(), r#"{"version":"v4.1.23"}"#).unwrap();
+    let mut updated_request = harness.request.clone();
+    updated_request.current_version = "4.1.23".to_string();
+    let relaunched = UpdateFlow::new(harness.backend.clone(), timeouts);
+    relaunched.resume(&updated_request);
+    assert_eq!(relaunched.snapshot().step, UpdateStep::Updated);
+    std::thread::sleep(Duration::from_millis(160));
+    assert_eq!(relaunched.snapshot().step, UpdateStep::Idle);
+
+    harness.flow.start(&harness.request);
+    harness.advance_to("Nostr VPN is up to date");
+    std::thread::sleep(Duration::from_millis(160));
+    assert_eq!(harness.flow.snapshot().step, UpdateStep::Idle);
 }
 
 #[cfg(target_os = "macos")]

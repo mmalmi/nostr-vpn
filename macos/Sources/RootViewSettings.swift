@@ -618,6 +618,19 @@ extension RootView {
                     }
                     .disabled(manager.updateChecking)
                 }
+                if update.dismissible {
+                    Button {
+                        manager.dismissUpdate()
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Dismiss")
+                    .accessibilityLabel("Dismiss")
+                    .accessibilityIdentifier("update-settings-dismiss")
+                }
             }
             if !update.detail.isEmpty {
                 Text(update.detail)

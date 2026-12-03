@@ -32,6 +32,22 @@ mod update_stripe_tests {
         None
     }
 
+    fn find_dismiss_button(widget: &gtk::Widget) -> Option<gtk::Button> {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.tooltip_text().as_deref() == Some("Dismiss") {
+                return Some(button.clone());
+            }
+        }
+        let mut child = widget.first_child();
+        while let Some(widget) = child {
+            if let Some(button) = find_dismiss_button(&widget) {
+                return Some(button);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+
     fn view(step: UpdateStep, download: Option<&str>) -> DesktopUpdateView {
         desktop_update_view(
             &UpdateSnapshot {
@@ -151,5 +167,20 @@ mod update_stripe_tests {
             "{text:?}"
         );
         assert!(text.contains(&"Show download".to_string()), "{text:?}");
+        assert!(find_dismiss_button(app.borrow().update_bar.upcast_ref()).is_some());
+
+        app.borrow_mut().update.available = false;
+        let (text, _) = show(&app, view(UpdateStep::Updated, None), "07-updated");
+        assert!(text.contains(&"Updated to v4.1.22".to_string()), "{text:?}");
+        let dismiss = find_dismiss_button(app.borrow().update_bar.upcast_ref())
+            .expect("updated banner must include a dismiss button");
+        dismiss.emit_clicked();
+        let bar = app.borrow().update_bar.clone();
+        let mut remaining = Vec::new();
+        labels(bar.upcast_ref(), &mut remaining);
+        assert!(
+            remaining.is_empty(),
+            "dismiss must clear the updated banner: {remaining:?}"
+        );
     }
 }

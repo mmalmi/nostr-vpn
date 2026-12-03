@@ -7,12 +7,11 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::view::{
-    ACTION_INSTALL, ACTION_OPEN_INSTALLER, ACTION_OPEN_WEBSITE, ACTION_RETRY, ACTION_SHOW_FILE,
-    UpdateFailure, UpdateSnapshot, UpdateStep,
+    ACTION_DISMISS, ACTION_INSTALL, ACTION_OPEN_INSTALLER, ACTION_OPEN_WEBSITE, ACTION_RETRY,
+    ACTION_SHOW_FILE, UPDATED_NOTICE_MS, UpdateFailure, UpdateSnapshot, UpdateStep,
 };
 
 const PENDING_MARKER: &str = "update-pending.json";
-const UPDATED_NOTICE: Duration = Duration::from_secs(20);
 const WATCH_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +24,8 @@ pub struct Timeouts {
     pub install: Duration,
     /// For this app to exit once the installer waits for it.
     pub close: Duration,
+    /// How long transient completion notices stay up before clearing.
+    pub notice: Duration,
 }
 
 impl Default for Timeouts {
@@ -35,6 +36,7 @@ impl Default for Timeouts {
             verify: Duration::from_mins(2),
             install: Duration::from_mins(2),
             close: Duration::from_secs(65),
+            notice: Duration::from_millis(UPDATED_NOTICE_MS),
         }
     }
 }
@@ -115,7 +117,7 @@ struct Inner {
     snapshot: UpdateSnapshot,
     attempt: u64,
     deadline: Option<(Instant, UpdateFailure, &'static str)>,
-    updated_until: Option<Instant>,
+    notice_until: Option<Instant>,
     marker: Option<PathBuf>,
 }
 
@@ -132,7 +134,7 @@ impl UpdateFlow {
                 snapshot: UpdateSnapshot::default(),
                 attempt: 0,
                 deadline: None,
-                updated_until: None,
+                notice_until: None,
                 marker: None,
             })),
             backend,
@@ -143,13 +145,15 @@ impl UpdateFlow {
     #[must_use]
     pub fn snapshot(&self) -> UpdateSnapshot {
         let mut inner = lock(&self.inner);
-        if inner.snapshot.step == UpdateStep::Updated
-            && inner
-                .updated_until
-                .is_some_and(|until| Instant::now() >= until)
+        if matches!(
+            inner.snapshot.step,
+            UpdateStep::Updated | UpdateStep::UpToDate
+        ) && inner
+            .notice_until
+            .is_some_and(|until| Instant::now() >= until)
         {
             inner.snapshot = UpdateSnapshot::default();
-            inner.updated_until = None;
+            inner.notice_until = None;
         }
         inner.snapshot.clone()
     }
@@ -182,7 +186,7 @@ impl UpdateFlow {
             detail: String::new(),
             download: marker.download.filter(|path| path.exists()),
         };
-        inner.updated_until = finished.then(|| Instant::now() + UPDATED_NOTICE);
+        inner.notice_until = finished.then(|| Instant::now() + self.timeouts.notice);
     }
 
     /// Show a verified download remembered from an earlier run.
@@ -197,11 +201,22 @@ impl UpdateFlow {
             detail: String::new(),
             download: Some(path.to_path_buf()),
         };
+        inner.notice_until = None;
+    }
+
+    /// Clear a finished or failed banner once no install step is running.
+    pub fn dismiss(&self) {
+        let mut inner = lock(&self.inner);
+        if !is_busy(&inner.snapshot.step) {
+            inner.snapshot = UpdateSnapshot::default();
+            inner.notice_until = None;
+        }
     }
 
     pub fn perform(&self, action: &str, request: &UpdateRequest) {
         match action {
             ACTION_INSTALL | ACTION_RETRY => self.start(request),
+            ACTION_DISMISS => self.dismiss(),
             ACTION_SHOW_FILE | ACTION_OPEN_INSTALLER | ACTION_OPEN_WEBSITE => {
                 let download = lock(&self.inner).snapshot.download.clone();
                 if let Err(error) = self.backend.open(action, download.as_deref()) {
@@ -209,6 +224,7 @@ impl UpdateFlow {
                     if !is_busy(&inner.snapshot.step) {
                         inner.snapshot.step = UpdateStep::Failed(UpdateFailure::ShowFailed);
                         inner.snapshot.detail = error;
+                        inner.notice_until = None;
                     }
                 }
             }
@@ -227,7 +243,7 @@ impl UpdateFlow {
                 step: UpdateStep::Fetching,
                 ..UpdateSnapshot::default()
             };
-            inner.updated_until = None;
+            inner.notice_until = None;
             inner.marker = request.data_dir().map(|dir| dir.join(PENDING_MARKER));
             inner.deadline = Some((
                 Instant::now() + self.timeouts.find,
@@ -269,10 +285,12 @@ impl Worker {
         let (tag, download) = match self.backend.download(request, sink) {
             Ok(DownloadResult::Downloaded { tag, path }) => (tag, path),
             Ok(DownloadResult::UpToDate { tag }) => {
+                let notice_until = Instant::now() + self.timeouts.notice;
                 self.update(|inner| {
                     inner.snapshot.version = tag;
                     inner.snapshot.step = UpdateStep::UpToDate;
                     inner.deadline = None;
+                    inner.notice_until = Some(notice_until);
                 });
                 return;
             }

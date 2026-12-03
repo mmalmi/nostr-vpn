@@ -7,6 +7,9 @@
         <CheckBox Content="Install automatically" IsChecked="{Binding AutoInstallUpdates, Mode=TwoWay}" FontSize="11" Foreground="{DynamicResource TextSecondary}" Margin="0,0,12,0" Visibility="{Binding UpdateAutoInstallVisible, Converter={StaticResource BoolToVisibility}}" />
         <Button Content="{Binding UpdateSecondaryLabel}" Command="{Binding UpdateSecondaryCommand}" MinHeight="26" Padding="10,3" Margin="0,0,8,0" Visibility="{Binding UpdateSecondaryVisible, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="UpdateSecondary" />
         <Button Content="{Binding UpdatePrimaryLabel}" Command="{Binding InstallUpdateCommand}" MinWidth="72" MinHeight="26" Padding="10,3" Visibility="{Binding UpdatePrimaryVisible, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="UpdatePrimary" />
+        <Button Command="{Binding DismissUpdateCommand}" ToolTip="Dismiss" MinHeight="24" Width="24" Padding="0" Margin="8,0,0,0" Background="Transparent" BorderBrush="Transparent" Foreground="{DynamicResource TextSecondary}" Visibility="{Binding UpdateDismissVisible, Converter={StaticResource BoolToVisibility}}" AutomationProperties.Name="Dismiss" AutomationProperties.AutomationId="UpdateDismiss">
+          <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE711;" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Button>
       </StackPanel>
       <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE896;" FontSize="13" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,8,0" Visibility="{Binding UpdateFailed, Converter={StaticResource InverseBoolToVisibility}}" />

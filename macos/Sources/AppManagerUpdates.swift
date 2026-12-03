@@ -104,9 +104,16 @@ extension AppManager {
         performUpdateAction("install")
     }
 
+    func dismissUpdate() {
+        performUpdateAction("dismiss")
+    }
+
     /// Run an install step or fallback in the core, then follow its progress.
     func performUpdateAction(_ action: String) {
-        guard !fixtureMode else {
+        if fixtureMode {
+            if action == "dismiss" {
+                applyUpdateView(DesktopUpdateView())
+            }
             return
         }
         let request = (state.appVersion, state.configPath)
@@ -124,6 +131,10 @@ extension AppManager {
     func applyUpdateView(_ view: DesktopUpdateView) {
         updateView = view
         if view.quit {
+            updateViewPollTask?.cancel()
+            updateViewPollTask = nil
+            updateNoticeClearTask?.cancel()
+            updateNoticeClearTask = nil
             guard !updateQuitRequested else {
                 return
             }
@@ -131,25 +142,67 @@ extension AppManager {
             NSApp.terminate(nil)
             return
         }
-        guard view.busy, updateViewPollTask == nil else {
-            return
-        }
-        updateViewPollTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                guard let self else {
-                    return
-                }
-                let request = (self.state.appVersion, self.state.configPath)
-                let view = await Task.detached {
-                    runDesktopUpdate("view", currentVersion: request.0, configPath: request.1)
-                }.value
-                self.updateViewPollTask = view.busy ? self.updateViewPollTask : nil
-                self.applyUpdateView(view)
-                if !view.busy {
-                    return
+        if view.busy {
+            updateNoticeClearTask?.cancel()
+            updateNoticeClearTask = nil
+            guard updateViewPollTask == nil else {
+                return
+            }
+            updateViewPollTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 250_000_000)
+                    guard let self, !Task.isCancelled else {
+                        return
+                    }
+                    let request = (self.state.appVersion, self.state.configPath)
+                    let view = await Task.detached {
+                        runDesktopUpdate("view", currentVersion: request.0, configPath: request.1)
+                    }.value
+                    guard !Task.isCancelled else {
+                        return
+                    }
+                    if !view.busy {
+                        self.updateViewPollTask = nil
+                    }
+                    self.applyUpdateView(view)
+                    if !view.busy {
+                        return
+                    }
                 }
             }
+            return
+        }
+        updateViewPollTask?.cancel()
+        updateViewPollTask = nil
+        if let autoDismissMs = view.autoDismissMs, autoDismissMs > 0 {
+            guard updateNoticeClearTask == nil else {
+                return
+            }
+            updateNoticeClearTask = Task { @MainActor [weak self] in
+                var delayNs = autoDismissMs * 1_000_000 + 50_000_000
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: delayNs)
+                    guard let self, !Task.isCancelled else {
+                        return
+                    }
+                    let request = (self.state.appVersion, self.state.configPath)
+                    let next = await Task.detached {
+                        runDesktopUpdate("view", currentVersion: request.0, configPath: request.1)
+                    }.value
+                    guard !Task.isCancelled else {
+                        return
+                    }
+                    if next.autoDismissMs == nil {
+                        self.updateNoticeClearTask = nil
+                        self.applyUpdateView(next)
+                        return
+                    }
+                    delayNs = 250_000_000
+                }
+            }
+        } else {
+            updateNoticeClearTask?.cancel()
+            updateNoticeClearTask = nil
         }
     }
 

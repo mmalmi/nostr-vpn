@@ -68,6 +68,7 @@ final class AppManager: ObservableObject {
     var updateRetryTask: Task<Void, Never>?
     var updatePollTask: Task<Void, Never>?
     var updateViewPollTask: Task<Void, Never>?
+    var updateNoticeClearTask: Task<Void, Never>?
     var updateQuitRequested = false
     var refreshInFlight = false
     var refreshPending = false
@@ -222,6 +223,7 @@ final class AppManager: ObservableObject {
         updateRetryTask?.cancel()
         updatePollTask?.cancel()
         updateViewPollTask?.cancel()
+        updateNoticeClearTask?.cancel()
     }
 
     func refresh() {

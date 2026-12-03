@@ -43,7 +43,8 @@ struct UpdateRecoveryTests {
         try Data(#"{"version":"v99.0.0"}"#.utf8).write(to: marker)
         let unfinished = runDesktopUpdate("resume", currentVersion: "4.1.22", configPath: configPath)
         manager.applyUpdateView(unfinished)
-        precondition(unfinished.step == "failed" && unfinished.active && !unfinished.busy)
+        precondition(unfinished.step == "failed" && unfinished.active && !unfinished.busy && unfinished.dismissible)
+        precondition(unfinished.autoDismissMs == nil)
         precondition(root.updateStripeText == "The update to v99.0.0 didn't finish.", root.updateStripeText)
         precondition(unfinished.primaryAction == "retry" && unfinished.primaryLabel == "Retry")
         precondition(unfinished.secondaryLabel == "Download page", "Without a download the fallback is the website")
@@ -56,10 +57,17 @@ struct UpdateRecoveryTests {
         let updated = runDesktopUpdate("resume", currentVersion: "99.0.0", configPath: configPath)
         manager.applyUpdateView(updated)
         precondition(updated.step == "updated" && root.updateStripeText == "Updated to v99.0.0")
+        precondition(updated.dismissible && updated.autoDismissMs == 20_000)
         precondition(manager.updateBannerVisible, "The result shows even when no update is pending")
         precondition(!FileManager.default.fileExists(atPath: marker.path), "The result is reported once")
         try snapshot(manager, "04-updated", to: outputDir)
-        print("Update steps, failure with Retry, and the result after restart passed")
+        try snapshotSettings(manager, "05-updated-settings", to: outputDir)
+
+        let dismissed = runDesktopUpdate("dismiss", currentVersion: "99.0.0", configPath: configPath)
+        manager.applyUpdateView(dismissed)
+        precondition(!dismissed.active && !dismissed.dismissible && dismissed.step == "idle")
+        precondition(!manager.updateBannerVisible, "Dismissing the update notice hides the banner")
+        print("Update steps, failure with Retry, dismiss, and the result after restart passed")
     }
 
     @MainActor static func snapshot(_ manager: AppManager, _ name: String, to dir: URL?) throws {

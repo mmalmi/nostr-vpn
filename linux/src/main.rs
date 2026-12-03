@@ -14,13 +14,13 @@ use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
+use nostr_vpn_app_core::desktop_update::{
+    desktop_update, desktop_update_restore_download, DesktopUpdateView, UpdateRequest,
+    ACTION_DISMISS, ACTION_INSTALL, ACTION_VIEW,
+};
 use nostr_vpn_app_core::native_state::{
     NativePaidExitSellerState, NativePaidRouteOfferState, NativePaidRouteSessionState,
     NativePaidRouteWalletMintState,
-};
-use nostr_vpn_app_core::desktop_update::{
-    ACTION_INSTALL, ACTION_VIEW, DesktopUpdateView, UpdateRequest, desktop_update,
-    desktop_update_restore_download,
 };
 use nostr_vpn_app_core::{
     FfiApp, NativeAppAction, NativeAppState, NativeNetworkState, NativeParticipantState,

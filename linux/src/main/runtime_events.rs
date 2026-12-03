@@ -222,7 +222,10 @@ fn apply_update_view(app: &AppRef, view: DesktopUpdateView) {
 }
 
 fn drain_update_events(app: &AppRef) {
-    let polling = app.borrow().update.view.busy;
+    let polling = {
+        let model = app.borrow();
+        model.update.view.busy || model.update.view.auto_dismiss_ms.is_some()
+    };
     if polling {
         run_update_action(app, ACTION_VIEW);
     }

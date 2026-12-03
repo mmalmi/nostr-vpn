@@ -432,23 +432,31 @@ fn append_update_actions(app: &AppRef, row: &gtk::Box, update: &updater::UpdateS
         secondary.connect_clicked(move |_| run_update_action(&app, &action));
         row.append(&secondary);
     }
-    if view.busy || view.primary_action.is_empty() {
-        return;
+    if !view.busy && !view.primary_action.is_empty() {
+        let icon = if view.active {
+            "view-refresh-symbolic"
+        } else {
+            "folder-download-symbolic"
+        };
+        let primary = icon_text_button(&view.primary_label, icon);
+        primary.set_sensitive(!update.checking && (view.active || update.available));
+        if view.step == "failed" {
+            primary.add_css_class("suggested-action");
+        }
+        let app = app.clone();
+        let action = view.primary_action.clone();
+        primary.connect_clicked(move |_| run_update_action(&app, &action));
+        row.append(&primary);
     }
-    let icon = if view.active {
-        "view-refresh-symbolic"
-    } else {
-        "folder-download-symbolic"
-    };
-    let primary = icon_text_button(&view.primary_label, icon);
-    primary.set_sensitive(!update.checking && (view.active || update.available));
-    if view.step == "failed" {
-        primary.add_css_class("suggested-action");
+    if view.dismissible {
+        let close = gtk::Button::from_icon_name("window-close-symbolic");
+        close.add_css_class("flat");
+        close.set_tooltip_text(Some("Dismiss"));
+        close.set_valign(gtk::Align::Center);
+        let app = app.clone();
+        close.connect_clicked(move |_| run_update_action(&app, ACTION_DISMISS));
+        row.append(&close);
     }
-    let app = app.clone();
-    let action = view.primary_action.clone();
-    primary.connect_clicked(move |_| run_update_action(&app, &action));
-    row.append(&primary);
 }
 
 fn update_stripe_text(version: &str, current: &str) -> String {
