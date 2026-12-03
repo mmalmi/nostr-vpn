@@ -50,6 +50,11 @@ fn paid_exit_seller_collector_expires_unfunded_trials_without_mint_requests() {
     );
     assert!(store.channels["expired-trial"].error.contains("expired"));
     assert!(!collector.poll(&fixture.app, &fixture.config, true).unwrap());
+    assert_eq!(
+        collector.cached_idle_next_due_unix(),
+        Some(store.next_unfunded_seller_session_expiry_unix()),
+        "idle collector should cache the unchanged store stamp and future expiry deadline"
+    );
 }
 
 struct Fixture {

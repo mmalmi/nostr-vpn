@@ -1,6 +1,24 @@
 use super::{persistence::*, *};
 
 impl PaidRouteStore {
+    /// Earliest expiry timestamp among unfunded seller sessions that still allow routing.
+    pub fn next_unfunded_seller_session_expiry_unix(&self) -> Option<u64> {
+        self.sessions
+            .values()
+            .filter_map(|record| {
+                let session = &record.session;
+                let channel = self.channels.get(&session.payment.channel_id)?;
+                let lease = self.leases.get(&session.lease_id)?;
+                (channel.role == PaidRouteChannelRole::Seller
+                    && !paid_route_session_has_payment_material(session, channel)
+                    && session.payment.paid_msat.max(channel.payment.paid_msat) == 0
+                    && (paid_route_lifecycle_allows_routing(channel.status)
+                        || paid_route_lifecycle_allows_routing(lease.status)))
+                .then(|| channel.routing_expires_at_unix(lease.lease.expires_at_unix))
+            })
+            .min()
+    }
+
     /// Retire elapsed free trials without involving a mint or discarding history.
     pub fn expire_unfunded_seller_sessions(&mut self, now_unix: u64) -> bool {
         let expired = self

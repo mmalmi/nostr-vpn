@@ -13,6 +13,13 @@ pub(crate) struct PaidExitSellerCollector {
     active: Option<(String, Receiver<Result<PaidExitCollectChannelOutcome>>)>,
     retry_after: HashMap<String, (Instant, Duration)>,
     next_scan: Instant,
+    idle_scan_state: Option<PaidExitSellerCollectorIdleState>,
+}
+
+struct PaidExitSellerCollectorIdleState {
+    store_stamp: Option<nostr_vpn_core::paid_route_store::PaidRouteStoreFileStamp>,
+    next_due_unix: Option<u64>,
+    next_retry_at: Option<Instant>,
 }
 
 impl PaidExitSellerCollector {
@@ -21,7 +28,15 @@ impl PaidExitSellerCollector {
             active: None,
             retry_after: HashMap::new(),
             next_scan: Instant::now(),
+            idle_scan_state: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_idle_next_due_unix(&self) -> Option<Option<u64>> {
+        self.idle_scan_state
+            .as_ref()
+            .map(|state| state.next_due_unix)
     }
 
     pub(crate) fn poll(
@@ -40,6 +55,7 @@ impl PaidExitSellerCollector {
             if let Some(result) = result {
                 let channel_id = channel_id.clone();
                 self.active = None;
+                self.idle_scan_state = None;
                 match result {
                     Ok(outcome) => {
                         self.retry_after.remove(&channel_id);
@@ -75,15 +91,35 @@ impl PaidExitSellerCollector {
                 }
             }
         }
-        if !allow_start || self.active.is_some() || Instant::now() < self.next_scan {
+        let now_instant = Instant::now();
+        if !allow_start || self.active.is_some() || now_instant < self.next_scan {
             return Ok(changed);
         }
-        self.next_scan = Instant::now() + SCAN_INTERVAL;
+        self.next_scan = now_instant + SCAN_INTERVAL;
         let now_unix = unix_timestamp();
-        let store = update_paid_route_store(&paid_route_store_file_path(config_path), |store| {
-            changed |= store.expire_unfunded_seller_sessions(now_unix);
-            Ok(store.clone())
-        })?;
+        let store_path = paid_route_store_file_path(config_path);
+        let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
+        if let Some(idle) = &self.idle_scan_state
+            && idle.store_stamp == store_stamp
+            && idle.next_due_unix.is_none_or(|due| now_unix < due)
+            && idle.next_retry_at.is_none_or(|retry_at| now_instant < retry_at)
+        {
+            return Ok(changed);
+        }
+        let mut store = load_paid_route_store(&store_path)?;
+        if store
+            .next_unfunded_seller_session_expiry_unix()
+            .is_some_and(|expires_at| expires_at <= now_unix)
+        {
+            let expired_changed = update_paid_route_store(&store_path, |store| {
+                Ok(store.expire_unfunded_seller_sessions(now_unix))
+            })?;
+            if expired_changed {
+                changed = true;
+                store = load_paid_route_store(&store_path)?;
+            }
+        }
+        let next_unfunded_expiry_unix = store.next_unfunded_seller_session_expiry_unix();
         let due = store.seller_collection_states(&app.paid_exit, now_unix);
         self.retry_after
             .retain(|id, _| due.iter().any(|state| state.channel_id == *id));
@@ -92,10 +128,34 @@ impl PaidExitSellerCollector {
                 && self
                     .retry_after
                     .get(&state.channel_id)
-                    .is_none_or(|(at, _)| Instant::now() >= *at)
+                    .is_none_or(|(at, _)| now_instant >= *at)
         }) else {
+            let next_collection_due_unix = due
+                .iter()
+                .filter(|state| !state.auto_collect_due && state.due_at_unix > 0)
+                .map(|state| state.due_at_unix)
+                .min();
+            let next_due_unix = match (next_unfunded_expiry_unix, next_collection_due_unix) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            };
+            let next_retry_at = due
+                .iter()
+                .filter(|state| state.auto_collect_due)
+                .filter_map(|state| self.retry_after.get(&state.channel_id).map(|(at, _)| *at))
+                .min();
+            self.idle_scan_state = Some(PaidExitSellerCollectorIdleState {
+                store_stamp: nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(
+                    &store_path,
+                ),
+                next_due_unix,
+                next_retry_at,
+            });
             return Ok(changed);
         };
+        self.idle_scan_state = None;
         let channel_id = state.channel_id.clone();
         // Settle an already accepted channel even if selling or that mint's
         // admission has since been disabled. Never enable sales or fund a channel.
