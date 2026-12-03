@@ -156,6 +156,10 @@ impl FipsPaidRouteAccountingCell {
         }
         self.lock().map(Some)
     }
+
+    fn has_active_peers(&self) -> bool {
+        self.inbound_active.load(Ordering::Acquire)
+    }
 }
 
 #[cfg(feature = "paid-exit")]

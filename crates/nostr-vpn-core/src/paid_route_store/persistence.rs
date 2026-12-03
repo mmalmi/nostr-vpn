@@ -29,6 +29,35 @@ pub fn paid_route_payment_id(envelope: &StreamingRoutePaymentEnvelope) -> Result
     Ok(hex::encode(Sha256::digest(encoded)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaidRouteStoreFileStamp {
+    len: u64,
+    modified_secs: u64,
+    modified_nanos: u32,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+pub fn paid_route_store_file_stamp(path: &Path) -> Option<PaidRouteStoreFileStamp> {
+    let metadata = fs::metadata(path).ok()?;
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|ts| ts.duration_since(std::time::UNIX_EPOCH).ok())
+        .unwrap_or_default();
+    Some(PaidRouteStoreFileStamp {
+        len: metadata.len(),
+        modified_secs: modified.as_secs(),
+        modified_nanos: modified.subsec_nanos(),
+        #[cfg(unix)]
+        dev: metadata.dev(),
+        #[cfg(unix)]
+        ino: metadata.ino(),
+    })
+}
+
 pub fn load_paid_route_store(path: &Path) -> Result<PaidRouteStore> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -38,6 +67,13 @@ pub fn load_paid_route_store(path: &Path) -> Result<PaidRouteStore> {
                 .with_context(|| format!("failed to read paid route store {}", path.display()));
         }
     };
+
+    if let Ok(mut store) = serde_json::from_str::<PaidRouteStore>(&raw)
+        && store.version >= CURRENT_VERSION
+    {
+        store.retain_valid();
+        return Ok(store);
+    }
 
     let mut value = match serde_json::from_str::<serde_json::Value>(&raw) {
         Ok(value) => value,

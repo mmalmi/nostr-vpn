@@ -234,13 +234,14 @@ fn fips_endpoint_config_with_open_discovery_limit(
         transport.websocket.bind_addr.is_some() && transport.websocket.public_url.is_some()
     });
     if public_websocket_listener {
-        // The transport admits this many physical sockets, so the FIPS node
-        // must be able to promote and retain the same bounded population.
-        // Otherwise authenticated ambient peers fill the lower core default
-        // and deny a fresh bootstrap client while WebSocket still has room.
-        config.node.limits.max_connections = FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS;
-        config.node.limits.max_peers = FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS;
-        config.node.limits.max_links = FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS;
+        // Public bootstrap seeds serve UDP, WebSocket, and WebRTC peers under
+        // shared node limits while WebSocket sockets stay bounded separately.
+        // Keep enough node capacity above open discovery so ambient peers
+        // cannot starve configured seeds or fresh bootstrap clients.
+        config.node.limits.max_connections = FIPS_PUBLIC_SEED_MAX_PEERS;
+        config.node.limits.max_peers = FIPS_PUBLIC_SEED_MAX_PEERS;
+        config.node.limits.max_links = FIPS_PUBLIC_SEED_MAX_PEERS;
+        config.node.limits.max_sessions = FIPS_PUBLIC_SEED_MAX_PEERS;
     }
     // App mesh peers may be routable only through already-connected
     // neighbors when direct NAT traversal fails. Reply-learned routing lets

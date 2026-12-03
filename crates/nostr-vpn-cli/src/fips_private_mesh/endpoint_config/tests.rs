@@ -99,34 +99,37 @@ mod endpoint_config_tests {
 
         assert_eq!(
             config.node.limits.max_connections,
-            FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
         );
         assert_eq!(
             config.node.limits.max_peers,
-            FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
         );
         assert_eq!(
             config.node.limits.max_links,
-            FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
+        );
+        assert_eq!(
+            config.node.limits.max_sessions,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
         );
         assert_eq!(
             config.node.discovery.nostr.open_discovery_max_pending,
-            480,
+            FIPS_WEBSOCKET_LISTENER_OPEN_DISCOVERY_MAX_PENDING,
         );
         assert!(
             config.node.discovery.nostr.open_discovery_max_pending
-                < FIPS_PUBLIC_WEBSOCKET_MAX_INBOUND_CONNECTIONS,
-            "public unaffiliated admission must remain bounded below socket capacity",
+                < config.node.limits.max_peers,
+            "public unaffiliated admission must remain bounded below node peer capacity",
         );
-        assert_eq!(
-            FIPS_PUBLIC_WEBSOCKET_MAX_INBOUND_CONNECTIONS
-                - config.node.discovery.nostr.open_discovery_max_pending,
-            32,
+        assert!(
+            config.node.limits.max_peers >= FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            "public seed node capacity must cover WebSocket socket capacity plus UDP peers",
         );
         assert_eq!(
             config.node.limits.max_peers
                 - config.node.discovery.nostr.open_discovery_max_pending,
-            160,
+            512,
         );
     }
 

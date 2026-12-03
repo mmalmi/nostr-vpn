@@ -398,6 +398,11 @@ impl FipsPrivateMeshRuntime {
     }
 
     #[cfg(feature = "paid-exit")]
+    pub(crate) fn has_paid_route_accounting_peers(&self) -> bool {
+        self.paid_route_accounting.has_active_peers()
+    }
+
+    #[cfg(feature = "paid-exit")]
     pub(crate) fn drain_paid_route_usage(&self, participant: &str) -> Result<PaidRouteUsage> {
         let Some(mut accounting) = self.paid_route_accounting.lock_if_inbound_active()? else {
             return Ok(PaidRouteUsage::default());

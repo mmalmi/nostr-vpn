@@ -43,6 +43,7 @@ const STORE_MAX_EVENTS: usize = 1_024;
 const COMMAND_CAPACITY: usize = 64;
 const MAX_PUBSUB_PEERS: usize = 64;
 const MAINTENANCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
+const CONTROL_STORE_PERSIST_INTERVAL: Duration = Duration::from_secs(30);
 const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const OUTBOX_BATCH: usize = 8;
 const RELAY_REPLAY_LIMIT: usize = 32;
@@ -456,6 +457,7 @@ async fn run(
     } = state;
     let mut maintenance_tick = tokio::time::interval(MAINTENANCE_TICK_INTERVAL);
     maintenance_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_store_persist = tokio::time::Instant::now();
     let mut outbox_tick = tokio::time::interval(OUTBOX_POLL_INTERVAL);
     outbox_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let advert_refresh = tokio::time::sleep(Duration::ZERO);
@@ -586,6 +588,7 @@ async fn run(
                     &mut fips_subscription,
                 )
                 .await;
+                let persist_store = last_store_persist.elapsed() >= CONTROL_STORE_PERSIST_INTERVAL;
                 publish_policy_maintenance(
                     PublishContext {
                         endpoint: &endpoint,
@@ -595,8 +598,12 @@ async fn run(
                         #[cfg(feature = "updater")]
                         update_events: &update_events,
                     },
+                    persist_store,
                 )
                 .await;
+                if persist_store {
+                    last_store_persist = tokio::time::Instant::now();
+                }
             }
         }
     }
@@ -744,9 +751,11 @@ fn fips_advert_refresh_delay(event: &Event) -> Duration {
         .min(FIPS_ADVERT_REFRESH_INTERVAL)
 }
 
-async fn publish_policy_maintenance(context: PublishContext<'_>) {
+async fn publish_policy_maintenance(context: PublishContext<'_>, persist_store: bool) {
     let now = now_ms();
-    if let Err(error) = prune_control_events(context.events, now / 1_000).await {
+    if persist_store
+        && let Err(error) = prune_control_events(context.events, now / 1_000).await
+    {
         tracing::warn!(%error, "failed to maintain control pubsub cache");
     }
     let policy_events = match context

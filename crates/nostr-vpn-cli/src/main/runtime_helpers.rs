@@ -519,7 +519,9 @@ fn fips_tunnel_config_from_app(
             config.local_exit_forwarding_routes = runtime_local_exit_forwarding_routes(app);
         }
         config.paid_route_store_path = paid_route_store_file_path(config_path);
-        if let Ok(store) = load_paid_route_store(&config.paid_route_store_path) {
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut loaded_paid_route_store = load_paid_route_store(&config.paid_route_store_path);
+        if let Ok(store) = loaded_paid_route_store.as_ref() {
             let now_ms = unix_timestamp().saturating_mul(1_000).max(1);
             let mut active_sessions = Vec::new();
             if !store.selected_buyer_session_id.is_empty() {
@@ -567,8 +569,12 @@ fn fips_tunnel_config_from_app(
             // Payment must remain possible when the purchased route has no
             // credit or its provider cannot reach a mint. Only locally added
             // wallet mints qualify; public offers cannot add bypass routes.
-            let store = load_paid_route_store(&config.paid_route_store_path)?;
-            for mint in &store.wallet.mints {
+            let mints = match loaded_paid_route_store.as_ref() {
+                Ok(store) => store.wallet.mints.clone(),
+                Err(_) => load_paid_route_store(&config.paid_route_store_path)?.wallet.mints,
+            };
+            let mut mint_retry_updated = false;
+            for mint in &mints {
                 let url = reqwest::Url::parse(&mint.url)?;
                 let addresses = match url.socket_addrs(|| None) {
                     Ok(addresses) => addresses,
@@ -582,6 +588,7 @@ fn fips_tunnel_config_from_app(
                             }
                             Ok(())
                         })?;
+                        mint_retry_updated = true;
                         // A mint outage must not prevent applying the user's
                         // configuration or connecting through a different mint.
                         continue;
@@ -594,18 +601,29 @@ fn fips_tunnel_config_from_app(
                         std::net::IpAddr::V6(_) => None,
                     }));
             }
+            if mint_retry_updated {
+                loaded_paid_route_store = load_paid_route_store(&config.paid_route_store_path);
+            }
             config.control_plane_bypass_hosts.sort_unstable();
             config.control_plane_bypass_hosts.dedup();
         }
         if let Some(seller_pubkey) = app.public_paid_exit_node_pubkey_hex() {
-            let store = load_paid_route_store(&config.paid_route_store_path)?;
-            config.require_public_paid_exit_admission(
-                store.buyer_has_seller_admission(&seller_pubkey, unix_timestamp())?,
-            );
+            let admitted = match loaded_paid_route_store.as_ref() {
+                Ok(store) => store.buyer_has_seller_admission(&seller_pubkey, unix_timestamp())?,
+                Err(_) => load_paid_route_store(&config.paid_route_store_path)?
+                    .buyer_has_seller_admission(&seller_pubkey, unix_timestamp())?,
+            };
+            config.require_public_paid_exit_admission(admitted);
         }
         config.paid_route_wallet_data_dir = paid_exit_wallet_data_dir(config_path);
         config.paid_route_payment_relays = paid_exit_relay_urls(app, &[]);
-        config.paid_route_admissions = fips_paid_route_admissions_from_store(app, config_path)?;
+        config.paid_route_admissions = if !app.paid_exit.enabled {
+            Vec::new()
+        } else if let Ok(store) = loaded_paid_route_store.as_ref() {
+            fips_paid_route_admissions_from_loaded_store(app, store)
+        } else {
+            fips_paid_route_admissions_from_store(app, config_path)?
+        };
         config.endpoint_peers =
             crate::fips_private_mesh::fips_endpoint_peers_with_paid_route_admissions(
                 config.endpoint_peers,
@@ -721,7 +739,15 @@ fn fips_paid_route_admissions_from_store(
     }
     let store_path = paid_route_store_file_path(config_path);
     let store = load_paid_route_store(&store_path)?;
-    Ok(store
+    Ok(fips_paid_route_admissions_from_loaded_store(app, &store))
+}
+
+#[cfg(feature = "paid-exit")]
+fn fips_paid_route_admissions_from_loaded_store(
+    app: &AppConfig,
+    store: &nostr_vpn_core::paid_route_store::PaidRouteStore,
+) -> Vec<FipsPaidRouteAdmission> {
+    store
         .seller_admissions(&app.paid_exit, unix_timestamp())
         .into_iter()
         .filter_map(|admission| {
@@ -739,7 +765,7 @@ fn fips_paid_route_admissions_from_store(
                 admission,
             ))
         })
-        .collect())
+        .collect()
 }
 fn enqueue_pending_fips_join_requests(
     runtime: &crate::fips_private_mesh::FipsPrivateTunnelRuntime,

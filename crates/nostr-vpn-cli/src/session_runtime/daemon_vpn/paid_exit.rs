@@ -579,20 +579,32 @@ pub(super) fn flush_fips_paid_route_usage(
     config_path: &Path,
     now_unix: u64,
     active_millis_delta: u64,
+    last_idle_store_stamp: &mut Option<
+        Option<nostr_vpn_core::paid_route_store::PaidRouteStoreFileStamp>,
+    >,
 ) -> Result<PaidExitUsageFlush> {
     let store_path = paid_route_store_file_path(config_path);
-    update_paid_route_store(&store_path, |store| {
+    let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
+    let has_active_accounting = runtime.has_paid_route_accounting_peers()
+        || runtime.client_dataplane_enabled()
+        || app.public_paid_exit_node_pubkey_hex().is_some();
+    if !has_active_accounting && *last_idle_store_stamp == Some(store_stamp) {
+        return Ok(PaidExitUsageFlush::default());
+    }
+    let mut store_is_idle = false;
+    let flush = update_paid_route_store(&store_path, |store| {
         let mut changed = false;
-        let seller_admission_routing_before = if app.paid_exit.enabled {
-            paid_route_seller_admission_routing_signature(
-                &store.seller_admissions(&app.paid_exit, now_unix),
-            )
+        let seller_admissions = if app.paid_exit.enabled {
+            store.seller_admissions(&app.paid_exit, now_unix)
         } else {
             Vec::new()
         };
+        let seller_admission_routing_before =
+            paid_route_seller_admission_routing_signature(&seller_admissions);
 
-        if let Some(seller) = store.pending_probe_seller() {
-            let seller_pubkey = normalize_nostr_pubkey(&seller)?;
+        let pending_probe_seller = store.pending_probe_seller();
+        if let Some(seller) = pending_probe_seller.as_deref() {
+            let seller_pubkey = normalize_nostr_pubkey(seller)?;
             let usage_delta = runtime.drain_paid_route_usage(&seller_pubkey)?;
             if !usage_delta.is_empty() {
                 store.record_buyer_usage(RecordPaidRouteBuyerUsageRequest {
@@ -623,7 +635,7 @@ pub(super) fn flush_fips_paid_route_usage(
         }
 
         if app.paid_exit.enabled {
-            for admission in store.seller_admissions(&app.paid_exit, now_unix) {
+            for admission in seller_admissions {
                 let mut usage_delta = runtime.drain_paid_route_usage(&admission.buyer_pubkey)?;
                 if admission.allow_routing {
                     usage_delta.active_millis = usage_delta
@@ -651,12 +663,18 @@ pub(super) fn flush_fips_paid_route_usage(
         } else {
             seller_admission_routing_before.clone()
         };
+        store_is_idle = !has_active_accounting
+            && !changed
+            && pending_probe_seller.is_none()
+            && seller_admission_routing_after.is_empty();
         Ok(PaidExitUsageFlush {
             seller_admission_changed: seller_admission_routing_after
                 != seller_admission_routing_before,
             buyer_delta,
         })
-    })
+    })?;
+    *last_idle_store_stamp = store_is_idle.then_some(store_stamp);
+    Ok(flush)
 }
 
 fn paid_route_seller_admission_routing_signature(

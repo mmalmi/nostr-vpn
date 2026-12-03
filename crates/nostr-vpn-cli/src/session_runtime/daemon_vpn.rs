@@ -99,6 +99,10 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
     #[cfg(feature = "paid-exit")]
     let mut paid_exit_offer_publisher =
         PaidExitOfferPublisher::load(&app, &config_path, unix_timestamp());
+    #[cfg(feature = "paid-exit")]
+    let mut last_idle_usage_store_stamp = None;
+    #[cfg(feature = "paid-exit")]
+    let mut last_empty_exit_ratings_store_stamp = None;
     let mut last_recent_peer_refresh_signature = None;
     let mut last_recent_peer_cache_persisted_at = 0;
     let (join_request_ipc_tx, mut join_request_ipc_rx) =
@@ -341,6 +345,7 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                         &config_path,
                         unix_timestamp(),
                         active_millis_delta,
+                        &mut last_idle_usage_store_stamp,
                     ) {
                         Ok(flush) => {
                             if (flush.seller_admission_changed || seller_collection_changed)
@@ -426,10 +431,23 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                     }
                     let outbox_now = Instant::now();
                     if paid_exit_payment_outbox_retry.due(outbox_now) {
-                        if app.nostr.pubsub.enabled()
-                            && let Err(error) = crate::control_pubsub_runtime::flush_exit_ratings(&config_path)
-                        {
-                            tracing::warn!(%error, "exit rating publication will retry");
+                        if app.nostr.pubsub.enabled() {
+                            let store_path = paid_route_store_file_path(&config_path);
+                            let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
+                            if last_empty_exit_ratings_store_stamp != Some(store_stamp) {
+                                match crate::control_pubsub_runtime::flush_exit_ratings(&config_path) {
+                                    Ok(0) => {
+                                        last_empty_exit_ratings_store_stamp = Some(store_stamp);
+                                    }
+                                    Ok(_) => {
+                                        last_empty_exit_ratings_store_stamp = None;
+                                    }
+                                    Err(error) => {
+                                        last_empty_exit_ratings_store_stamp = None;
+                                        tracing::warn!(%error, "exit rating publication will retry");
+                                    }
+                                }
+                            }
                         }
                         let flushed = flush_paid_exit_payment_outbox(runtime, &config_path).await;
                         if paid_exit_payment_outbox_retry.record_flush(
@@ -511,7 +529,12 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                                 last_paid_exit_usage_flush_at.elapsed().as_millis(),
                             ).unwrap_or(u64::MAX);
                             if let Err(error) = flush_fips_paid_route_usage(
-                                runtime, &app, &config_path, unix_timestamp(), active_millis,
+                                runtime,
+                                &app,
+                                &config_path,
+                                unix_timestamp(),
+                                active_millis,
+                                &mut last_idle_usage_store_stamp,
                             ) {
                                 eprintln!("paid-exit: failed to record final usage before pause: {error}");
                             }

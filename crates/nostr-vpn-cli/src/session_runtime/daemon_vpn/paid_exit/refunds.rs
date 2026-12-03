@@ -54,6 +54,7 @@ pub(in crate::session_runtime) struct PaidExitBuyerRefundRuntime {
     next_channel_index: usize,
     attempt_timeout: Duration,
     retry_interval: Duration,
+    last_empty_store_stamp: Option<Option<nostr_vpn_core::paid_route_store::PaidRouteStoreFileStamp>>,
 }
 
 impl PaidExitBuyerRefundRuntime {
@@ -80,6 +81,7 @@ impl PaidExitBuyerRefundRuntime {
             next_channel_index: 0,
             attempt_timeout,
             retry_interval,
+            last_empty_store_stamp: None,
         })
     }
 
@@ -196,13 +198,23 @@ impl PaidExitBuyerRefundRuntime {
     }
 
     fn start_next(&mut self, config_path: &Path) -> Result<()> {
-        let store = load_paid_route_store(&paid_route_store_file_path(config_path))?;
+        let store_path = paid_route_store_file_path(config_path);
+        let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
+        if self.last_empty_store_stamp == Some(store_stamp) {
+            return Ok(());
+        }
+        let store = load_paid_route_store(&store_path)?;
         let channel_ids = paid_exit_buyer_refund_channel_ids(&store);
         let retained = channel_ids.iter().cloned().collect::<HashSet<_>>();
         self.retry_after
             .retain(|channel_id, _| retained.contains(channel_id));
         self.wallet_sync_pending
             .retain(|channel_id| retained.contains(channel_id));
+        if channel_ids.is_empty() {
+            self.last_empty_store_stamp = Some(store_stamp);
+            return Ok(());
+        }
+        self.last_empty_store_stamp = None;
         let Some(channel_id) = self.next_eligible_channel(&channel_ids, &store) else {
             return Ok(());
         };

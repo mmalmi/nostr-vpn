@@ -88,11 +88,12 @@ const FIPS_NOSTR_EXIT_OPEN_DISCOVERY_MAX_PENDING: usize = 8;
 const FIPS_NOSTR_PAID_EXIT_OPEN_DISCOVERY_MAX_PENDING: usize = 64;
 // Public WebSocket listeners are explicit FIPS bootstrap routers. Keep their
 // unaffiliated authenticated-adjacency budget bounded, but large enough that
-// the established public client population cannot deny all fresh clients.
-// UDP adjacencies share this budget without consuming WebSocket sockets.
-// Keep 32 inbound socket slots and 160 total slots outside open admission for
-// configured peers and in-flight transports.
-const FIPS_WEBSOCKET_LISTENER_OPEN_DISCOVERY_MAX_PENDING: usize = 480;
+// the established public UDP + WebSocket + WebRTC client population cannot
+// deny fresh clients. UDP adjacencies share node peer capacity without
+// consuming WebSocket sockets; keep 512 total peer slots reserved above open
+// discovery for configured peers, seed-to-seed links, and in-flight handshakes.
+const FIPS_PUBLIC_SEED_MAX_PEERS: usize = 2048;
+const FIPS_WEBSOCKET_LISTENER_OPEN_DISCOVERY_MAX_PENDING: usize = 1536;
 // Public bootstrap routers need more physical sockets than an ordinary client
 // listener. Keep spare total slots for their configured upstream seeds, and
 // evict peers that do not answer transport pings before they consume the

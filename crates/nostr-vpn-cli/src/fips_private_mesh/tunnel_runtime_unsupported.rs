@@ -59,6 +59,11 @@ impl FipsPrivateTunnelRuntime {
     }
 
     #[cfg(feature = "paid-exit")]
+    pub(crate) fn has_paid_route_accounting_peers(&self) -> bool {
+        false
+    }
+
+    #[cfg(feature = "paid-exit")]
     pub(crate) fn drain_paid_route_usage(&self, _participant: &str) -> Result<PaidRouteUsage> {
         Ok(PaidRouteUsage::default())
     }
