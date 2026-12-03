@@ -361,11 +361,12 @@ async fn sync_fips_subscription(
         }
     }
 
-    for event in bounded_fips_replay(events.lock().await.snapshot(), rating_filter) {
-        let event_id = event.id;
-        let Ok(event) = VerifiedEvent::try_from(event) else {
-            continue;
-        };
+    let replay_events = events
+        .lock()
+        .await
+        .bounded_fips_replay_verified(rating_filter);
+    for event in replay_events {
+        let event_id = event.as_event().id;
         if let Err(error) = fips_pubsub
             .publish(event, EventSource::local_index(endpoint.npub().to_string()))
             .await

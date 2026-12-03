@@ -249,6 +249,7 @@ pub(crate) struct FipsPrivateMeshRuntime {
     presence: RwLock<HashMap<String, FipsPeerPresence>>,
     link_status: RwLock<HashMap<String, FipsEndpointPeer>>,
     other_link_status: RwLock<HashMap<String, FipsEndpointPeer>>,
+    other_npub_cache: RwLock<HashMap<String, (String, String)>>,
     peer_capabilities: RwLock<HashMap<String, PeerCapabilitiesEntry>>,
     #[cfg(feature = "paid-exit")]
     paid_route_accounting: FipsPaidRouteAccountingCell,

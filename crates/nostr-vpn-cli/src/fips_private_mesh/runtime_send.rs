@@ -76,6 +76,7 @@ impl FipsPrivateMeshRuntime {
             presence: RwLock::new(HashMap::new()),
             link_status: RwLock::new(HashMap::new()),
             other_link_status: RwLock::new(HashMap::new()),
+            other_npub_cache: RwLock::new(HashMap::new()),
             peer_capabilities: RwLock::new(HashMap::new()),
             #[cfg(feature = "paid-exit")]
             paid_route_accounting: FipsPaidRouteAccountingCell::default(),

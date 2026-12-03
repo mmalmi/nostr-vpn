@@ -294,7 +294,7 @@ impl ControlPubsubFipsRuntime {
         let events = Arc::new(Mutex::new(event_store));
         fips_pubsub.set_replay_source(Some(Arc::new(ControlEventReplay {
             events: Arc::clone(&events),
-            policy: Arc::clone(&pubsub_policy),
+            rating_filters: rating_subscription_filters(&rating_filter, FIPS_REPLAY_LIMIT),
         })))?;
         let (command_tx, command_rx) = mpsc::channel(COMMAND_CAPACITY);
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -667,7 +667,7 @@ async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) 
     let published = match context
         .pubsub
         .publish(
-            verified,
+            verified.clone(),
             EventSource::local_index(context.endpoint.npub().to_string()),
         )
         .await
@@ -685,7 +685,7 @@ async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) 
     };
     tracing::debug!(event_id = %event.id, published, "publishing local control event");
     observe_policy_event(context.pubsub_policy, &event).await;
-    insert_control_event(context.events, event.clone()).await?;
+    insert_verified_control_event(context.events, verified).await?;
     ingest_into_fips_discovery(context.endpoint, &event).await;
     Ok(published)
 }
@@ -847,13 +847,19 @@ async fn process_fips_delivery(
     let event = verified.as_event().clone();
     observe_policy_event(pubsub_policy, &event).await;
     ingest_into_fips_discovery(endpoint, &event).await;
-    let inserted = events.lock().await.insert_memory(event.clone());
-    if inserted {
-        tracing::debug!(event_id = %event.id, "delivered new standard FIPS pubsub event");
-        if let Some(relay) = relay
-            && let Err(error) = relay.publish(verified, delivery.source).await
-        {
-            tracing::debug!(%error, event_id = %event.id, "configured Nostr pubsub relay publication deferred");
+    match relay {
+        Some(relay) => {
+            if events.lock().await.insert_verified_memory(verified.clone()) {
+                tracing::debug!(event_id = %event.id, "delivered new standard FIPS pubsub event");
+                if let Err(error) = relay.publish(verified, delivery.source).await {
+                    tracing::debug!(%error, event_id = %event.id, "configured Nostr pubsub relay publication deferred");
+                }
+            }
+        }
+        None => {
+            if events.lock().await.insert_verified_memory(verified) {
+                tracing::debug!(event_id = %event.id, "delivered new standard FIPS pubsub event");
+            }
         }
     }
 }
@@ -878,7 +884,7 @@ async fn process_relay_delivery(
     let event = verified.as_event().clone();
     observe_policy_event(pubsub_policy, &event).await;
     ingest_into_fips_discovery(endpoint, &event).await;
-    let inserted = events.lock().await.insert_memory(event.clone());
+    let inserted = events.lock().await.insert_verified_memory(verified.clone());
     if !inserted {
         return;
     }
@@ -911,6 +917,7 @@ fn should_create_fips_subscription(subscription_exists: bool, connected_peer_cou
 
 include!("control_pubsub_runtime/subscriptions.rs");
 
+#[cfg(test)]
 fn bounded_fips_replay(events: Vec<Event>, peer_ratings: &Filter) -> Vec<Event> {
     let mut events = scoped_fips_replay(events, peer_ratings);
     let drop_count = events.len().saturating_sub(FIPS_REPLAY_LIMIT);

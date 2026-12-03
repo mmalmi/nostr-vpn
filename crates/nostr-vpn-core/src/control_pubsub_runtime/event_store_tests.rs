@@ -594,6 +594,98 @@ mod tests {
         fs::remove_dir_all(&directory).expect("cleanup");
     }
 
+    #[test]
+    fn query_replay_preserves_ordering_limits_rating_scope_and_id_fast_path() {
+        let now_secs = now_ms() / 1_000;
+        let allowed_rater = Keys::generate();
+        let foreign_rater = Keys::generate();
+        let subject_a = Keys::generate().public_key().to_hex();
+        let subject_b = Keys::generate().public_key().to_hex();
+        let subject_c = Keys::generate().public_key().to_hex();
+        let peer_ratings = nostr_pubsub_social_graph::PeerReputation::new(
+            &allowed_rater.public_key().to_hex(),
+            Default::default(),
+        )
+        .expect("reputation")
+        .0
+        .rating_filter()
+        .expect("rating filter");
+        let rating_filters = rating_subscription_filters(&peer_ratings, FIPS_REPLAY_LIMIT);
+
+        let mut store = ControlEventStore::load(None, test_update_events()).expect("store");
+        let r1 = rating_event(&allowed_rater, &subject_a, "fips.peer", 40, now_secs - 30);
+        let r2 = rating_event(&allowed_rater, &subject_b, "fips.peer", 60, now_secs - 10);
+        let foreign = rating_event(&foreign_rater, &subject_c, "fips.peer", 80, now_secs - 5);
+        let advert_old = EventBuilder::new(Kind::Custom(FIPS_PEER_ADVERT_KIND), "old")
+            .custom_created_at(nostr_sdk::Timestamp::from(now_secs - 20))
+            .sign_with_keys(&allowed_rater)
+            .expect("advert old");
+        let advert_new = EventBuilder::new(Kind::Custom(FIPS_PEER_ADVERT_KIND), "new")
+            .custom_created_at(nostr_sdk::Timestamp::from(now_secs - 2))
+            .sign_with_keys(&foreign_rater)
+            .expect("advert new");
+
+        for event in [&r1, &r2, &foreign, &advert_old, &advert_new] {
+            assert!(store.insert(event.clone()).expect("insert"));
+        }
+
+        // General multi-filter query: per-filter limit + rating scope exclusion + newest-first order.
+        let filters = vec![
+            Filter::new().kind(Kind::Custom(RATING_FACT_KIND)).limit(1),
+            Filter::new()
+                .kind(Kind::Custom(FIPS_PEER_ADVERT_KIND))
+                .limit(1),
+        ];
+        let matched = store.query_replay(&rating_filters, &filters, 10);
+        let matched_ids = matched
+            .iter()
+            .map(|e| e.as_event().id)
+            .collect::<Vec<_>>();
+        assert_eq!(matched_ids, vec![advert_new.id, r2.id]);
+
+        // Overall limit truncates newest-first union.
+        let capped = store.query_replay(&rating_filters, &filters, 1);
+        assert_eq!(capped.len(), 1);
+        assert_eq!(capped[0].as_event().id, advert_new.id);
+
+        // ID-targeted fast path obeys rating scope and returns verified events.
+        let hit = store.query_replay(&rating_filters, &[Filter::new().id(r1.id).limit(1)], 1);
+        assert_eq!(hit.len(), 1);
+        assert_eq!(hit[0].as_event().id, r1.id);
+        let scoped_out =
+            store.query_replay(&rating_filters, &[Filter::new().id(foreign.id).limit(1)], 1);
+        assert!(scoped_out.is_empty());
+
+        // Replacement keeps sorted_ids aligned with events.
+        let r1_newer = rating_event(&allowed_rater, &subject_a, "fips.peer", 90, now_secs - 1);
+        assert!(store.insert(r1_newer.clone()).expect("replace rating"));
+        assert_eq!(store.sorted_ids.len(), store.events.len());
+        let top_rating = store.query_replay(
+            &rating_filters,
+            &[Filter::new().kind(Kind::Custom(RATING_FACT_KIND)).limit(2)],
+            2,
+        );
+        assert_eq!(
+            top_rating
+                .iter()
+                .map(|e| e.as_event().id)
+                .collect::<Vec<_>>(),
+            vec![r1_newer.id, r2.id]
+        );
+
+        // bounded_fips_replay_verified matches bounded_fips_replay exactly.
+        let expected_ids = bounded_fips_replay(store.snapshot(), &peer_ratings)
+            .into_iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>();
+        let actual_ids = store
+            .bounded_fips_replay_verified(&peer_ratings)
+            .into_iter()
+            .map(|e| e.as_event().id)
+            .collect::<Vec<_>>();
+        assert_eq!(actual_ids, expected_ids);
+    }
+
     fn test_update_events() -> UpdateEventCache {
         let keys = Keys::generate();
         let reference = crate::updater::UpdateRef {

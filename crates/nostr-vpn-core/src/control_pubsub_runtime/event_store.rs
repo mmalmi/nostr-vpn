@@ -21,10 +21,11 @@ struct ControlEventStore {
     graph_revision: u64,
     path: Option<PathBuf>,
     dirty: bool,
-    events: HashMap<String, Event>,
-    order: VecDeque<String>,
+    events: HashMap<EventId, VerifiedEvent>,
+    order: VecDeque<EventId>,
+    sorted_ids: Vec<(std::cmp::Reverse<nostr_sdk::prelude::Timestamp>, EventId)>,
     encoded_events: HashMap<nostr_sdk::prelude::EventId, Box<serde_json::value::RawValue>>,
-    live_paid_offer_windows: HashMap<String, (u64, u64)>,
+    live_paid_offer_windows: HashMap<EventId, (u64, u64)>,
     paid_offer_watermarks: HashMap<PaidOfferCoordinate, Event>,
     rating_events: HashMap<RatingEventStoreKey, RatingEventStoreEntry>,
     #[cfg(feature = "updater")]
@@ -40,7 +41,7 @@ struct RatingEventStoreKey {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RatingEventStoreEntry {
-    event_id: String,
+    event_id: EventId,
     created_at: u64,
 }
 
@@ -58,20 +59,32 @@ async fn control_store_io<T: Send + 'static>(
         .context("control pubsub storage task failed")?
 }
 
-async fn insert_control_event(
+async fn insert_verified_control_event(
     events: &Arc<Mutex<ControlEventStore>>,
-    event: Event,
+    verified: VerifiedEvent,
 ) -> Result<bool> {
     // Keep writes serialized even if the awaiting task is cancelled: the
     // blocking operation retains the owned guard until its durable write ends.
     let mut store = Arc::clone(events).lock_owned().await;
+    let event = verified.as_event();
     if store.path.is_none()
-        || !control_event_is_persistent(&event)
-        || (!store.dirty && store.events.contains_key(&event.id.to_hex()))
+        || !control_event_is_persistent(event)
+        || (!store.dirty && store.events.contains_key(&event.id))
     {
-        return store.insert(event);
+        return store.insert_verified(verified);
     }
-    control_store_io(move || store.insert(event)).await
+    control_store_io(move || store.insert_verified(verified)).await
+}
+
+#[cfg(test)]
+async fn insert_control_event(
+    events: &Arc<Mutex<ControlEventStore>>,
+    event: Event,
+) -> Result<bool> {
+    let Ok(verified) = VerifiedEvent::try_from(event) else {
+        return Ok(false);
+    };
+    insert_verified_control_event(events, verified).await
 }
 
 async fn prune_control_events(
@@ -122,6 +135,7 @@ impl ControlEventStore {
             dirty: false,
             events: HashMap::new(),
             order: VecDeque::new(),
+            sorted_ids: Vec::new(),
             encoded_events: HashMap::new(),
             live_paid_offer_windows: HashMap::new(),
             paid_offer_watermarks: HashMap::new(),
@@ -151,27 +165,27 @@ impl ControlEventStore {
         let saved_count = saved.events.len();
         let saved_watermark_count = saved.paid_offer_watermarks.len();
         for event in saved.events {
-            if event.verify().is_ok()
+            if let Ok(verified) = VerifiedEvent::try_from(event)
                 && is_control_event(
-                    &event,
+                    verified.as_event(),
                     #[cfg(feature = "updater")]
                     &store.update_events,
                 )
-                && control_event_is_persistent(&event)
+                && control_event_is_persistent(verified.as_event())
             {
-                let _ = store.insert_memory(event);
+                let _ = store.insert_verified_memory(verified);
             }
         }
         for event in saved.paid_offer_watermarks {
-            if event.verify().is_ok()
+            if let Ok(verified) = VerifiedEvent::try_from(event)
                 && is_control_event(
-                    &event,
+                    verified.as_event(),
                     #[cfg(feature = "updater")]
                     &store.update_events,
                 )
-                && u16::from(event.kind) == PAID_EXIT_OFFER_KIND
+                && u16::from(verified.as_event().kind) == PAID_EXIT_OFFER_KIND
             {
-                let _ = store.insert_memory(event);
+                let _ = store.insert_verified_memory(verified);
             }
         }
         store.dirty = store.events.len() != saved_count
@@ -180,24 +194,41 @@ impl ControlEventStore {
         Ok(store)
     }
 
+    #[cfg(test)]
     fn insert(&mut self, event: Event) -> Result<bool> {
-        let persistent = control_event_is_persistent(&event);
-        let inserted = self.insert_memory(event);
+        let Ok(verified) = VerifiedEvent::try_from(event) else {
+            return Ok(false);
+        };
+        self.insert_verified(verified)
+    }
+
+    fn insert_verified(&mut self, verified: VerifiedEvent) -> Result<bool> {
+        let persistent = control_event_is_persistent(verified.as_event());
+        let inserted = self.insert_verified_memory(verified);
         if persistent {
             self.persist()?;
         }
         Ok(inserted)
     }
 
+    #[cfg(test)]
     fn insert_memory(&mut self, event: Event) -> bool {
+        let Ok(verified) = VerifiedEvent::try_from(event) else {
+            return false;
+        };
+        self.insert_verified_memory(verified)
+    }
+
+    fn insert_verified_memory(&mut self, verified: VerifiedEvent) -> bool {
+        let event = verified.as_event();
         if !is_control_event(
-            &event,
+            event,
             #[cfg(feature = "updater")]
             &self.update_events,
         ) {
             return false;
         }
-        let event_id = event.id.to_hex();
+        let event_id = event.id;
         if self.events.contains_key(&event_id) {
             return false;
         }
@@ -210,16 +241,14 @@ impl ControlEventStore {
             if event.created_at.as_secs() > now_secs.saturating_add(300) {
                 return false;
             }
-            if let Some(previous) = self
-                .events
-                .values()
-                .find(|old| old.kind == event.kind && old.pubkey == event.pubkey)
-            {
-                if !paid_offer_supersedes(&event, previous) {
+            if let Some(previous) = self.events.values().find(|old| {
+                old.as_event().kind == event.kind && old.as_event().pubkey == event.pubkey
+            }) {
+                if !paid_offer_supersedes(event, previous.as_event()) {
                     return false;
                 }
-                let previous_id = previous.id.to_hex();
-                self.remove_memory(&previous_id);
+                let previous_id = previous.as_event().id;
+                self.remove_memory(previous_id);
             }
         }
         let paid_offer_window = if u16::from(event.kind) == PAID_EXIT_OFFER_KIND {
@@ -229,19 +258,19 @@ impl ControlEventStore {
             {
                 return false;
             }
-            let Some(state) = paid_offer_state(&event, now_secs) else {
+            let Some(state) = paid_offer_state(event, now_secs) else {
                 return false;
             };
             if let Some(stored) = self.paid_offer_watermarks.get(&state.coordinate)
-                && !paid_offer_supersedes(&event, stored)
+                && !paid_offer_supersedes(event, stored)
             {
                 return false;
             }
-            if let Some(stored_id) = self.events.iter().find_map(|(stored_id, stored)| {
-                (paid_offer_coordinate(stored).as_ref() == Some(&state.coordinate))
-                    .then(|| stored_id.clone())
+            if let Some(stored_id) = self.events.iter().find_map(|(&stored_id, stored)| {
+                (paid_offer_coordinate(stored.as_event()).as_ref() == Some(&state.coordinate))
+                    .then_some(stored_id)
             }) {
-                self.remove_memory(&stored_id);
+                self.remove_memory(stored_id);
             }
             if !self.paid_offer_watermarks.contains_key(&state.coordinate)
                 && self.paid_offer_watermarks.len() >= STORE_MAX_EVENTS
@@ -264,18 +293,19 @@ impl ControlEventStore {
             None
         };
         let rating = if u16::from(event.kind) == RATING_FACT_KIND {
-            let Some((rating_key, created_at)) = retained_rating_event(&event, now_secs) else {
+            let Some((rating_key, created_at)) = retained_rating_event(event, now_secs) else {
                 return false;
             };
             if let Some(stored) = self.rating_events.get(&rating_key).cloned() {
                 let stored_event = self
                     .events
                     .get(&stored.event_id)
-                    .expect("rating index refers to a stored event");
+                    .expect("rating index refers to a stored event")
+                    .as_event();
                 if (stored.created_at, stored_event.id) >= (created_at, event.id) {
                     return false;
                 }
-                self.remove_memory(&stored.event_id);
+                self.remove_memory(stored.event_id);
             }
             Some((rating_key, created_at))
         } else {
@@ -285,7 +315,7 @@ impl ControlEventStore {
         let is_update_event = self
             .update_events
             .filter()
-            .match_event(&event, MatchEventOptions::new());
+            .match_event(event, MatchEventOptions::new());
         #[cfg(feature = "updater")]
         if is_update_event {
             if !self
@@ -301,12 +331,12 @@ impl ControlEventStore {
                 .filter(|(_, stored)| {
                     self.update_events
                         .filter()
-                        .match_event(stored, MatchEventOptions::new())
+                        .match_event(stored.as_event(), MatchEventOptions::new())
                 })
-                .map(|(event_id, _)| event_id.clone())
+                .map(|(&event_id, _)| event_id)
                 .collect::<Vec<_>>();
             for stored_id in replaced {
-                self.remove_memory(&stored_id);
+                self.remove_memory(stored_id);
             }
         }
         while self.events.len() >= STORE_MAX_EVENTS {
@@ -315,6 +345,7 @@ impl ControlEventStore {
                 .iter()
                 .position(|stored_id| {
                     self.events.get(stored_id).is_some_and(|stored| {
+                        let stored = stored.as_event();
                         let evictable = !matches!(u16::from(stored.kind), 3 | 10_000);
                         #[cfg(feature = "updater")]
                         let evictable = evictable
@@ -329,16 +360,21 @@ impl ControlEventStore {
             let Some(oldest) = self.order.remove(remove_index) else {
                 break;
             };
-            self.remove_memory(&oldest);
+            self.remove_memory(oldest);
         }
-        self.order.push_back(event_id.clone());
-        self.dirty |= control_event_is_persistent(&event);
-        if matches!(event.kind, Kind::ContactList | Kind::MuteList) {
+        let persistent = control_event_is_persistent(event);
+        let is_graph = matches!(event.kind, Kind::ContactList | Kind::MuteList);
+        let sort_key = (std::cmp::Reverse(event.created_at), event_id);
+        self.order.push_back(event_id);
+        let sort_pos = self.sorted_ids.binary_search(&sort_key).unwrap_or_else(|p| p);
+        self.sorted_ids.insert(sort_pos, sort_key);
+        self.dirty |= persistent;
+        if is_graph {
             self.graph_revision = self.graph_revision.wrapping_add(1);
         }
-        self.events.insert(event_id.clone(), event);
+        self.events.insert(event_id, verified);
         if let Some(window) = paid_offer_window {
-            self.live_paid_offer_windows.insert(event_id.clone(), window);
+            self.live_paid_offer_windows.insert(event_id, window);
         }
         if let Some((rating_key, created_at)) = rating {
             self.rating_events.insert(
@@ -352,16 +388,21 @@ impl ControlEventStore {
         true
     }
 
-    fn remove_memory(&mut self, event_id: &str) -> bool {
-        let Some(event) = self.events.remove(event_id) else {
+    fn remove_memory(&mut self, event_id: EventId) -> bool {
+        let Some(verified) = self.events.remove(&event_id) else {
             return false;
         };
-        self.dirty |= control_event_is_persistent(&event);
+        let event = verified.as_event();
+        self.dirty |= control_event_is_persistent(event);
         if matches!(event.kind, Kind::ContactList | Kind::MuteList) {
             self.graph_revision = self.graph_revision.wrapping_add(1);
         }
-        self.live_paid_offer_windows.remove(event_id);
-        self.order.retain(|stored_id| stored_id != event_id);
+        let sort_key = (std::cmp::Reverse(event.created_at), event_id);
+        if let Ok(sort_pos) = self.sorted_ids.binary_search(&sort_key) {
+            self.sorted_ids.remove(sort_pos);
+        }
+        self.live_paid_offer_windows.remove(&event_id);
+        self.order.retain(|stored_id| *stored_id != event_id);
         self.rating_events
             .retain(|_, stored| stored.event_id != event_id);
         true
@@ -386,8 +427,121 @@ impl ControlEventStore {
     fn snapshot(&self) -> Vec<Event> {
         self.order
             .iter()
-            .filter_map(|event_id| self.events.get(event_id).cloned())
+            .filter_map(|event_id| self.events.get(event_id).map(|e| e.as_event().clone()))
             .collect()
+    }
+
+    fn query_replay(
+        &self,
+        rating_filters: &[Filter],
+        filters: &[Filter],
+        limit: usize,
+    ) -> Vec<VerifiedEvent> {
+        if limit == 0 || self.events.is_empty() {
+            return Vec::new();
+        }
+        let default_filter = Filter::new();
+        let filters = if filters.is_empty() {
+            std::slice::from_ref(&default_filter)
+        } else {
+            filters
+        };
+        let mut remaining = filters
+            .iter()
+            .map(|filter| filter.limit.unwrap_or(limit).min(limit))
+            .collect::<Vec<_>>();
+        if remaining.iter().all(|&count| count == 0) {
+            return Vec::new();
+        }
+        let rating_allowed = |event: &Event| {
+            event.kind != Kind::Custom(RATING_FACT_KIND)
+                || rating_filters
+                    .iter()
+                    .any(|filter| filter.match_event(event, MatchEventOptions::new()))
+        };
+        let mut results = Vec::new();
+
+        // Fast path: when every filter restricts to explicit IDs (such as
+        // single-event GET replay), look them up directly in O(1) instead of
+        // scanning the full store.
+        let all_id_targeted = filters
+            .iter()
+            .all(|filter| filter.ids.as_ref().is_some_and(|ids| !ids.is_empty()));
+        if all_id_targeted {
+            let mut candidates: Vec<&VerifiedEvent> = Vec::new();
+            for filter in filters {
+                if let Some(ids) = filter.ids.as_ref() {
+                    for id in ids {
+                        if let Some(verified) = self.events.get(id)
+                            && !candidates
+                                .iter()
+                                .any(|existing| existing.as_event().id == *id)
+                        {
+                            candidates.push(verified);
+                        }
+                    }
+                }
+            }
+            if candidates.len() > 1 {
+                candidates.sort_by(|a, b| {
+                    b.as_event()
+                        .created_at
+                        .cmp(&a.as_event().created_at)
+                        .then_with(|| a.as_event().id.cmp(&b.as_event().id))
+                });
+            }
+            for verified in candidates {
+                if collect_replay_match(
+                    verified,
+                    filters,
+                    &mut remaining,
+                    &rating_allowed,
+                    &mut results,
+                    limit,
+                ) {
+                    break;
+                }
+            }
+            return results;
+        }
+
+        for &(_, event_id) in &self.sorted_ids {
+            let Some(verified) = self.events.get(&event_id) else {
+                continue;
+            };
+            if collect_replay_match(
+                verified,
+                filters,
+                &mut remaining,
+                &rating_allowed,
+                &mut results,
+                limit,
+            ) {
+                break;
+            }
+        }
+        results
+    }
+
+    fn bounded_fips_replay_verified(&self, peer_ratings: &Filter) -> Vec<VerifiedEvent> {
+        let rating_filters = rating_subscription_filters(peer_ratings, FIPS_REPLAY_LIMIT);
+        let mut results = self
+            .order
+            .iter()
+            .rev()
+            .filter_map(|event_id| self.events.get(event_id))
+            .filter(|verified| {
+                let event = verified.as_event();
+                event.kind != Kind::Custom(RATING_FACT_KIND)
+                    || rating_filters
+                        .iter()
+                        .any(|filter| filter.match_event(event, MatchEventOptions::new()))
+            })
+            .take(FIPS_REPLAY_LIMIT)
+            .cloned()
+            .collect::<Vec<_>>();
+        results.reverse();
+        results
     }
 
     fn prune_expired_events(&mut self, now_secs: u64) -> Result<usize> {
@@ -397,17 +551,17 @@ impl ControlEventStore {
             .filter(|(_, stored)| {
                 now_secs.saturating_sub(stored.created_at) > PEER_RATING_MAX_AGE.as_secs()
             })
-            .map(|(_, stored)| stored.event_id.clone())
+            .map(|(_, stored)| stored.event_id)
             .collect::<Vec<_>>();
         remove.extend(
             self.live_paid_offer_windows
                 .iter()
                 .filter(|(_, window)| !paid_offer_window_is_live(**window, now_secs))
-                .map(|(event_id, _)| event_id.clone()),
+                .map(|(&event_id, _)| event_id),
         );
         remove.sort();
         remove.dedup();
-        let removed_event_ids = remove.iter().cloned().collect::<HashSet<_>>();
+        let removed_event_ids = remove.iter().copied().collect::<HashSet<_>>();
         let expired_watermarks = self
             .paid_offer_watermarks
             .iter()
@@ -418,13 +572,13 @@ impl ControlEventStore {
                         .as_secs()
                         .saturating_add(PAID_ROUTE_OFFER_TTL_SECS)
             })
-            .map(|(coordinate, event)| (coordinate.clone(), event.id.to_hex()))
+            .map(|(coordinate, event)| (coordinate.clone(), event.id))
             .collect::<Vec<_>>();
         if remove.is_empty() && expired_watermarks.is_empty() {
             self.persist()?;
             return Ok(0);
         }
-        for event_id in &remove {
+        for &event_id in &remove {
             self.remove_memory(event_id);
         }
         let hidden_watermarks_removed = expired_watermarks
@@ -456,7 +610,7 @@ impl ControlEventStore {
         let events = self
             .order
             .iter()
-            .filter_map(|event_id| self.events.get(event_id))
+            .filter_map(|event_id| self.events.get(event_id).map(VerifiedEvent::as_event))
             .filter(|event| control_event_is_persistent(event))
             .collect::<Vec<_>>();
         // Signed events are immutable by ID. Encode new records once instead
@@ -497,6 +651,33 @@ impl ControlEventStore {
         self.dirty = false;
         Ok(())
     }
+}
+
+fn collect_replay_match(
+    verified: &VerifiedEvent,
+    filters: &[Filter],
+    remaining: &mut [usize],
+    rating_allowed: &impl Fn(&Event) -> bool,
+    results: &mut Vec<VerifiedEvent>,
+    limit: usize,
+) -> bool {
+    let event = verified.as_event();
+    let Some(first_idx) = filters.iter().enumerate().position(|(idx, filter)| {
+        remaining[idx] > 0 && filter.match_event(event, MatchEventOptions::new())
+    }) else {
+        return false;
+    };
+    if !rating_allowed(event) {
+        return false;
+    }
+    remaining[first_idx] -= 1;
+    for idx in (first_idx + 1)..filters.len() {
+        if remaining[idx] > 0 && filters[idx].match_event(event, MatchEventOptions::new()) {
+            remaining[idx] -= 1;
+        }
+    }
+    results.push(verified.clone());
+    results.len() >= limit || remaining.iter().all(|&count| count == 0)
 }
 
 fn paid_offer_supersedes(candidate: &Event, stored: &Event) -> bool {

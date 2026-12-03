@@ -44,9 +44,10 @@ pub struct ControlRelayStatus {
 // A release root may be older than every event in the small live gossip cache.
 struct ControlEventReplay {
     events: Arc<Mutex<ControlEventStore>>,
-    policy: Arc<Mutex<FipsPubsubPolicy>>,
+    rating_filters: Vec<Filter>,
 }
 
+#[cfg(test)]
 fn scoped_fips_replay(mut events: Vec<Event>, peer_ratings: &Filter) -> Vec<Event> {
     // Old caches can contain ratings collected by the former unscoped request.
     // Filter those before either replay path applies its cap.
@@ -84,40 +85,18 @@ impl EventBus for ControlEventReplay {
         if limit == 0 {
             return Ok(nostr_pubsub::QueryReport::default());
         }
-        let peer_ratings = self.policy.lock().await.rating_filter()?;
-        let mut stored = scoped_fips_replay(self.events.lock().await.snapshot(), &peer_ratings);
-        stored.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let filters = if filters.is_empty() {
-            vec![Filter::new()]
-        } else {
-            filters
-        };
-        let mut selected = HashSet::new();
-        for filter in filters {
-            for event in stored
-                .iter()
-                .filter(|event| filter.match_event(event, MatchEventOptions::new()))
-                .take(filter.limit.unwrap_or(limit).min(limit))
-            {
-                selected.insert(event.id);
-            }
-        }
-        let events = stored
+        let events = self
+            .events
+            .lock()
+            .await
+            .query_replay(&self.rating_filters, &filters, limit)
             .into_iter()
-            .filter(|event| selected.contains(&event.id))
-            .take(limit)
-            .map(|event| {
-                Ok(QueryEvent {
-                    event: VerifiedEvent::try_from(event)?,
-                    source: EventSource::local_index("nvpn-control-events"),
-                    priority: 0,
-                })
+            .map(|event| QueryEvent {
+                event,
+                source: EventSource::local_index("nvpn-control-events"),
+                priority: 0,
             })
-            .collect::<nostr_pubsub::Result<Vec<_>>>()?;
+            .collect();
         Ok(nostr_pubsub::QueryReport { events })
     }
 }

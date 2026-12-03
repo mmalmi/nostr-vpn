@@ -70,8 +70,9 @@ fn fips_peer_ping_due(
     last_ping_sent_at.is_none_or(|sent_at| fips_elapsed_at_least(now, sent_at, interval))
 }
 
-fn mesh_status_from_endpoint_peer(
+fn mesh_status_from_endpoint_peer_parts(
     pubkey: String,
+    endpoint_npub: String,
     peer: &FipsEndpointPeer,
     now: u64,
 ) -> MeshPeerStatus {
@@ -79,7 +80,7 @@ fn mesh_status_from_endpoint_peer(
     MeshPeerStatus {
         pubkey,
         connected,
-        endpoint_npub: normalize_fips_endpoint_npub(&peer.npub),
+        endpoint_npub,
         transport_addr: peer.transport_addr.clone(),
         transport_type: peer.transport_type.clone(),
         srtt_ms: peer.srtt_ms,
@@ -110,8 +111,31 @@ fn mesh_status_from_endpoint_peer(
     }
 }
 
+fn mesh_status_from_endpoint_peer(
+    pubkey: String,
+    peer: &FipsEndpointPeer,
+    now: u64,
+) -> MeshPeerStatus {
+    mesh_status_from_endpoint_peer_parts(pubkey, normalize_fips_endpoint_npub(&peer.npub), peer, now)
+}
+
 fn endpoint_peer_status_pubkey(peer: &FipsEndpointPeer) -> Option<String> {
     normalize_nostr_pubkey(&peer.npub).ok()
+}
+
+fn is_canonical_hex_pubkey(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn is_canonical_npub_shape(value: &str) -> bool {
+    value.len() == 63
+        && value.starts_with("npub1")
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'z'))
 }
 
 fn other_endpoint_peer_statuses(
@@ -119,10 +143,19 @@ fn other_endpoint_peer_statuses(
     now: u64,
 ) -> Vec<MeshPeerStatus> {
     let mut statuses = other_link_status
-        .values()
-        .filter_map(|peer| {
-            endpoint_peer_status_pubkey(peer)
-                .map(|pubkey| mesh_status_from_endpoint_peer(pubkey, peer, now))
+        .iter()
+        .filter_map(|(stored_pubkey, peer)| {
+            if is_canonical_hex_pubkey(stored_pubkey) && is_canonical_npub_shape(&peer.npub) {
+                Some(mesh_status_from_endpoint_peer_parts(
+                    stored_pubkey.clone(),
+                    peer.npub.clone(),
+                    peer,
+                    now,
+                ))
+            } else {
+                endpoint_peer_status_pubkey(peer)
+                    .map(|pubkey| mesh_status_from_endpoint_peer(pubkey, peer, now))
+            }
         })
         .collect::<Vec<_>>();
     statuses.sort_by(|left, right| left.pubkey.cmp(&right.pubkey));
