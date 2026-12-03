@@ -3861,9 +3861,9 @@ dependencies = [
 
 [[package]]
 name = "nostr-pubsub-fips"
-version = "0.6.8"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b18f9e50b9fd71fd6a05f19f47cc5d17d93856432e5d2fe1e7876dea5cc40e7d"
+checksum = "fce3ace279977034e15842c4407b0e3a3116a2a069e3ca882bd980030754eb5a"
 dependencies = [
  "async-trait",
  "nostr",
@@ -4378,9 +4378,9 @@ dependencies = [
 
 [[package]]
 name = "nvpn-fips-core"
-version = "0.4.125"
+version = "0.4.126"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4139abf9f2073f0370b28119586ea937f633b2967ff1ef35581f0d1fe40f60df"
+checksum = "8e044483e84ee98d91a9380c6c7dcfd2a10c7cb4373ccabfac0d675a2449379f"
 dependencies = [
  "async-wsocket",
  "base64 0.22.1",
@@ -4429,18 +4429,18 @@ dependencies = [
 
 [[package]]
 name = "nvpn-fips-endpoint"
-version = "0.4.125"
+version = "0.4.126"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee70b8ec52cd910cee8ec3e84889fe53e24a107c4d34e09c534bc9c266f36fa5"
+checksum = "14276f441885f1cfe731b35ac31063f1e509e189c37ec74bc1c721e1325238cf"
 dependencies = [
  "nvpn-fips-core",
 ]
 
 [[package]]
 name = "nvpn-fips-file-transfer"
-version = "0.1.10"
+version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "498bf646e5c46584e539c17efaa685661ab426becce60d3231f62e002fe5067d"
+checksum = "b53a9fa1fc4f56698cd9767950d778eb7a7e3088c150aa4045ea844d578306fd"
 dependencies = [
  "flume",
  "libc",
@@ -4477,9 +4477,9 @@ checksum = "299df22559c4af63e7d276fcb90cf000f2f1cd5546c213f17d8860154c1383d7"
 
 [[package]]
 name = "nvpn-fips-tcp-endpoint"
-version = "0.2.59"
+version = "0.2.60"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "422c57265927c070395277defd4b791d7091efd55de725b88856a94f5369d07d"
+checksum = "7b32c2da8154eca96f11470ccd9d48e16bf785162cc6c6bced5c2f178f75afc4"
 dependencies = [
  "nvpn-fips-core",
  "nvpn-fips-tcp",
