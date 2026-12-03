@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-app-core"
-version = "4.1.24"
+version = "4.1.25"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4020,7 +4020,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-core"
-version = "4.1.24"
+version = "4.1.25"
 dependencies = [
  "android-native-keyring-store",
  "anyhow",
@@ -4069,7 +4069,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-linux"
-version = "4.1.24"
+version = "4.1.25"
 dependencies = [
  "gio",
  "glib",

@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.1.25 - 2026-12-03
+
+### Release notes
+
+- Significantly reduced app download and install sizes across macOS, iOS,
+  Android, Linux, Windows, Umbrel, and StartOS while keeping VPN dataplane and
+  cryptographic code optimized for speed.
+- Desktop apps now let you dismiss update notices and automatically clear
+  completed update banners.
+- Cleaned up Linux updater logging and improved release packaging and
+  verification reliability.
+
 ## 4.1.24 - 2026-12-01
 
 ### Release notes
