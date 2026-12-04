@@ -23,12 +23,12 @@
         }];
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
         let mesh = FipsMeshRuntime::with_local_routes(config.peers.clone(), vec![]);
-        let endpoint_node_addr = *PeerIdentity::from_npub(&config.peers[0].endpoint_npub)
-            .expect("endpoint identity")
-            .node_addr();
+        let endpoint_identity =
+            PeerIdentity::from_npub(&config.peers[0].endpoint_npub).expect("endpoint identity");
         let endpoint_peer = FipsEndpointPeer {
             npub: config.peers[0].endpoint_npub.clone(),
-            node_addr: endpoint_node_addr,
+            identity: endpoint_identity,
+            node_addr: *endpoint_identity.node_addr(),
             connected: true,
             transport_addr: Some("192.168.50.10:51820".to_string()),
             transport_type: Some("udp".to_string()),
@@ -57,12 +57,11 @@
             .public_key()
             .to_bech32()
             .expect("other endpoint npub");
-        let other_node_addr = *PeerIdentity::from_npub(&other_npub)
-            .expect("other endpoint identity")
-            .node_addr();
+        let other_identity = PeerIdentity::from_npub(&other_npub).expect("other endpoint identity");
         let other_endpoint_peer = FipsEndpointPeer {
             npub: other_npub,
-            node_addr: other_node_addr,
+            identity: other_identity,
+            node_addr: *other_identity.node_addr(),
             ..endpoint_peer.clone()
         };
 

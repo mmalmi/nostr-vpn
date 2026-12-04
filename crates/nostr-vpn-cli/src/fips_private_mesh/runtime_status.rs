@@ -158,32 +158,15 @@ impl FipsPrivateMeshRuntime {
         let mesh = self.mesh.load();
         let mut link_status = HashMap::new();
         let mut other_link_status = HashMap::new();
-        let mut npub_cache = self
-            .other_npub_cache
-            .write()
-            .map_err(|_| anyhow!("FIPS mesh npub cache lock poisoned"))?;
-        for mut peer in endpoint_peers {
+        for peer in endpoint_peers {
             if let Some(participant) =
                 mesh.participant_for_endpoint_node_addr(peer.node_addr.as_bytes())
             {
                 link_status.insert(participant, peer);
-            } else if let Some((pubkey, canonical_npub)) = npub_cache.get(&peer.npub) {
-                let pubkey = pubkey.clone();
-                if peer.npub != *canonical_npub {
-                    peer.npub = canonical_npub.clone();
-                }
-                other_link_status.insert(pubkey, peer);
-            } else if let Some(pubkey) = endpoint_peer_status_pubkey(&peer) {
-                let canonical_npub = normalize_fips_endpoint_npub(&peer.npub);
-                if npub_cache.len() >= 4096 {
-                    npub_cache.clear();
-                }
-                npub_cache.insert(peer.npub.clone(), (pubkey.clone(), canonical_npub.clone()));
-                peer.npub = canonical_npub;
-                other_link_status.insert(pubkey, peer);
+            } else {
+                other_link_status.insert(peer.pubkey_hex(), peer);
             }
         }
-        drop(npub_cache);
         *self
             .link_status
             .write()

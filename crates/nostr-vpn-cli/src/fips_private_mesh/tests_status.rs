@@ -8,6 +8,7 @@
             pubkey.clone(),
             FipsEndpointPeer {
                 npub: npub.clone(),
+                identity: PeerIdentity::from_bytes(&keys.public_key().to_bytes()).expect("identity"),
                 node_addr: NodeAddr::from_bytes([7; 16]),
                 connected: true,
                 transport_addr: Some("203.0.113.9:9000".to_string()),
@@ -73,8 +74,11 @@
 
     #[test]
     fn ping_participants_keep_configured_transit_alive_without_pinging_ambient_peers() {
+        let configured_keys = Keys::generate();
         let configured = FipsEndpointPeer {
-            npub: Keys::generate().public_key().to_bech32().expect("npub"),
+            npub: configured_keys.public_key().to_bech32().expect("npub"),
+            identity: PeerIdentity::from_bytes(&configured_keys.public_key().to_bytes())
+                .expect("identity"),
             node_addr: NodeAddr::from_bytes([7; 16]),
             connected: true,
             transport_addr: Some("wss://seed.example/fips".to_string()),
@@ -101,8 +105,11 @@
             nostr_traversal_last_observed_skew_ms: None,
         };
         let configured_pubkey = normalize_nostr_pubkey(&configured.npub).expect("pubkey");
+        let ambient_keys = Keys::generate();
         let mut ambient = configured.clone();
-        ambient.npub = Keys::generate().public_key().to_bech32().expect("npub");
+        ambient.npub = ambient_keys.public_key().to_bech32().expect("npub");
+        ambient.identity =
+            PeerIdentity::from_bytes(&ambient_keys.public_key().to_bytes()).expect("identity");
         ambient.node_addr = NodeAddr::from_bytes([8; 16]);
         ambient.direct_probe_auto_reconnect = false;
         let ambient_pubkey = normalize_nostr_pubkey(&ambient.npub).expect("pubkey");
@@ -124,6 +131,7 @@
         let npub = keys.public_key().to_bech32().expect("npub");
         let mut peer = FipsEndpointPeer {
             npub,
+            identity: PeerIdentity::from_bytes(&keys.public_key().to_bytes()).expect("identity"),
             node_addr: NodeAddr::from_bytes([9; 16]),
             connected: false,
             transport_addr: Some("203.0.113.9:9000".to_string()),
@@ -169,11 +177,10 @@
 
     #[test]
     fn endpoint_path_refresh_prefers_data_freshness_over_control_freshness() {
+        let keys = Keys::generate();
         let peer = FipsEndpointPeer {
-            npub: Keys::generate()
-                .public_key()
-                .to_bech32()
-                .expect("npub"),
+            npub: keys.public_key().to_bech32().expect("npub"),
+            identity: PeerIdentity::from_bytes(&keys.public_key().to_bytes()).expect("identity"),
             node_addr: NodeAddr::from_bytes([7; 16]),
             connected: true,
             transport_addr: Some("203.0.113.7:9000".to_string()),
@@ -212,10 +219,13 @@
 
     #[test]
     fn retry_only_endpoint_peer_status_keeps_probe_separate_from_link() {
+        let identity = PeerIdentity::from_bytes(&Keys::generate().public_key().to_bytes())
+            .expect("identity");
         let status = mesh_status_from_endpoint_peer(
             "peer".to_string(),
             &FipsEndpointPeer {
                 npub: "npub1peer".to_string(),
+                identity,
                 node_addr: NodeAddr::from_bytes([8; 16]),
                 connected: false,
                 transport_addr: None,

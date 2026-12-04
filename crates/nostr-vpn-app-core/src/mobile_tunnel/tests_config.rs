@@ -299,12 +299,12 @@
                 ..MobilePeerPresence::default()
             },
         );
-        let endpoint_node_addr = *PeerIdentity::from_npub(&config.peers[0].endpoint_npub)
-            .expect("endpoint identity")
-            .node_addr();
+        let endpoint_identity =
+            PeerIdentity::from_npub(&config.peers[0].endpoint_npub).expect("endpoint identity");
         let endpoint_peer = FipsEndpointPeer {
             npub: config.peers[0].endpoint_npub.clone(),
-            node_addr: endpoint_node_addr,
+            identity: endpoint_identity,
+            node_addr: *endpoint_identity.node_addr(),
             connected: false,
             transport_addr: None,
             transport_type: None,

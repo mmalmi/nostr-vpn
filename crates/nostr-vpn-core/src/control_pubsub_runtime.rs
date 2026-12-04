@@ -229,7 +229,7 @@ impl ControlPubsubFipsRuntime {
         let outbox_path = store_path
             .as_deref()
             .map(control_pubsub_outbox_directory_from_store_path);
-        let graph_root = PublicKey::parse(endpoint.npub())?;
+        let graph_root = PublicKey::from_slice(&endpoint.pubkey_bytes())?;
         #[cfg(feature = "updater")]
         let store_updates = update_events.clone();
         let event_store = control_store_io(move || {
@@ -281,7 +281,7 @@ impl ControlPubsubFipsRuntime {
         let relay_client = relay.as_ref().map(|provider| provider.bus.client().clone());
         let mut pubsub =
             NostrPubsubRouter::new(event_policy).with_publish_source(RouterPublishSource::new(
-                SourceRoute::fips_peer_default(endpoint.npub().to_string()),
+                SourceRoute::fips_peer_default(endpoint.pubkey_hex()),
                 Arc::clone(&fips_pubsub),
             ));
         if let Some(provider) = relay.as_ref() {
@@ -668,7 +668,7 @@ async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) 
         .pubsub
         .publish(
             verified.clone(),
-            EventSource::local_index(context.endpoint.npub().to_string()),
+            EventSource::local_index(context.endpoint.pubkey_hex()),
         )
         .await
     {
@@ -712,7 +712,7 @@ async fn publish_local_fips_advert(
     match pubsub
         .publish(
             event,
-            EventSource::fips_endpoint(endpoint.npub().to_string()),
+            EventSource::fips_endpoint(endpoint.pubkey_hex()),
         )
         .await
     {
@@ -934,7 +934,7 @@ async fn connected_peers(endpoint: &FipsEndpoint, peer_policy: &dyn MeshPeerPoli
         .filter(|peer| peer.connected)
         .filter_map(|peer| {
             peer_policy
-                .select_mesh_peer(&peer.npub)
+                .select_mesh_peer(&peer.pubkey_hex())
                 .ok()
                 .flatten()
                 .map(|selected| (selected.id, peer.link_id))

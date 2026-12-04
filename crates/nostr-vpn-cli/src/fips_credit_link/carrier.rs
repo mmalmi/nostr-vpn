@@ -96,8 +96,7 @@ impl CreditLink {
             neighbors.1 = list
                 .into_iter()
                 .filter(|p| p.connected)
-                .filter_map(|p| PeerIdentity::from_npub(&p.npub).ok())
-                .map(|p| (p.pubkey().to_string(), p))
+                .map(|p| (p.pubkey_hex(), p.identity))
                 .collect();
             neighbors.0 = Instant::now();
         }

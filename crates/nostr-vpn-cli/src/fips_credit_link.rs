@@ -169,11 +169,7 @@ impl CreditLink {
             .book()
             .owner()
             != owner
-            || PeerIdentity::from_npub(endpoint.npub())
-                .map_err(err)?
-                .pubkey()
-                .to_string()
-                != owner
+            || endpoint.pubkey_hex() != owner
         {
             return Err("credit account and endpoint identities differ".into());
         }

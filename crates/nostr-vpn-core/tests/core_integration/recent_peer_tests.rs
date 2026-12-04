@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use fips_core::{FipsEndpointPeer, Identity, NodeAddr};
+use fips_core::{FipsEndpointPeer, Identity, NodeAddr, PeerIdentity};
 use nostr_vpn_core::recent_peers::{RecentPeerEndpoints, recent_peers_scope};
 
 const NETWORK_ID: &str = "recent-peer-tests";
@@ -14,8 +14,10 @@ fn cache(local_npub: &str) -> RecentPeerEndpoints {
 }
 
 fn endpoint_peer(npub: String, transport: &str, addr: &str) -> FipsEndpointPeer {
+    let identity = PeerIdentity::from_npub(&npub).unwrap();
     FipsEndpointPeer {
         npub,
+        identity,
         node_addr: NodeAddr::from_bytes([7; 16]),
         connected: true,
         transport_addr: Some(addr.to_string()),

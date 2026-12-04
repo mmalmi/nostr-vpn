@@ -360,8 +360,7 @@ pub(super) fn apply_paid_exit_session_opens(
                 authenticated_source_ip: peers.iter().find_map(|peer| {
                     (peer.connected
                         && matches!(peer.transport_type.as_deref(), Some("udp" | "tcp"))
-                        && normalize_nostr_pubkey(&peer.npub).ok().as_deref()
-                            == Some(buyer_pubkey.as_str()))
+                        && peer.pubkey_hex() == buyer_pubkey)
                     .then(|| {
                         peer.transport_addr
                             .as_deref()?
