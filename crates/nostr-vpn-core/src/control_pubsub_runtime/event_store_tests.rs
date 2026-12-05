@@ -706,7 +706,12 @@ mod tests {
         let mut rating = Rating::new(author.public_key().to_hex(), subject, value, 0, 100);
         rating.scope = Some(scope.to_string());
         rating.created_at = created_at;
-        rating.to_event(author).expect("signed rating")
+        let event = rating.to_event(author).expect("signed rating");
+        EventBuilder::new(event.kind, event.content)
+            .tags(event.tags)
+            .custom_created_at(nostr_sdk::Timestamp::from(created_at))
+            .sign_with_keys(author)
+            .expect("signed rating with created_at")
     }
 
     #[cfg(feature = "paid-exit")]
