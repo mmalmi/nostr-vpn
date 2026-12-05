@@ -49,6 +49,10 @@ final class PacketFlowBridge {
     private weak var provider: PacketTunnelProvider?
     private let packetFlow: NEPacketTunnelFlow
     private let lifecycle: PacketFlowBridgeLifecycle
+    // `readNextBatch()` keeps strictly one `readPackets` callback in flight,
+    // so these outbound scratch buffers can be reused without locking.
+    private var outboundBytes = Data()
+    private var outboundLengths = [Int]()
 
     init(
         packetFlow: NEPacketTunnelFlow,
@@ -100,7 +104,7 @@ final class PacketFlowBridge {
                     _ = self.readNextBatch()
                     return
                 }
-                guard let batch = self.validatedBatch(
+                guard self.populateOutboundBatch(
                     packets: packets,
                     protocols: protocols
                 ) else {
@@ -108,8 +112,8 @@ final class PacketFlowBridge {
                     return
                 }
                 guard self.provider?.sendPacketFlowBatch(
-                    batch.bytes,
-                    lengths: batch.lengths,
+                    self.outboundBytes,
+                    lengths: self.outboundLengths,
                     generation: self.generation
                 ) == true else {
                     if self.lifecycle.isReading {
@@ -124,26 +128,28 @@ final class PacketFlowBridge {
         }
     }
 
-    private func validatedBatch(
+    private func populateOutboundBatch(
         packets: [Data],
         protocols: [NSNumber]
-    ) -> (bytes: Data, lengths: [Int])? {
+    ) -> Bool {
         guard !packets.isEmpty,
               packets.count == protocols.count,
               packets.count <= Self.maximumBatchPackets
         else {
-            return nil
+            return false
         }
 
         var byteCount = 0
-        var lengths = [Int]()
-        lengths.reserveCapacity(packets.count)
+        outboundLengths.removeAll(keepingCapacity: true)
+        if outboundLengths.capacity < packets.count {
+            outboundLengths.reserveCapacity(packets.count)
+        }
         for (packet, packetProtocol) in zip(packets, protocols) {
             guard !packet.isEmpty,
                   packet.count <= Self.maximumPacketBytes,
                   let firstByte = packet.first
             else {
-                return nil
+                return false
             }
             let expectedProtocol: Int32
             switch firstByte >> 4 {
@@ -152,25 +158,27 @@ final class PacketFlowBridge {
             case 6:
                 expectedProtocol = AF_INET6
             default:
-                return nil
+                return false
             }
             guard packetProtocol.int32Value == expectedProtocol else {
-                return nil
+                return false
             }
             let (nextByteCount, overflow) = byteCount.addingReportingOverflow(packet.count)
             guard !overflow else {
-                return nil
+                return false
             }
             byteCount = nextByteCount
-            lengths.append(packet.count)
+            outboundLengths.append(packet.count)
         }
 
-        var bytes = Data()
-        bytes.reserveCapacity(byteCount)
-        for packet in packets {
-            bytes.append(packet)
+        outboundBytes.removeAll(keepingCapacity: true)
+        if outboundBytes.count < byteCount {
+            outboundBytes.reserveCapacity(byteCount)
         }
-        return (bytes, lengths)
+        for packet in packets {
+            outboundBytes.append(packet)
+        }
+        return true
     }
 
     fileprivate func writePackets(
@@ -187,35 +195,36 @@ final class PacketFlowBridge {
             return false
         }
 
-        var packets = [Data]()
-        var protocols = [NSNumber]()
-        packets.reserveCapacity(packetCount)
-        protocols.reserveCapacity(packetCount)
-        for index in 0..<packetCount {
-            let length = packetLengths[index]
-            guard let packet = packetPointers[index],
-                  length > 0,
-                  length <= Self.maximumPacketBytes
-            else {
-                return false
+        // Invoked from a Rust Tokio worker thread with no Cocoa runloop;
+        // drain bridged Objective-C NSData/NSArray temporaries every batch
+        // so PacketTunnel memory stays well under iOS's 50 MB jetsam limit.
+        return autoreleasepool {
+            var packets = [Data]()
+            var protocols = [NSNumber]()
+            packets.reserveCapacity(packetCount)
+            protocols.reserveCapacity(packetCount)
+            for index in 0..<packetCount {
+                let length = packetLengths[index]
+                guard let packet = packetPointers[index],
+                      length > 0,
+                      length <= Self.maximumPacketBytes
+                else {
+                    return false
+                }
+                let packetProtocol: NSNumber
+                switch packet[0] >> 4 {
+                case 4:
+                    packetProtocol = Self.ipv4Protocol
+                case 6:
+                    packetProtocol = Self.ipv6Protocol
+                default:
+                    return false
+                }
+                packets.append(Data(bytes: packet, count: length))
+                protocols.append(packetProtocol)
             }
-            let data = Data(bytes: packet, count: length)
-            guard let firstByte = data.first else {
-                return false
-            }
-            let packetProtocol: NSNumber
-            switch firstByte >> 4 {
-            case 4:
-                packetProtocol = Self.ipv4Protocol
-            case 6:
-                packetProtocol = Self.ipv6Protocol
-            default:
-                return false
-            }
-            packets.append(data)
-            protocols.append(packetProtocol)
+            return packetFlow.writePackets(packets, withProtocols: protocols)
         }
-        return packetFlow.writePackets(packets, withProtocols: protocols)
     }
 
     fileprivate func fail(_ message: String) {

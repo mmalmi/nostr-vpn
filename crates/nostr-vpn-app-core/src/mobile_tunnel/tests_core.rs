@@ -677,7 +677,7 @@
                 Ipv4Addr::new(10, 44, 206, 222),
                 Ipv4Addr::new(1, 1, 1, 1),
             );
-            let (wg_tx, mut wg_rx) = tokio_mpsc::channel(1);
+            let (wg_tx, mut wg_rx) = tokio_mpsc::channel::<Vec<FipsEndpointData>>(1);
             let (inbound_tx, mut inbound_rx) = tokio_mpsc::channel(1);
             let packet_forwarded = Arc::new(tokio::sync::Notify::new());
             let mut secure_dns = Some(MobileSecureDnsDispatch::new(ForwardDependentSecureDns {
@@ -689,7 +689,13 @@
                     .await
                     .expect("dispatcher stalled before forwarding resolver traffic")
                     .expect("WG packet channel closed");
-                assert_eq!(batch, vec![expected_doh_packet]);
+                assert_eq!(
+                    batch
+                        .into_iter()
+                        .map(FipsEndpointData::into_vec)
+                        .collect::<Vec<_>>(),
+                    vec![expected_doh_packet]
+                );
                 packet_forwarded.notify_one();
             });
 

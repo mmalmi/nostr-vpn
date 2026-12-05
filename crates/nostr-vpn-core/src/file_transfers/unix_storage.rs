@@ -2,9 +2,55 @@
 //! must never follow a symlink exchanged between validation and a file operation.
 use super::*;
 use rustix::fs::{AtFlags, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
+use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+pub(super) fn private_store(config: &Path) -> Result<PathBuf> {
+    if rustix::process::geteuid().is_root() {
+        #[cfg(target_os = "macos")]
+        let base = Path::new("/Library/Application Support/nvpn/file-transfers");
+        #[cfg(not(target_os = "macos"))]
+        let base = Path::new("/var/lib/nvpn/file-transfers");
+        let absolute = std::path::absolute(config)?;
+        let root = base.join(format!(
+            "{:x}",
+            Sha256::digest(absolute.as_os_str().as_bytes())
+        ));
+        // Validate protected ancestors before creating each descendant. No
+        // user-writable path may redirect privileged transfer journals/parts.
+        let mut ancestor = PathBuf::from("/");
+        for part in root.components().skip(1) {
+            ancestor.push(part);
+            match fs::symlink_metadata(&ancestor) {
+                Ok(metadata) => {
+                    if metadata.file_type().is_symlink() && ancestor == Path::new("/var") {
+                        ancestor = ancestor.canonicalize()?;
+                    }
+                    let metadata = fs::symlink_metadata(&ancestor)?;
+                    ensure!(
+                        metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
+                        "File transfer storage has an untrusted ancestor"
+                    );
+                    #[cfg(target_os = "macos")]
+                    crate::macos_file_io::reject_write_acl(&directory(&ancestor)?)?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    fs::create_dir(&ancestor)?;
+                    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o700))?;
+                    #[cfg(target_os = "macos")]
+                    crate::macos_file_io::clear_inherited_acl(&directory(&ancestor)?)?;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        return Ok(ancestor);
+    }
+    let dir = state_dir(config).join("engine");
+    owned_dir(config, &dir)?;
+    Ok(dir)
+}
 
 pub(super) fn directory(path: &Path) -> Result<File> {
     let path = std::path::absolute(path)?;

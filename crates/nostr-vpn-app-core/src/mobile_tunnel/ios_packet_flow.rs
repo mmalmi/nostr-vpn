@@ -124,23 +124,32 @@ async fn run_ios_packet_flow_writer(
     callbacks: IosPacketFlowCallbacks,
     counters: Arc<MobileTunAtomicCounters>,
 ) {
-    while let Some(mut packets) = inbound_rx.recv().await {
-        let before = packets.len();
-        packets.retain(|packet| ios_packet_flow_packet_is_valid(packet.as_slice()));
-        let invalid = before - packets.len();
+    let mut coalesced = Vec::with_capacity(MOBILE_FIPS_RECV_BATCH);
+    while let Some(first) = inbound_rx.recv().await {
+        coalesced.clear();
+        coalesced.extend(first);
+        while coalesced.len() < MOBILE_FIPS_RECV_BATCH {
+            match inbound_rx.try_recv() {
+                Ok(more) => coalesced.extend(more),
+                Err(_) => break,
+            }
+        }
+        let before = coalesced.len();
+        coalesced.retain(|packet| ios_packet_flow_packet_is_valid(packet.as_slice()));
+        let invalid = before - coalesced.len();
         if invalid > 0 {
             counters.note_drop_batch(invalid);
         }
-        if packets.is_empty() {
+        if coalesced.is_empty() {
             continue;
         }
-        if !callbacks.write(&packets) {
-            counters.note_drop_batch(packets.len());
+        if !callbacks.write(&coalesced) {
+            counters.note_drop_batch(coalesced.len());
             callbacks.fail("NEPacketTunnelFlow rejected an inbound packet batch");
             return;
         }
-        let total_bytes: usize = packets.iter().map(|packet| packet.len()).sum();
-        counters.note_write_batch(packets.len(), total_bytes);
+        let total_bytes: usize = coalesced.iter().map(|packet| packet.len()).sum();
+        counters.note_write_batch(coalesced.len(), total_bytes);
     }
     callbacks.fail("mobile tunnel inbound packet channel stopped");
 }

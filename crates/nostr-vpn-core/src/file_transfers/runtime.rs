@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::{AppConfig, normalize_nostr_pubkey};
+use crate::dir_watch::DirectoryWatch;
 use fips_core::{FipsEndpoint, PeerIdentity};
 use fips_file_transfer::{TransferFile, TransferSender, TransferStatus};
 use nostr_sdk::prelude::{PublicKey, ToBech32};
@@ -127,52 +128,29 @@ fn private_store(config: &Path) -> Result<PathBuf> {
 
 #[cfg(unix)]
 fn private_store(config: &Path) -> Result<PathBuf> {
-    if rustix::process::geteuid().is_root() {
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        #[cfg(target_os = "macos")]
-        let base = Path::new("/Library/Application Support/nvpn/file-transfers");
-        #[cfg(not(target_os = "macos"))]
-        let base = Path::new("/var/lib/nvpn/file-transfers");
-        let absolute = std::path::absolute(config)?;
-        let root = base.join(format!(
-            "{:x}",
-            Sha256::digest(absolute.as_os_str().as_bytes())
-        ));
-        // Validate protected ancestors before creating each descendant. No
-        // user-writable path may redirect privileged transfer journals/parts.
-        let mut ancestor = PathBuf::from("/");
-        for part in root.components().skip(1) {
-            ancestor.push(part);
-            match fs::symlink_metadata(&ancestor) {
-                Ok(metadata) => {
-                    if metadata.file_type().is_symlink() && ancestor == Path::new("/var") {
-                        ancestor = ancestor.canonicalize()?;
-                    }
-                    let metadata = fs::symlink_metadata(&ancestor)?;
-                    ensure!(
-                        metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
-                        "File transfer storage has an untrusted ancestor"
-                    );
-                    #[cfg(target_os = "macos")]
-                    crate::macos_file_io::reject_write_acl(&unix_storage::directory(&ancestor)?)?;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    fs::create_dir(&ancestor)?;
-                    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o700))?;
-                    #[cfg(target_os = "macos")]
-                    crate::macos_file_io::clear_inherited_acl(&unix_storage::directory(
-                        &ancestor,
-                    )?)?;
-                }
-                Err(error) => return Err(error.into()),
+    unix_storage::private_store(config)
+}
+
+const FILE_TRANSFER_ACTIVE_TICK: Duration = Duration::from_millis(500);
+const FILE_TRANSFER_IDLE_CONFIG_TICK: Duration = Duration::from_secs(5);
+const FILE_TRANSFER_IDLE_ROSTER_TICK: Duration = Duration::from_secs(60);
+
+async fn wait_roster_change(roster: &mut Option<watch::Receiver<HashMap<String, String>>>) {
+    match roster.as_mut() {
+        Some(updates) => {
+            if updates.changed().await.is_err() {
+                std::future::pending::<()>().await;
             }
         }
-        return Ok(ancestor);
+        None => std::future::pending::<()>().await,
     }
-    let directory = state_dir(config).join("engine");
-    owned_dir(config, &directory)?;
-    Ok(directory)
+}
+
+async fn wait_commands_watch(watch: &mut Option<DirectoryWatch>) -> std::io::Result<()> {
+    match watch.as_mut() {
+        Some(watch) => watch.changed().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn run(
@@ -181,8 +159,12 @@ async fn run(
     events: flume::Receiver<fips_file_transfer::TransferEvent>,
     mut roster: Option<watch::Receiver<HashMap<String, String>>>,
 ) -> Result<()> {
-    let mut timer = tokio::time::interval(Duration::from_millis(500));
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let timer = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(timer);
+    let commands_dir = state_dir(&config).join("commands");
+    let mut commands_watch = DirectoryWatch::is_event_driven()
+        .then(|| DirectoryWatch::watch_existing(commands_dir.clone()).ok())
+        .flatten();
     let mut aliases = HashMap::new();
     let mut allowed = HashSet::new();
     let mut revision = None;
@@ -232,10 +214,17 @@ async fn run(
         })
         .collect::<HashSet<_>>();
     loop {
-        let event = tokio::select! {
-            _ = timer.tick() => None,
+        let (event, roster_notified) = tokio::select! {
+            _ = &mut timer => (None, false),
+            _ = wait_roster_change(&mut roster) => (None, true),
+            watch_result = wait_commands_watch(&mut commands_watch) => {
+                if watch_result.is_err() {
+                    commands_watch = None;
+                }
+                (None, false)
+            }
             result = events.recv_async() => { match result {
-                Ok(event) => Some(event),
+                Ok(event) => (Some(event), false),
                 Err(_) => return Err(anyhow::anyhow!("File transfer connection stopped")),
             } },
         };
@@ -269,13 +258,16 @@ async fn run(
                 _ => {}
             }
             state_dirty = true;
+            let soon = tokio::time::Instant::now() + FILE_TRANSFER_ACTIVE_TICK;
+            if timer.as_mut().deadline() > soon {
+                timer.as_mut().reset(soon);
+            }
             // Drain progress notifications cheaply; file-system
             // polling and UI snapshots run at most twice per second.
             continue;
         }
         let updated_peers = if let Some(updates) = roster.as_mut() {
-            updates
-                .has_changed()?
+            (roster_notified || updates.has_changed()?)
                 .then(|| updates.borrow_and_update().clone())
         } else {
             let modified = fs::metadata(&config).and_then(|m| m.modified()).ok();
@@ -538,6 +530,19 @@ async fn run(
         let snapshots = sender.snapshots();
         let local_work =
             !registering.is_empty() || preparing.is_some() || !pending_cleanup.is_empty();
+        if commands_watch.is_none() && DirectoryWatch::is_event_driven() {
+            commands_watch = DirectoryWatch::watch_existing(commands_dir.clone()).ok();
+        }
+        let active_work =
+            !snapshots.is_empty() || local_work || !stopping.is_empty() || state_dirty;
+        let next_tick = if active_work || commands_watch.is_none() {
+            FILE_TRANSFER_ACTIVE_TICK
+        } else if roster.is_some() {
+            FILE_TRANSFER_IDLE_ROSTER_TICK
+        } else {
+            FILE_TRANSFER_IDLE_CONFIG_TICK
+        };
+        timer.as_mut().reset(tokio::time::Instant::now() + next_tick);
         if !take_projection_request(&mut state_dirty, !snapshots.is_empty(), local_work) {
             continue;
         }

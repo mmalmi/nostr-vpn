@@ -5,6 +5,7 @@ const MAX_TRACKED_EXIT_FLOWS: usize = 16_384;
 const EXIT_TCP_IDLE: Duration = Duration::from_secs(5 * 24 * 60 * 60);
 const EXIT_UDP_IDLE: Duration = Duration::from_secs(3 * 60);
 const EXIT_ICMP_IDLE: Duration = Duration::from_secs(30);
+const EXIT_FLOW_CACHE_REFRESH: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy)]
 struct ExitFlowEntry {
@@ -17,12 +18,17 @@ pub struct ExitFlowFilter {
     flows: HashMap<ExitFlowKey, ExitFlowEntry>,
     order: VecDeque<(ExitFlowKey, u64)>,
     next_generation: u64,
+    last_hit: Option<(ExitFlowKey, Instant)>,
 }
 
 impl ExitFlowFilter {
     pub fn note_outbound(&mut self, peer: [u8; 16], packet: &[u8]) {
+        self.note_outbound_at(peer, packet, Instant::now());
+    }
+
+    pub fn note_outbound_at(&mut self, peer: [u8; 16], packet: &[u8], now: Instant) {
         if let Some(key) = Self::outbound_key(peer, packet) {
-            self.note_outbound_key(key, Instant::now());
+            self.note_outbound_key(key, now);
         }
     }
 
@@ -36,6 +42,15 @@ impl ExitFlowFilter {
     /// Also admits inbound ICMP/ICMPv6 Echo Requests so the configured WireGuard
     /// peer can probe tunnel reachability while unsolicited TCP/UDP remains blocked.
     pub fn admits_tracked_inbound(&mut self, peer: [u8; 16], packet: &[u8]) -> bool {
+        self.admits_tracked_inbound_at(peer, packet, Instant::now())
+    }
+
+    pub fn admits_tracked_inbound_at(
+        &mut self,
+        peer: [u8; 16],
+        packet: &[u8],
+        now: Instant,
+    ) -> bool {
         let Some(transport) = complete_ip_transport(packet) else {
             return false;
         };
@@ -43,7 +58,7 @@ impl ExitFlowFilter {
             return true;
         }
         inbound_exit_flow_key(peer, packet, transport)
-            .is_some_and(|key| self.admits_inbound_key(key, Instant::now()))
+            .is_some_and(|key| self.admits_inbound_key(key, now))
     }
 
     pub(crate) fn outbound_key(peer: [u8; 16], packet: &[u8]) -> Option<ExitFlowKey> {
@@ -59,8 +74,16 @@ impl ExitFlowFilter {
     }
 
     pub(crate) fn note_outbound_key(&mut self, key: ExitFlowKey, now: Instant) {
+        if let Some((cached_key, cached_seen)) = self.last_hit
+            && cached_key == key
+            && now >= cached_seen
+            && now.duration_since(cached_seen) < EXIT_FLOW_CACHE_REFRESH
+        {
+            return;
+        }
         if let Some(entry) = self.flows.get_mut(&key) {
             entry.seen = now;
+            self.last_hit = Some((key, now));
             return;
         }
         while self.flows.len() >= MAX_TRACKED_EXIT_FLOWS {
@@ -73,6 +96,9 @@ impl ExitFlowFilter {
                 .is_some_and(|entry| entry.generation == generation)
             {
                 self.flows.remove(&oldest);
+                if self.last_hit.is_some_and(|(cached, _)| cached == oldest) {
+                    self.last_hit = None;
+                }
             }
         }
         let generation = self.next_generation;
@@ -84,6 +110,7 @@ impl ExitFlowFilter {
                 generation,
             },
         );
+        self.last_hit = Some((key, now));
         self.order.push_back((key, generation));
         if self.order.len() > MAX_TRACKED_EXIT_FLOWS * 2 {
             self.order.retain(|(candidate, generation)| {
@@ -95,15 +122,26 @@ impl ExitFlowFilter {
     }
 
     pub(crate) fn admits_inbound_key(&mut self, key: ExitFlowKey, now: Instant) -> bool {
+        if let Some((cached_key, cached_seen)) = self.last_hit
+            && cached_key == key
+            && now >= cached_seen
+            && now.duration_since(cached_seen) < EXIT_FLOW_CACHE_REFRESH
+        {
+            return true;
+        }
         let timeout = exit_flow_timeout(key.protocol);
         let Some(entry) = self.flows.get_mut(&key) else {
             return false;
         };
         if now.saturating_duration_since(entry.seen) > timeout {
             self.flows.remove(&key);
+            if self.last_hit.is_some_and(|(cached, _)| cached == key) {
+                self.last_hit = None;
+            }
             return false;
         }
         entry.seen = now;
+        self.last_hit = Some((key, now));
         true
     }
 }

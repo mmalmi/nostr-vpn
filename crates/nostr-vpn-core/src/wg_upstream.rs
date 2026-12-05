@@ -26,8 +26,8 @@
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::os::raw::c_int;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
 use base64::Engine;
@@ -37,14 +37,19 @@ use boringtun::noise::{Packet, Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 use tokio::net::UdpSocket;
 use tokio::sync::oneshot;
-use tokio::sync::{Notify, RwLock, mpsc};
+use tokio::sync::{Notify, mpsc};
 use tokio::task::JoinHandle;
-use tokio::time::interval;
 
 use crate::config::WireGuardExitConfig;
 
 pub const MAX_WG_PACKET: usize = 65_535;
-const TIMER_TICK: Duration = Duration::from_millis(250);
+const HANDSHAKE_TIMER_TICK: Duration = Duration::from_millis(250);
+const ACTIVE_TIMER_TICK: Duration = Duration::from_secs(1);
+const IDLE_TIMER_TICK: Duration = Duration::from_secs(5);
+const IDLE_TRANSITION_WINDOW: Duration = Duration::from_secs(15);
+const SELF_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(20);
+const WG_UDP_RX_BATCH: usize = 64;
+const WG_TUN_TX_BATCH_MAX: usize = 64;
 /// Minimum spacing between forced re-handshakes so junk cannot churn initiations.
 const FORCED_HANDSHAKE_MIN_INTERVAL: Duration = Duration::from_secs(10);
 
@@ -53,6 +58,7 @@ type TunPacketBatch = Vec<TunPacket>;
 type TunPacketRx = mpsc::Receiver<TunPacketBatch>;
 type TunPacketTx = mpsc::Sender<TunPacketBatch>;
 type TunIo = (TunPacketRx, TunPacketTx);
+type PacketChannels<InP, OutP> = (mpsc::Receiver<Vec<InP>>, mpsc::Sender<Vec<OutP>>);
 type TunTaskHandles = (JoinHandle<()>, JoinHandle<()>);
 
 struct TunTaskAbortGuard(Option<TunTaskHandles>);
@@ -100,7 +106,7 @@ pub struct WgUpstreamRuntime {
 #[derive(Default)]
 struct HandshakeState {
     completed: Notify,
-    last_age: RwLock<Option<Duration>>,
+    has_session: AtomicBool,
     // Zero means no completed initiator handshake. WireGuard receiver
     // indices are stored as index + 1 so every u32 value remains representable.
     last_completed_receiver_index: AtomicU64,
@@ -157,6 +163,31 @@ impl WgUpstreamRuntime {
         Self::start_with_io(config, Some((tun_in_rx, tun_out_tx)), None).await
     }
 
+    /// Build the runtime with caller-owned packet buffer types (such as pooled
+    /// dataplane buffers) so mobile callers can avoid per-packet heap churn
+    /// and headroom shifts across the WireGuard tunnel boundary.
+    pub async fn start_with_packet_channels<InP, OutP, Alloc>(
+        config: &WireGuardExitConfig,
+        tun_in_rx: mpsc::Receiver<Vec<InP>>,
+        tun_out_tx: mpsc::Sender<Vec<OutP>>,
+        alloc_out: Alloc,
+    ) -> Result<Self>
+    where
+        InP: AsRef<[u8]> + Send + 'static,
+        OutP: Send + 'static,
+        Alloc: Fn(&[u8]) -> Option<OutP> + Send + Sync + 'static,
+    {
+        Self::start_with_io_inner(
+            config,
+            Some((tun_in_rx, tun_out_tx)),
+            None,
+            None,
+            None,
+            alloc_out,
+        )
+        .await
+    }
+
     /// Lower-level constructor used by the desktop daemon: callers
     /// build their own platform-specific tun reader/writer tasks (e.g.
     /// using `boringtun::device::tun::TunSocket` on POSIX or
@@ -169,7 +200,10 @@ impl WgUpstreamRuntime {
         tun_io: Option<TunIo>,
         tun_handles: Option<TunTaskHandles>,
     ) -> Result<Self> {
-        Self::start_with_io_inner(config, tun_io, tun_handles, None, None).await
+        Self::start_with_io_inner(config, tun_io, tun_handles, None, None, |packet| {
+            Some(packet.to_vec())
+        })
+        .await
     }
 
     /// macOS constructor that pins encrypted WG UDP traffic to the
@@ -181,7 +215,15 @@ impl WgUpstreamRuntime {
         tun_handles: Option<TunTaskHandles>,
         interface_index: u32,
     ) -> Result<Self> {
-        Self::start_with_io_inner(config, tun_io, tun_handles, Some(interface_index), None).await
+        Self::start_with_io_inner(
+            config,
+            tun_io,
+            tun_handles,
+            Some(interface_index),
+            None,
+            |packet| Some(packet.to_vec()),
+        )
+        .await
     }
 
     /// macOS restart constructor for an endpoint that was resolved before
@@ -200,17 +242,24 @@ impl WgUpstreamRuntime {
             tun_handles,
             Some(interface_index),
             Some(upstream),
+            |packet| Some(packet.to_vec()),
         )
         .await
     }
 
-    async fn start_with_io_inner(
+    async fn start_with_io_inner<InP, OutP, Alloc>(
         config: &WireGuardExitConfig,
-        tun_io: Option<TunIo>,
+        tun_io: Option<PacketChannels<InP, OutP>>,
         tun_handles: Option<TunTaskHandles>,
         interface_index: Option<u32>,
         resolved_upstream: Option<SocketAddr>,
-    ) -> Result<Self> {
+        alloc_out: Alloc,
+    ) -> Result<Self>
+    where
+        InP: AsRef<[u8]> + Send + 'static,
+        OutP: Send + 'static,
+        Alloc: Fn(&[u8]) -> Option<OutP> + Send + Sync + 'static,
+    {
         let mut tun_handles = TunTaskAbortGuard(tun_handles);
         log_android_info("wg-upstream: start_with_io entered");
         let private = decode_private_key(&config.private_key)?;
@@ -229,6 +278,7 @@ impl WgUpstreamRuntime {
             .await
             .with_context(|| format!("bind upstream WG udp socket on {bind_addr}"))?;
         let udp_socket_fd = raw_udp_socket_fd(&udp);
+        configure_udp_socket_buffers(udp_socket_fd);
         #[cfg(target_os = "macos")]
         if let Some(interface_index) = interface_index {
             bind_apple_udp_socket_to_interface(udp_socket_fd, upstream, interface_index)?;
@@ -266,6 +316,8 @@ impl WgUpstreamRuntime {
             tun_out_tx,
             handshake.clone(),
             control_rx,
+            config.persistent_keepalive_secs,
+            alloc_out,
         ));
 
         Ok(Self {
@@ -368,13 +420,13 @@ impl WgUpstreamRuntime {
 async fn wait_for_handshake(handshake: &Arc<HandshakeState>, timeout: Duration) -> bool {
     let deadline = tokio::time::Instant::now() + timeout;
     loop {
-        if handshake.last_age.read().await.is_some() {
+        if handshake.has_session.load(Ordering::Acquire) {
             return true;
         }
         let notified = handshake.completed.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        if handshake.last_age.read().await.is_some() {
+        if handshake.has_session.load(Ordering::Acquire) {
             return true;
         }
         let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -384,7 +436,7 @@ async fn wait_for_handshake(handshake: &Arc<HandshakeState>, timeout: Duration) 
         tokio::select! {
             _ = &mut notified => continue,
             _ = tokio::time::sleep(remaining) => {
-                return handshake.last_age.read().await.is_some();
+                return handshake.has_session.load(Ordering::Acquire);
             },
         }
     }
@@ -478,431 +530,7 @@ impl WireGuardExitFingerprint {
     }
 }
 
-async fn run_pump(
-    mut tunn: Tunn,
-    udp: Arc<UdpSocket>,
-    upstream: SocketAddr,
-    mut tun_in_rx: Option<TunPacketRx>,
-    tun_out_tx: Option<TunPacketTx>,
-    handshake: Arc<HandshakeState>,
-    mut control_rx: mpsc::UnboundedReceiver<WgUpstreamCommand>,
-) {
-    log_android_info(&format!(
-        "wg-upstream: run_pump starting, upstream={upstream}"
-    ));
-
-    let mut udp_buf = vec![0u8; MAX_WG_PACKET];
-    let mut out = vec![0u8; MAX_WG_PACKET];
-    match tunn.format_handshake_initiation(&mut out, false) {
-        TunnResult::WriteToNetwork(packet) => {
-            let len = packet.len();
-            match udp.send_to(packet, upstream).await {
-                Ok(n) => log_android_info(&format!(
-                    "wg-upstream: initial handshake init sent ({n}/{len} bytes to {upstream})"
-                )),
-                Err(error) => {
-                    log_android_warn(&format!(
-                        "wg-upstream: initial handshake send failed: {error}"
-                    ));
-                    tracing::warn!(?error, "wg-upstream: initial handshake send failed");
-                }
-            }
-        }
-        _ => {
-            log_android_info("wg-upstream: format_handshake_initiation returned non-WriteToNetwork")
-        }
-    }
-
-    // Recovery state: when boringtun's `update_timers` mysteriously
-    // declines to send a keepalive (observed on iOS — session goes
-    // idle, no keepalive fires, eventually decap returns
-    // NoCurrentSession), force a re-handshake ourselves.
-    let mut consecutive_decap_errors: u32 = 0;
-    // The initial initiation above is not a forced one, so None until one fires.
-    let mut last_forced_handshake: Option<std::time::Instant> = None;
-    let mut last_self_keepalive = std::time::Instant::now();
-    let mut ticker = interval(TIMER_TICK);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut tun_out_batch = Vec::new();
-    let mut exit_flows = crate::paid_route_accounting::ExitFlowFilter::default();
-
-    loop {
-        tokio::select! {
-            _ = ticker.tick() => {
-                tun_out_batch.clear();
-                {
-                    let result = tunn.update_timers(&mut out);
-                    handle_tunn_result(
-                        &result,
-                        &udp,
-                        upstream,
-                        tun_out_tx.as_ref(),
-                        &mut tun_out_batch,
-                        &mut exit_flows,
-                    ).await;
-                }
-                drain_decapsulate(
-                    &mut tunn,
-                    &udp,
-                    upstream,
-                    tun_out_tx.as_ref(),
-                    &mut out,
-                    &mut tun_out_batch,
-                    &mut exit_flows,
-                ).await;
-                if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
-                    break;
-                }
-                let (age, _) = refresh_handshake_state(&tunn, &handshake, false).await;
-
-                // Belt-and-braces keepalive: every 20s, if the
-                // session is alive, push a 0-byte plaintext through
-                // encapsulate(). boringtun emits a Transport message
-                // that resets both sides' rekey timers. This compensates
-                // for boringtun's `update_timers` not firing
-                // persistent_keepalive reliably on iOS-suspended runtimes.
-                if age.is_some() && last_self_keepalive.elapsed() >= Duration::from_secs(20) {
-                    last_self_keepalive = std::time::Instant::now();
-                    let ka_result = tunn.encapsulate(&[], &mut out);
-                    if let TunnResult::WriteToNetwork(packet) = &ka_result {
-                        log_android_info(&format!(
-                            "wg-upstream: self-keepalive {} bytes",
-                            packet.len()
-                        ));
-                    }
-                    handle_tunn_result(
-                        &ka_result,
-                        &udp,
-                        upstream,
-                        tun_out_tx.as_ref(),
-                        &mut tun_out_batch,
-                        &mut exit_flows,
-                    ).await;
-                    if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
-                        break;
-                    }
-                }
-            }
-            received = udp.recv_from(&mut udp_buf) => {
-                tun_out_batch.clear();
-                let (len, source) = match received {
-                    Ok(received) => received,
-                    Err(error) => {
-                        log_android_warn(&format!("wg-upstream: udp recv failed: {error}"));
-                        tracing::warn!(?error, "wg-upstream: udp recv failed");
-                        continue;
-                    }
-                };
-
-                {
-                    let result = tunn.decapsulate(Some(source.ip()), &udp_buf[..len], &mut out);
-                    let completed_handshake_receiver =
-                        completed_handshake_receiver_index(&udp_buf[..len], &result);
-                    if matches!(result, TunnResult::Done) {
-                        consecutive_decap_errors = 0;
-                    } else if let TunnResult::Err(error) = &result {
-                        // Only a missing session counts toward a re-handshake; junk stays neutral.
-                        if matches!(error, WireGuardError::NoCurrentSession) {
-                            consecutive_decap_errors = consecutive_decap_errors.saturating_add(1);
-                            log_android_warn(&format!(
-                                "wg-upstream: decap err {error:?} (run={consecutive_decap_errors})"
-                            ));
-                        }
-                    } else {
-                        consecutive_decap_errors = 0;
-                    }
-                    handle_tunn_result(
-                        &result,
-                        &udp,
-                        upstream,
-                        tun_out_tx.as_ref(),
-                        &mut tun_out_batch,
-                        &mut exit_flows,
-                    ).await;
-                    if let Some(receiver_index) = completed_handshake_receiver {
-                        record_completed_handshake(&tunn, &handshake, receiver_index).await;
-                    }
-                }
-                drain_decapsulate(
-                    &mut tunn,
-                    &udp,
-                    upstream,
-                    tun_out_tx.as_ref(),
-                    &mut out,
-                    &mut tun_out_batch,
-                    &mut exit_flows,
-                ).await;
-                if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
-                    break;
-                }
-                refresh_handshake_state(&tunn, &handshake, false).await;
-
-                // Force a re-handshake when the session is gone, at most once per window.
-                if consecutive_decap_errors >= 5
-                    && last_forced_handshake
-                        .is_none_or(|at| at.elapsed() >= FORCED_HANDSHAKE_MIN_INTERVAL)
-                {
-                    log_android_warn(
-                        "wg-upstream: forcing re-handshake after persistent decap errors",
-                    );
-                    consecutive_decap_errors = 0;
-                    last_forced_handshake = Some(std::time::Instant::now());
-                    if let TunnResult::WriteToNetwork(packet) =
-                        tunn.format_handshake_initiation(&mut out, true)
-                    {
-                        let _ = udp.send_to(packet, upstream).await;
-                    }
-                }
-            }
-            packets = recv_tun_packets(&mut tun_in_rx) => {
-                let Some(packets) = packets else {
-                    break;
-                };
-                tun_out_batch.clear();
-                for packet in packets {
-                    let len = packet.len();
-                    if len > 0 {
-                        exit_flows.note_outbound([0; 16], &packet);
-                    }
-                    let result = tunn.encapsulate(&packet, &mut out);
-                    if let TunnResult::Err(error) = &result {
-                        log_android_warn(&format!("wg-upstream: encap err {error:?}"));
-                    }
-                    if let TunnResult::WriteToNetwork(packet) = &result
-                        && len == 0
-                    {
-                        log_android_info(&format!(
-                            "wg-upstream: encap keepalive -> {}B net",
-                            packet.len()
-                        ));
-                    }
-                    handle_tunn_result(
-                        &result,
-                        &udp,
-                        upstream,
-                        tun_out_tx.as_ref(),
-                        &mut tun_out_batch,
-                        &mut exit_flows,
-                    ).await;
-                }
-                if !flush_tun_out_batch(tun_out_tx.as_ref(), &mut tun_out_batch).await {
-                    break;
-                }
-            }
-            Some(command) = control_rx.recv() => {
-                match command {
-                    WgUpstreamCommand::ForceHandshake { response } => {
-                        let result =
-                            force_new_handshake(&mut tunn, &udp, upstream, &mut out).await;
-                        let _ = response.send(result);
-                    }
-                    #[cfg(target_os = "macos")]
-                    WgUpstreamCommand::RebindInterface {
-                        interface_index,
-                        response,
-                    } => {
-                        let result = rebind_and_force_new_handshake(
-                            &mut tunn,
-                            &udp,
-                            upstream,
-                            interface_index,
-                            &mut out,
-                        ).await;
-                        let _ = response.send(result);
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(target_os = "macos")]
-async fn rebind_and_force_new_handshake(
-    tunn: &mut Tunn,
-    udp: &UdpSocket,
-    upstream: SocketAddr,
-    interface_index: u32,
-    out: &mut [u8],
-) -> Result<u32> {
-    bind_apple_udp_socket_to_interface(raw_udp_socket_fd(udp), upstream, interface_index)?;
-    force_new_handshake(tunn, udp, upstream, out).await
-}
-
-async fn force_new_handshake(
-    tunn: &mut Tunn,
-    udp: &UdpSocket,
-    upstream: SocketAddr,
-    out: &mut [u8],
-) -> Result<u32> {
-    let packet = match tunn.format_handshake_initiation(out, true) {
-        TunnResult::WriteToNetwork(packet) => packet,
-        TunnResult::Err(error) => {
-            return Err(anyhow!("format forced WG handshake: {error:?}"));
-        }
-        _ => return Err(anyhow!("forced WG handshake produced no network packet")),
-    };
-    let receiver_index = handshake_initiation_sender_index(packet)
-        .ok_or_else(|| anyhow!("forced WG handshake produced an invalid initiation"))?;
-    udp.send_to(packet, upstream)
-        .await
-        .with_context(|| format!("send forced WG handshake to {upstream}"))?;
-    Ok(receiver_index)
-}
-
-async fn recv_tun_packets(tun_in_rx: &mut Option<TunPacketRx>) -> Option<TunPacketBatch> {
-    match tun_in_rx {
-        Some(rx) => rx.recv().await,
-        None => std::future::pending().await,
-    }
-}
-
-async fn refresh_handshake_state(
-    tunn: &Tunn,
-    handshake: &Arc<HandshakeState>,
-    completed_handshake: bool,
-) -> (Option<Duration>, bool) {
-    let (age, _, _, _, _) = tunn.stats();
-    let became_live = {
-        let mut last_age = handshake.last_age.write().await;
-        let became_live = last_age.is_none() && age.is_some();
-        *last_age = age;
-        became_live
-    };
-    let newly_completed = completed_handshake && age.is_some();
-    if became_live || newly_completed {
-        handshake.completed.notify_waiters();
-    }
-    (age, newly_completed)
-}
-
-async fn record_completed_handshake(
-    tunn: &Tunn,
-    handshake: &Arc<HandshakeState>,
-    receiver_index: u32,
-) {
-    let (age, completed) = refresh_handshake_state(tunn, handshake, true).await;
-    if completed {
-        handshake
-            .last_completed_receiver_index
-            .store(u64::from(receiver_index) + 1, Ordering::Release);
-        handshake.completed.notify_waiters();
-        log_android_info(&format!("wg-upstream: handshake completed, age={age:?}"));
-    }
-}
-
-fn completed_handshake_receiver_index(incoming: &[u8], result: &TunnResult<'_>) -> Option<u32> {
-    let receiver_index = match Tunn::parse_incoming_packet(incoming).ok()? {
-        Packet::HandshakeResponse(response) => response.receiver_idx,
-        _ => return None,
-    };
-    let TunnResult::WriteToNetwork(outgoing) = result else {
-        return None;
-    };
-    matches!(
-        Tunn::parse_incoming_packet(outgoing),
-        Ok(Packet::PacketData(_))
-    )
-    .then_some(receiver_index)
-}
-
-fn handshake_initiation_sender_index(packet: &[u8]) -> Option<u32> {
-    if !matches!(
-        Tunn::parse_incoming_packet(packet),
-        Ok(Packet::HandshakeInit(_))
-    ) {
-        return None;
-    }
-    packet
-        .get(4..8)
-        .and_then(|bytes| bytes.try_into().ok())
-        .map(u32::from_le_bytes)
-}
-
-async fn handle_tunn_result(
-    result: &TunnResult<'_>,
-    udp: &Arc<UdpSocket>,
-    upstream: SocketAddr,
-    tun_out_tx: Option<&TunPacketTx>,
-    tun_out_batch: &mut TunPacketBatch,
-    exit_flows: &mut crate::paid_route_accounting::ExitFlowFilter,
-) {
-    match result {
-        TunnResult::Done => {}
-        TunnResult::Err(error) => {
-            log_android_warn(&format!("wg-upstream: tunn error {error:?}"));
-        }
-        TunnResult::WriteToNetwork(packet) => {
-            if let Err(error) = udp.send_to(packet, upstream).await {
-                log_android_warn(&format!(
-                    "wg-upstream: udp send failed ({} bytes): {error}",
-                    packet.len()
-                ));
-                tracing::warn!(?error, "wg-upstream: udp send failed");
-            }
-        }
-        TunnResult::WriteToTunnelV4(packet, _) | TunnResult::WriteToTunnelV6(packet, _) => {
-            let len = packet.len();
-            if !exit_flows.admits_tracked_inbound([0; 16], packet) {
-                return;
-            }
-            if tun_out_tx.is_some() {
-                tun_out_batch.push(packet.to_vec());
-            } else {
-                log_android_warn(&format!(
-                    "wg-upstream: dropped {len}-byte plaintext (no tun_out_tx)"
-                ));
-            }
-        }
-    }
-}
-
-async fn flush_tun_out_batch(
-    tun_out_tx: Option<&TunPacketTx>,
-    packets: &mut TunPacketBatch,
-) -> bool {
-    if packets.is_empty() {
-        return true;
-    }
-    let Some(tx) = tun_out_tx else {
-        packets.clear();
-        return true;
-    };
-    let next_batch = Vec::with_capacity(packets.capacity());
-    let batch = std::mem::replace(packets, next_batch);
-    if let Err(error) = tx.send(batch).await {
-        log_android_warn(&format!("wg-upstream: tun_out batch send failed: {error}"));
-        return false;
-    }
-    true
-}
-
-async fn drain_decapsulate(
-    tunn: &mut Tunn,
-    udp: &Arc<UdpSocket>,
-    upstream: SocketAddr,
-    tun_out_tx: Option<&TunPacketTx>,
-    out: &mut [u8],
-    tun_out_batch: &mut TunPacketBatch,
-    exit_flows: &mut crate::paid_route_accounting::ExitFlowFilter,
-) {
-    loop {
-        let result = tunn.decapsulate(None, &[], out);
-        match &result {
-            TunnResult::Done | TunnResult::Err(_) => return,
-            _ => {
-                handle_tunn_result(
-                    &result,
-                    udp,
-                    upstream,
-                    tun_out_tx,
-                    tun_out_batch,
-                    exit_flows,
-                )
-                .await
-            }
-        }
-    }
-}
+include!("wg_upstream_pump.rs");
 
 // Platform-specific tun reader/writer tasks (POSIX TunSocket, Windows
 // WinTun) live in nvpn, where the boringtun `device` feature

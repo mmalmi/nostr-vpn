@@ -234,7 +234,7 @@ impl MobileTunnel {
         }
 
         let mut wg_runtime: Option<WgUpstreamRuntime> = None;
-        let mut wg_send_tx: Option<tokio_mpsc::Sender<Vec<Vec<u8>>>> = None;
+        let mut wg_send_tx: Option<tokio_mpsc::Sender<Vec<FipsEndpointData>>> = None;
         #[cfg(target_os = "android")]
         let mut wg_socket_fd: c_int = -1;
         let mut wg_address_ipv4: Option<Ipv4Addr> = None;
@@ -256,13 +256,32 @@ impl MobileTunnel {
             .map(Arc::new);
         if let Some(wg_config) = config.wireguard_exit.as_ref() {
             wg_address_ipv4 = parse_ipv4(&wg_config.address);
-            let (send_tx, send_rx) =
-                tokio_mpsc::channel::<Vec<Vec<u8>>>(MOBILE_TUN_OUTBOUND_BATCH_CHANNEL_CAPACITY);
-            let (recv_tx, mut recv_rx) =
-                tokio_mpsc::channel::<Vec<Vec<u8>>>(MOBILE_TUN_INBOUND_BATCH_CHANNEL_CAPACITY);
-            let runtime = WgUpstreamRuntime::start_with_channels(wg_config, send_rx, recv_tx)
-                .await
-                .context("failed to start mobile WG runtime")?;
+            let (send_tx, send_rx) = tokio_mpsc::channel::<Vec<FipsEndpointData>>(
+                MOBILE_TUN_OUTBOUND_BATCH_CHANNEL_CAPACITY,
+            );
+            let alloc_endpoint = Arc::clone(&endpoint);
+            let wg_addr = wg_address_ipv4;
+            let mesh_addr = mesh_ipv4;
+            let inbound_exit_dns_nat = exit_dns_nat.clone();
+            // Decrypted WG packets are filtered, DNAT'd into a pooled FIPS
+            // buffer, and pushed straight to `inbound_tx`, avoiding an extra
+            // relay task and channel hop on the mobile inbound hot path.
+            let runtime = WgUpstreamRuntime::start_with_packet_channels(
+                wg_config,
+                send_rx,
+                inbound_tx.clone(),
+                move |packet| {
+                    map_mobile_wg_inbound_packet(
+                        &alloc_endpoint,
+                        packet,
+                        wg_addr,
+                        mesh_addr,
+                        inbound_exit_dns_nat.as_deref(),
+                    )
+                },
+            )
+            .await
+            .context("failed to start mobile WG runtime")?;
             #[cfg(target_os = "android")]
             {
                 wg_socket_fd = runtime.udp_socket_fd();
@@ -271,54 +290,6 @@ impl MobileTunnel {
             let handshake = runtime.handshake_observer();
             wg_runtime = Some(runtime);
             wg_send_tx = Some(send_tx);
-            // Forward decrypted WG packets back to the OS as
-            // inbound traffic. DNAT: rewrite the WG-side
-            // destination IP back to the mesh tun address so
-            // the OS routes the reply to the local app stack.
-            let inbound_tx_for_wg = inbound_tx.clone();
-            let wg_addr = wg_address_ipv4;
-            let mesh_addr = mesh_ipv4;
-            let inbound_exit_dns_nat = exit_dns_nat.clone();
-            tasks.push(tokio::spawn(async move {
-                let mut packets = Vec::with_capacity(MOBILE_FIPS_RECV_BATCH);
-                while let Some(batch) = recv_rx.recv().await {
-                    if !push_mobile_wg_inbound_batch(
-                        batch,
-                        &mut packets,
-                        &inbound_tx_for_wg,
-                        wg_addr,
-                        mesh_addr,
-                        inbound_exit_dns_nat.as_deref(),
-                    )
-                    .await
-                    {
-                        return;
-                    }
-                    for _ in 1..MOBILE_TUN_INBOUND_BATCH_CHANNEL_CAPACITY {
-                        let Ok(batch) = recv_rx.try_recv() else {
-                            break;
-                        };
-                        if !push_mobile_wg_inbound_batch(
-                            batch,
-                            &mut packets,
-                            &inbound_tx_for_wg,
-                            wg_addr,
-                            mesh_addr,
-                            inbound_exit_dns_nat.as_deref(),
-                        )
-                        .await
-                        {
-                            return;
-                        }
-                    }
-
-                    if !packets.is_empty()
-                        && !flush_mobile_inbound_packets(&inbound_tx_for_wg, &mut packets).await
-                    {
-                        break;
-                    }
-                }
-            }));
             // Watchdog: log if the handshake doesn't complete
             // promptly, but do not block mobile tunnel startup.
             // Android must receive the native handle first so it can
@@ -358,7 +329,13 @@ impl MobileTunnel {
             let outbound_exit_dns_nat = exit_dns_nat.clone();
             let mut secure_dns_dispatch = secure_dns_dispatch;
             tokio::spawn(async move {
-                while let Some(packets) = outbound_rx.recv().await {
+                while let Some(mut packets) = outbound_rx.recv().await {
+                    while packets.len() < MOBILE_FIPS_SEND_BATCH {
+                        match outbound_rx.try_recv() {
+                            Ok(more) => packets.extend(more),
+                            Err(_) => break,
+                        }
+                    }
                     if !dispatch_mobile_outbound_packets(
                         &endpoint,
                         &mesh,

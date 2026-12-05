@@ -587,4 +587,30 @@ mod tests {
         udp[24..26].copy_from_slice(&8u16.to_be_bytes());
         assert!(!filter.admits_tracked_inbound(peer, &udp));
     }
+
+    #[test]
+    fn adaptive_timer_paces_down_when_established_and_idle() {
+        let now = Instant::now();
+        assert_eq!(adaptive_timer_tick(false, 0, now, 25), HANDSHAKE_TIMER_TICK);
+        assert_eq!(adaptive_timer_tick(true, 1, now, 25), HANDSHAKE_TIMER_TICK);
+        assert_eq!(adaptive_timer_tick(true, 0, now, 25), ACTIVE_TIMER_TICK);
+        let idle = now
+            .checked_sub(IDLE_TRANSITION_WINDOW + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(adaptive_timer_tick(true, 0, idle, 25), IDLE_TIMER_TICK);
+        assert_eq!(adaptive_timer_tick(true, 0, idle, 0), IDLE_TIMER_TICK);
+        assert_eq!(
+            adaptive_timer_tick(true, 0, idle, 1),
+            Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn self_keepalive_detects_wall_clock_suspend_jump() {
+        let now = Instant::now();
+        let wall_now = SystemTime::now();
+        assert!(!self_keepalive_due(now, wall_now));
+        let slept_wall = wall_now - (SELF_KEEPALIVE_INTERVAL + Duration::from_secs(1));
+        assert!(self_keepalive_due(now, slept_wall));
+    }
 }

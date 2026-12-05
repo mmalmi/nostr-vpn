@@ -289,6 +289,8 @@ impl Snapshot {
     }
 }
 
+const TLS_CONFIG_REFRESH_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
 async fn lookup_link(
     link: DnsLink,
     name: Name,
@@ -328,18 +330,31 @@ async fn lookup_link(
         runtime::ProtectedRuntime::new(protect, link.interface),
     )
     .with_options(options);
-    if plaintext_only {
-        // Hickory eagerly loads native TLS roots even for plaintext DNS. Reuse
-        // that unused config; encrypted lookups still load fresh native roots.
-        static TLS: OnceLock<TlsConfig> = OnceLock::new();
-        if TLS.get().is_none() {
-            let config = TlsConfig::new().map_err(io::Error::other)?;
-            // Concurrent first lookups can initialize independently. Failed
-            // initialization is never cached, so later lookups can recover.
-            let _ = TLS.set(config);
+    // Hickory eagerly loads native TLS roots (reading and parsing the full OS
+    // CA store on Linux). Load off the async worker pool and reuse the config
+    // across lookups, refreshing encrypted lookups periodically so updated
+    // system roots are picked up without reparsing PEM files on every query.
+    static TLS: OnceLock<tokio::sync::Mutex<Option<(std::time::Instant, TlsConfig)>>> =
+        OnceLock::new();
+    let cache = TLS.get_or_init(|| tokio::sync::Mutex::new(None));
+    let mut guard = cache.lock().await;
+    let tls_config = match guard
+        .as_ref()
+        .filter(|(loaded_at, _)| plaintext_only || loaded_at.elapsed() < TLS_CONFIG_REFRESH_TTL)
+    {
+        Some((_, tls)) => tls.config.clone(),
+        None => {
+            let loaded = tokio::task::spawn_blocking(TlsConfig::new)
+                .await
+                .map_err(io::Error::other)?
+                .map_err(io::Error::other)?;
+            let config = loaded.config.clone();
+            *guard = Some((std::time::Instant::now(), loaded));
+            config
         }
-        builder = builder.with_tls_config(TLS.get().expect("TLS initialized").config.clone());
-    }
+    };
+    drop(guard);
+    builder = builder.with_tls_config(tls_config);
     if link.opportunistic {
         builder = builder.with_opportunistic_encryption(OpportunisticEncryption::Enabled {
             config: OpportunisticEncryptionConfig::default(),

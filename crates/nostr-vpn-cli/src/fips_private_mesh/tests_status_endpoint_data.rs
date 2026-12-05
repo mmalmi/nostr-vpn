@@ -84,6 +84,151 @@
     }
 
     #[tokio::test]
+    async fn unchanged_endpoint_hints_skip_refresh_when_direct_link_is_connected() {
+        use super::{PeerCapabilities, ReceivedFipsControlFrame, control_frame_participant_identity};
+        use nostr_vpn_core::fips_control::PeerEndpointHint;
+
+        let local_keys = Keys::generate();
+        let peer_keys = Keys::generate();
+        let peer_pubkey = peer_keys.public_key().to_hex();
+        let peer = FipsMeshPeerConfig::from_participant_pubkey(
+            &peer_pubkey,
+            vec!["10.44.22.45/32".to_string()],
+        )
+        .expect("peer config");
+        let runtime = bind_endpoint_data_test_runtime(
+            local_keys.secret_key().to_bech32().expect("local nsec"),
+            "capability-hint-refresh-test",
+            vec![peer],
+        )
+        .await;
+        let source_peer = control_frame_participant_identity(&peer_pubkey).expect("peer identity");
+        let hint_a = vec![PeerEndpointHint::udp("192.168.178.57:51820")];
+        let hint_b = vec![PeerEndpointHint::udp("192.168.178.99:51820")];
+
+        // First receipt always requests refresh.
+        let received = runtime
+            .received_stateful_control_frame(ReceivedFipsControlFrame {
+                source_peer,
+                frame: FipsControlFrame::Capabilities {
+                    network_id: "capability-hint-refresh-test".to_string(),
+                    capabilities: PeerCapabilities {
+                        endpoint_hints: hint_a.clone(),
+                        signed_at: 10,
+                        ..Default::default()
+                    },
+                },
+            })
+            .expect("first capability frame");
+        assert!(matches!(
+            received,
+            Some(FipsPrivateMeshEvent::Capabilities {
+                endpoint_hints_refresh_needed: true,
+                ..
+            })
+        ));
+
+        // While the direct link is NOT connected, even unchanged hints still request refresh.
+        let received = runtime
+            .received_stateful_control_frame(ReceivedFipsControlFrame {
+                source_peer,
+                frame: FipsControlFrame::Capabilities {
+                    network_id: "capability-hint-refresh-test".to_string(),
+                    capabilities: PeerCapabilities {
+                        endpoint_hints: hint_a.clone(),
+                        signed_at: 11,
+                        ..Default::default()
+                    },
+                },
+            })
+            .expect("second capability frame while disconnected");
+        assert!(matches!(
+            received,
+            Some(FipsPrivateMeshEvent::Capabilities {
+                endpoint_hints_refresh_needed: true,
+                ..
+            })
+        ));
+
+        // Once directly connected, identical periodic hints skip refresh.
+        runtime.link_status.write().expect("link lock").insert(
+            peer_pubkey.clone(),
+            FipsEndpointPeer {
+                npub: source_peer.npub(),
+                identity: source_peer,
+                node_addr: *source_peer.node_addr(),
+                connected: true,
+                transport_addr: Some("192.168.178.57:51820".to_string()),
+                transport_type: Some("udp".to_string()),
+                link_id: 1,
+                srtt_ms: Some(5),
+                srtt_age_ms: Some(100),
+                packets_sent: 1,
+                packets_recv: 1,
+                bytes_sent: 100,
+                bytes_recv: 100,
+                rekey_in_progress: false,
+                rekey_draining: false,
+                current_k_bit: None,
+                last_outbound_route: None,
+                direct_probe_pending: false,
+                direct_probe_after_ms: None,
+                direct_probe_retry_count: 0,
+                direct_probe_auto_reconnect: false,
+                direct_probe_expires_at_ms: None,
+                nostr_traversal_consecutive_failures: 0,
+                nostr_traversal_in_cooldown: false,
+                nostr_traversal_cooldown_until_ms: None,
+                nostr_traversal_last_observed_skew_ms: None,
+            },
+        );
+        let received = runtime
+            .received_stateful_control_frame(ReceivedFipsControlFrame {
+                source_peer,
+                frame: FipsControlFrame::Capabilities {
+                    network_id: "capability-hint-refresh-test".to_string(),
+                    capabilities: PeerCapabilities {
+                        endpoint_hints: hint_a,
+                        signed_at: 12,
+                        ..Default::default()
+                    },
+                },
+            })
+            .expect("unchanged capability frame while directly connected");
+        assert!(matches!(
+            received,
+            Some(FipsPrivateMeshEvent::Capabilities {
+                endpoint_hints_refresh_needed: false,
+                ..
+            })
+        ));
+
+        // Changed endpoint hints still trigger refresh even when directly connected.
+        let received = runtime
+            .received_stateful_control_frame(ReceivedFipsControlFrame {
+                source_peer,
+                frame: FipsControlFrame::Capabilities {
+                    network_id: "capability-hint-refresh-test".to_string(),
+                    capabilities: PeerCapabilities {
+                        endpoint_hints: hint_b,
+                        signed_at: 13,
+                        ..Default::default()
+                    },
+                },
+            })
+            .expect("changed capability frame while directly connected");
+        assert!(matches!(
+            received,
+            Some(FipsPrivateMeshEvent::Capabilities {
+                endpoint_hints_refresh_needed: true,
+                ..
+            })
+        ));
+
+        runtime.endpoint().shutdown().await.expect("shutdown");
+    }
+
+    #[tokio::test]
     async fn join_roster_receipt_marks_the_new_participant_online_after_roster_refresh() {
         let local_keys = Keys::generate();
         let peer_keys = Keys::generate();

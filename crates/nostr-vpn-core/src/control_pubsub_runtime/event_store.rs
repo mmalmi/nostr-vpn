@@ -19,6 +19,7 @@ struct PaidOfferState {
 struct ControlEventStore {
     graph_root: Option<PublicKey>,
     graph_revision: u64,
+    persistent_revision: u64,
     path: Option<PathBuf>,
     dirty: bool,
     events: HashMap<EventId, VerifiedEvent>,
@@ -131,6 +132,7 @@ impl ControlEventStore {
         let mut store = Self {
             graph_root,
             graph_revision: 0,
+            persistent_revision: 0,
             path: path.clone(),
             dirty: false,
             events: HashMap::new(),
@@ -369,6 +371,9 @@ impl ControlEventStore {
         let sort_pos = self.sorted_ids.binary_search(&sort_key).unwrap_or_else(|p| p);
         self.sorted_ids.insert(sort_pos, sort_key);
         self.dirty |= persistent;
+        if persistent {
+            self.persistent_revision = self.persistent_revision.wrapping_add(1);
+        }
         if is_graph {
             self.graph_revision = self.graph_revision.wrapping_add(1);
         }
@@ -393,7 +398,11 @@ impl ControlEventStore {
             return false;
         };
         let event = verified.as_event();
-        self.dirty |= control_event_is_persistent(event);
+        let persistent = control_event_is_persistent(event);
+        self.dirty |= persistent;
+        if persistent {
+            self.persistent_revision = self.persistent_revision.wrapping_add(1);
+        }
         if matches!(event.kind, Kind::ContactList | Kind::MuteList) {
             self.graph_revision = self.graph_revision.wrapping_add(1);
         }
@@ -428,6 +437,16 @@ impl ControlEventStore {
         self.order
             .iter()
             .filter_map(|event_id| self.events.get(event_id).map(|e| e.as_event().clone()))
+            .collect()
+    }
+
+    fn persistent_snapshot(&self) -> Vec<Event> {
+        self.order
+            .iter()
+            .filter_map(|event_id| {
+                let event = self.events.get(event_id)?.as_event();
+                control_event_is_persistent(event).then(|| event.clone())
+            })
             .collect()
     }
 

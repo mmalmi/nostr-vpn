@@ -450,21 +450,34 @@ impl FipsPrivateMeshRuntime {
         participant: &str,
         capabilities: &PeerCapabilities,
         now: u64,
-    ) -> Result<bool> {
+    ) -> Result<(bool, bool)> {
         let normalized = normalize_nostr_pubkey(participant)?;
         let mut caps = self
             .peer_capabilities
             .write()
             .map_err(|_| anyhow!("FIPS mesh peer capabilities lock poisoned"))?;
-        match caps.get(&normalized) {
+        let endpoint_hints_changed = match caps.get(&normalized) {
             Some(existing) if existing.capabilities.signed_at > capabilities.signed_at => {
-                return Ok(false);
+                return Ok((false, false));
             }
-            _ => {}
-        }
+            Some(existing) => {
+                let incoming_hints =
+                    &capabilities.endpoint_hints[..capabilities.endpoint_hints.len().min(16)];
+                existing.capabilities.endpoint_hints.as_slice() != incoming_hints
+            }
+            None => !capabilities.endpoint_hints.is_empty(),
+        };
         let mut bounded = capabilities.clone();
         bounded.endpoint_hints.truncate(16);
         bounded.advertised_routes.truncate(64);
+        let direct_link_connected = self
+            .link_status
+            .read()
+            .ok()
+            .and_then(|links| links.get(&normalized).map(|peer| peer.connected))
+            .unwrap_or(false);
+        let endpoint_hints_refresh_needed =
+            !bounded.endpoint_hints.is_empty() && (endpoint_hints_changed || !direct_link_connected);
         let first_received = caps
             .insert(
                 normalized,
@@ -474,7 +487,7 @@ impl FipsPrivateMeshRuntime {
                 },
             )
             .is_none();
-        Ok(first_received)
+        Ok((first_received, endpoint_hints_refresh_needed))
     }
 
 }

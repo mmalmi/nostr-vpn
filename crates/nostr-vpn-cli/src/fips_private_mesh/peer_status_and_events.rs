@@ -764,6 +764,7 @@ pub(crate) enum FipsPrivateMeshEvent {
         network_id: String,
         capabilities: PeerCapabilities,
         first_received: bool,
+        endpoint_hints_refresh_needed: bool,
     },
     #[cfg(feature = "paid-exit")]
     PaidRouteSessionOpen {

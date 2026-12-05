@@ -240,6 +240,7 @@ fn open_wallet_service(
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
         .enable_all()
         .build()
         .context("failed to create the Cashu wallet async runtime")?;

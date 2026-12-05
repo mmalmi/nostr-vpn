@@ -682,7 +682,7 @@ async fn dispatch_mobile_outbound_packets(
     endpoint: &FipsEndpoint,
     mesh: &MobileMesh,
     peer_identities: &Arc<RwLock<MobilePeerIdentityMap>>,
-    wg_send_tx: Option<&tokio_mpsc::Sender<Vec<Vec<u8>>>>,
+    wg_send_tx: Option<&tokio_mpsc::Sender<Vec<FipsEndpointData>>>,
     wg_addr: Option<Ipv4Addr>,
     mesh_addr: Option<Ipv4Addr>,
     inbound_tx_for_dns: &tokio_mpsc::Sender<Vec<MobileInboundPacket>>,
@@ -695,6 +695,7 @@ async fn dispatch_mobile_outbound_packets(
     let mut pending_run = None;
     let mut pending_dns_responses = Vec::new();
     let mut pending_wg_packets = Vec::new();
+    let wg_batch_hint = packets.len();
     let mesh = mesh.read().ok().map(|mesh| Arc::clone(&*mesh));
     let magic_dns_octets = magic_dns_server.map(|ip| ip.octets());
     let mut cached_destination_peer: Option<(IpAddr, Option<RoutedFipsPeer<'_>>)> = None;
@@ -736,7 +737,7 @@ async fn dispatch_mobile_outbound_packets(
         {
             match action {
                 MobileDnsPacketAction::Respond(response) => {
-                    if !flush_mobile_endpoint_send_run(endpoint, &mut pending_run).await {
+                    if !flush_mobile_endpoint_send_run(endpoint, &mut pending_run) {
                         return false;
                     }
                     if !flush_mobile_wg_packets(wg_send_tx, &mut pending_wg_packets).await {
@@ -775,18 +776,21 @@ async fn dispatch_mobile_outbound_packets(
                 participant_key,
                 endpoint_node_addr,
                 packet,
-            ) && !send_mobile_endpoint_run(endpoint, run).await
+            ) && !send_mobile_endpoint_run(endpoint, run)
             {
                 return false;
             }
             continue;
         }
 
-        if !flush_mobile_endpoint_send_run(endpoint, &mut pending_run).await {
+        if !flush_mobile_endpoint_send_run(endpoint, &mut pending_run) {
             return false;
         }
         if wg_send_tx.is_some() {
-            push_mobile_wg_packet(&mut pending_wg_packets, packet.into_vec(), wg_addr, mesh_addr);
+            if pending_wg_packets.is_empty() {
+                pending_wg_packets.reserve(wg_batch_hint);
+            }
+            push_mobile_wg_packet(&mut pending_wg_packets, packet, wg_addr, mesh_addr);
         }
     }
     if !flush_mobile_inbound_packets(inbound_tx_for_dns, &mut pending_dns_responses).await {
@@ -795,7 +799,7 @@ async fn dispatch_mobile_outbound_packets(
     if !flush_mobile_wg_packets(wg_send_tx, &mut pending_wg_packets).await {
         return false;
     }
-    flush_mobile_endpoint_send_run(endpoint, &mut pending_run).await
+    flush_mobile_endpoint_send_run(endpoint, &mut pending_run)
 }
 
 async fn flush_mobile_inbound_packets(
@@ -805,13 +809,12 @@ async fn flush_mobile_inbound_packets(
     if packets.is_empty() {
         return true;
     }
-    let batch = std::mem::replace(packets, Vec::with_capacity(MOBILE_FIPS_RECV_BATCH));
-    inbound_tx.send(batch).await.is_ok()
+    inbound_tx.send(std::mem::take(packets)).await.is_ok()
 }
 
 async fn flush_mobile_wg_packets(
-    wg_tx: Option<&tokio_mpsc::Sender<Vec<Vec<u8>>>>,
-    packets: &mut Vec<Vec<u8>>,
+    wg_tx: Option<&tokio_mpsc::Sender<Vec<FipsEndpointData>>>,
+    packets: &mut Vec<FipsEndpointData>,
 ) -> bool {
     if packets.is_empty() {
         return true;
@@ -820,8 +823,7 @@ async fn flush_mobile_wg_packets(
         packets.clear();
         return true;
     };
-    let batch = std::mem::replace(packets, Vec::with_capacity(MOBILE_FIPS_SEND_BATCH));
-    wg_tx.send(batch).await.is_ok()
+    wg_tx.send(std::mem::take(packets)).await.is_ok()
 }
 
 fn push_mobile_endpoint_send_run(
@@ -861,17 +863,17 @@ fn push_mobile_endpoint_send_run(
     previous
 }
 
-async fn flush_mobile_endpoint_send_run(
+fn flush_mobile_endpoint_send_run(
     endpoint: &FipsEndpoint,
     run: &mut Option<MobileEndpointSendRun>,
 ) -> bool {
     match run.take() {
-        Some(run) => send_mobile_endpoint_run(endpoint, run).await,
+        Some(run) => send_mobile_endpoint_run(endpoint, run),
         None => true,
     }
 }
 
-async fn send_mobile_endpoint_run(endpoint: &FipsEndpoint, run: MobileEndpointSendRun) -> bool {
+fn send_mobile_endpoint_run(endpoint: &FipsEndpoint, run: MobileEndpointSendRun) -> bool {
     let packet_count = run.payloads.len();
     if packet_count == 0 {
         return true;
@@ -885,15 +887,16 @@ async fn send_mobile_endpoint_run(endpoint: &FipsEndpoint, run: MobileEndpointSe
 }
 
 fn push_mobile_wg_packet(
-    packets: &mut Vec<Vec<u8>>,
-    mut packet: Vec<u8>,
+    packets: &mut Vec<FipsEndpointData>,
+    mut packet: FipsEndpointData,
     wg_addr: Option<Ipv4Addr>,
     mesh_addr: Option<Ipv4Addr>,
 ) {
-    // SNAT first so the inner source IP matches the WG peer's configured address.
+    // SNAT first so the inner source IP matches the WG peer's configured
+    // address. `rewrite_ipv4_source` updates the IPv4 header and TCP/UDP
+    // checksums incrementally (RFC 1624), avoiding a full-payload rescan.
     if let (Some(wg), Some(mesh)) = (wg_addr, mesh_addr) {
-        rewrite_ipv4_source(&mut packet, mesh, wg);
-        nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(&mut packet);
+        rewrite_ipv4_source(packet.as_mut_slice(), mesh, wg);
     }
     packets.push(packet);
 }

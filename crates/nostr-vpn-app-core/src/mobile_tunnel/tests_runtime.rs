@@ -451,6 +451,7 @@
         panic!("recipient should receive mobile packets over FIPS");
     }
 
+    #[allow(clippy::too_many_lines)]
     async fn assert_mobile_fips_packet_bursts(
         started: &mut MobileTunnelStarted,
         exit: &FipsEndpoint,

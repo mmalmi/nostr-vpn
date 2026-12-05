@@ -227,30 +227,40 @@ fn native_tun_write_loop(
             }
             Err(tokio_mpsc::error::TryRecvError::Disconnected) => break,
         };
+        let mut written_packets = 0usize;
+        let mut written_bytes = 0usize;
+        let mut dropped_packets = 0usize;
+        let mut stopped = false;
         for packet in packets {
-            if stop.is_stopped() || !write_native_tun_inbound_packet(fd, &packet, stop, &counters) {
-                break 'write;
+            if stop.is_stopped() {
+                stopped = true;
+                break;
+            }
+            match write_mobile_tun_packet(fd, &packet, stop) {
+                NativeTunWrite::Written => {
+                    written_packets += 1;
+                    written_bytes = written_bytes.saturating_add(packet.len());
+                }
+                NativeTunWrite::Dropped => {
+                    dropped_packets += 1;
+                }
+                NativeTunWrite::Stopped => {
+                    dropped_packets += 1;
+                    stopped = true;
+                    break;
+                }
             }
         }
-    }
-}
-
-fn write_native_tun_inbound_packet(
-    fd: c_int,
-    packet: &[u8],
-    stop: &NativeTunStop,
-    counters: &MobileTunAtomicCounters,
-) -> bool {
-    let packet_len = packet.len();
-    match write_mobile_tun_packet(fd, packet, stop) {
-        NativeTunWrite::Written => counters.note_write_batch(1, packet_len),
-        NativeTunWrite::Dropped => counters.note_drop_batch(1),
-        NativeTunWrite::Stopped => {
-            counters.note_drop_batch(1);
-            return false;
+        if written_packets > 0 {
+            counters.note_write_batch(written_packets, written_bytes);
+        }
+        if dropped_packets > 0 {
+            counters.note_drop_batch(dropped_packets);
+        }
+        if stopped {
+            break 'write;
         }
     }
-    true
 }
 
 enum NativeTunRead {
@@ -277,7 +287,7 @@ fn read_mobile_tun_packet(
             None => FipsEndpointData::new(Vec::with_capacity(packet_capacity)),
         });
         let mut raw_read = 0isize;
-        let read_result = unsafe {
+        let read_result: std::result::Result<usize, ()> = unsafe {
             data.write_payload_uninit(packet_capacity, |dst| {
                 raw_read = libc::read(fd, dst.as_mut_ptr().cast::<libc::c_void>(), dst.len());
                 if raw_read > 0 {

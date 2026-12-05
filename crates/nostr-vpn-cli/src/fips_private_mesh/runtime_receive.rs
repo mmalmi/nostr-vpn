@@ -38,13 +38,14 @@ impl FipsPrivateMeshRuntime {
                 network_id,
                 capabilities,
             } => {
-                let first_received =
+                let (first_received, endpoint_hints_refresh_needed) =
                     self.record_peer_capabilities(&source_pubkey, &capabilities, now)?;
                 Ok(Some(FipsPrivateMeshEvent::Capabilities {
                     sender_pubkey: source_pubkey,
                     network_id,
                     capabilities,
                     first_received,
+                    endpoint_hints_refresh_needed,
                 }))
             }
             #[cfg(feature = "paid-exit")]

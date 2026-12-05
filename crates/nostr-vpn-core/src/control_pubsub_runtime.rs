@@ -346,6 +346,17 @@ impl ControlPubsubClient {
         self.events.lock().await.snapshot()
     }
 
+    pub async fn persistent_events_if_changed(
+        &self,
+        seen_revision: Option<u64>,
+    ) -> Option<(u64, Vec<Event>)> {
+        let store = self.events.lock().await;
+        if seen_revision == Some(store.persistent_revision) {
+            return None;
+        }
+        Some((store.persistent_revision, store.persistent_snapshot()))
+    }
+
     pub async fn publish(&self, event: Event) -> Result<bool> {
         let (response, result) = oneshot::channel();
         self.command_tx
@@ -923,81 +934,6 @@ fn bounded_fips_replay(events: Vec<Event>, peer_ratings: &Filter) -> Vec<Event> 
     let drop_count = events.len().saturating_sub(FIPS_REPLAY_LIMIT);
     events.drain(..drop_count);
     events
-}
-
-async fn connected_peers(endpoint: &FipsEndpoint, peer_policy: &dyn MeshPeerPolicy) -> Vec<String> {
-    let peers = endpoint
-        .peers()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|peer| peer.connected)
-        .filter_map(|peer| {
-            peer_policy
-                .select_mesh_peer(&peer.pubkey_hex())
-                .ok()
-                .flatten()
-                .map(|selected| (selected.id, peer.link_id))
-        })
-        .collect::<Vec<_>>();
-    subscription_peer_ids(peers)
-}
-
-fn subscription_peer_ids(peers: Vec<(String, u64)>) -> Vec<String> {
-    let mut peer_ids = peers
-        .into_iter()
-        .map(|(peer_id, _link_id)| peer_id)
-        .collect::<Vec<_>>();
-    peer_ids.sort();
-    peer_ids.dedup();
-    peer_ids
-}
-
-async fn verified_event_is_admitted(
-    policy: &Arc<Mutex<FipsPubsubPolicy>>,
-    event: &VerifiedEvent,
-    source: &EventSource,
-) -> bool {
-    match policy
-        .lock()
-        .await
-        .check_verified_event(event, source)
-        .await
-    {
-        Ok(PolicyDecision::Drop { reason }) => {
-            tracing::debug!(
-                event_id = %event.as_event().id,
-                author = %event.as_event().pubkey,
-                source = %source.id.as_str(),
-                %reason,
-                "dropped control pubsub event by author reputation"
-            );
-            false
-        }
-        Ok(PolicyDecision::Allow { .. } | PolicyDecision::Throttle { .. }) => true,
-        Err(error) => {
-            tracing::debug!(
-                %error,
-                event_id = %event.as_event().id,
-                source = %source.id.as_str(),
-                "ignored control pubsub event rejected by shared policy"
-            );
-            false
-        }
-    }
-}
-
-async fn relay_notification(relay: &mut Option<RelayProvider>) -> Option<QueryEvent> {
-    let Some(relay) = relay.as_mut() else {
-        return std::future::pending().await;
-    };
-    let delivery = relay.notifications.recv().await?;
-    relay
-        .queued_events
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(&(delivery.event.as_event().id, delivery.source.clone()));
-    Some(delivery)
 }
 
 include!("control_pubsub_runtime/outbox.rs");
