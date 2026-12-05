@@ -117,6 +117,7 @@ impl LinuxVnetTun {
     fn read_packets_into(
         &self,
         scratch: &mut [u8],
+        endpoint: &FipsEndpoint,
         batch: &mut TunPipelineBatch,
     ) -> io::Result<usize> {
         let read_len = unsafe {
@@ -132,7 +133,11 @@ impl LinuxVnetTun {
         if read_len == 0 {
             return Ok(0);
         }
-        handle_linux_vnet_read(&mut scratch[..read_len as usize], batch)
+        handle_linux_vnet_read_with_alloc(
+            &mut scratch[..read_len as usize],
+            batch,
+            |len| endpoint.alloc_send_buffer(len),
+        )
     }
 }
 
@@ -695,7 +700,21 @@ fn invalid_vnet_data(message: impl Into<Box<dyn std::error::Error + Send + Sync>
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+#[cfg(test)]
 fn handle_linux_vnet_read(frame: &mut [u8], batch: &mut TunPipelineBatch) -> io::Result<usize> {
+    handle_linux_vnet_read_with_alloc(frame, batch, |len| {
+        FipsEndpointData::new(Vec::with_capacity(len))
+    })
+}
+
+fn handle_linux_vnet_read_with_alloc<F>(
+    frame: &mut [u8],
+    batch: &mut TunPipelineBatch,
+    mut alloc: F,
+) -> io::Result<usize>
+where
+    F: FnMut(usize) -> FipsEndpointData,
+{
     let hdr = LinuxVirtioNetHdr::decode(frame)?;
     let packet = &mut frame[LINUX_VIRTIO_NET_HDR_LEN..];
     let gso_type = hdr.gso_type & !LINUX_VIRTIO_NET_HDR_GSO_ECN;
@@ -706,7 +725,9 @@ fn handle_linux_vnet_read(frame: &mut [u8], batch: &mut TunPipelineBatch) -> io:
         } else {
             nostr_vpn_core::packet_checksums::finalize_transport_checksum(packet);
         }
-        push_tun_pipeline_packet_owned_finalized(batch, copy_with_fips_endpoint_headroom(packet));
+        let mut out = alloc(packet.len());
+        out.extend_from_slice(packet);
+        push_tun_pipeline_packet_owned_finalized(batch, out);
         return Ok(1);
     }
 
@@ -769,7 +790,7 @@ fn handle_linux_vnet_read(frame: &mut [u8], batch: &mut TunPipelineBatch) -> io:
     }
 
     let record_stats = crate::pipeline_profile::enabled();
-    let split = linux_vnet_gso_split(packet, hdr, gso_type, is_v6, record_stats, batch)?;
+    let split = linux_vnet_gso_split(packet, hdr, gso_type, is_v6, record_stats, batch, alloc)?;
     if record_stats {
         crate::pipeline_profile::record_tun_read_vnet_gso_split(split.count, split.bytes);
     }
@@ -818,14 +839,18 @@ fn linux_vnet_gso_none_checksum(
     Ok(())
 }
 
-fn linux_vnet_gso_split(
+fn linux_vnet_gso_split<F>(
     packet: &mut [u8],
     hdr: LinuxVirtioNetHdr,
     gso_type: u8,
     is_v6: bool,
     record_stats: bool,
     batch: &mut TunPipelineBatch,
-) -> io::Result<LinuxVnetGsoSplitStats> {
+    mut alloc: F,
+) -> io::Result<LinuxVnetGsoSplitStats>
+where
+    F: FnMut(usize) -> FipsEndpointData,
+{
     use nostr_vpn_core::packet_checksums::{checksum_sum, fold_checksum, pseudo_header_base_sum};
 
     let ip_header_len = usize::from(hdr.csum_start);
@@ -914,7 +939,7 @@ fn linux_vnet_gso_split(
         }
 
         let payload = &packet[next_segment_data_at..next_segment_end];
-        let mut out = vec_with_fips_endpoint_headroom(total_len);
+        let mut out = alloc(total_len);
         out.extend_from_slice(&packet[..hdr_len]);
         out.extend_from_slice(payload);
 
@@ -957,7 +982,7 @@ fn linux_vnet_gso_split(
         out[transport_csum_at..transport_csum_at + 2]
             .copy_from_slice(&transport_checksum.to_be_bytes());
 
-        batch.push(TunPipelinePacket::from_destination(out, destination));
+        batch.push(TunPipelinePacket::from_data_with_destination(out, destination));
         if record_stats {
             segment_bytes = segment_bytes.saturating_add(total_len);
         }

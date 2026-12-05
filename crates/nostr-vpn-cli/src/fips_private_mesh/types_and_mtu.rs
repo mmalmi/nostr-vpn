@@ -24,14 +24,9 @@ impl AsRawFd for BorrowedTunFd {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct TunPipelinePacket {
-    bytes: Vec<u8>,
+    bytes: FipsEndpointData,
     destination: Option<IpAddr>,
 }
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-// Enough for FSP header + inner header + tag, session-datagram header,
-// and outer FMP header + timestamp + tag without another hot-path allocation.
-const FIPS_ENDPOINT_PACKET_HEADROOM: usize = 128;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 type TunPipelineBatch = Vec<TunPipelinePacket>;
@@ -344,43 +339,29 @@ struct FipsHostRecvWorker {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl TunPipelinePacket {
+    #[cfg(test)]
     fn new(bytes: Vec<u8>) -> Self {
-        let destination = packet_endpoints(&bytes).map(|(_, destination)| destination);
-        Self::from_destination(bytes, destination)
+        Self::from_data(FipsEndpointData::new(bytes))
     }
 
-    fn from_destination(mut bytes: Vec<u8>, destination: Option<IpAddr>) -> Self {
-        reserve_fips_endpoint_headroom(&mut bytes);
-        Self {
-            bytes,
-            destination,
-        }
+    #[cfg(test)]
+    fn from_destination(bytes: Vec<u8>, destination: Option<IpAddr>) -> Self {
+        Self::from_data_with_destination(FipsEndpointData::new(bytes), destination)
+    }
+
+    fn from_data(bytes: FipsEndpointData) -> Self {
+        let destination = packet_endpoints(bytes.as_slice()).map(|(_, destination)| destination);
+        Self::from_data_with_destination(bytes, destination)
+    }
+
+    fn from_data_with_destination(bytes: FipsEndpointData, destination: Option<IpAddr>) -> Self {
+        Self { bytes, destination }
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn tun_pipeline_packet_targets_fips_host(packet: &TunPipelinePacket) -> bool {
     matches!(packet.destination, Some(IpAddr::V6(address)) if address.octets()[0] == 0xfd)
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn vec_with_fips_endpoint_headroom(len: usize) -> Vec<u8> {
-    Vec::with_capacity(len.saturating_add(FIPS_ENDPOINT_PACKET_HEADROOM))
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn copy_with_fips_endpoint_headroom(bytes: &[u8]) -> Vec<u8> {
-    let mut owned = vec_with_fips_endpoint_headroom(bytes.len());
-    owned.extend_from_slice(bytes);
-    owned
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn reserve_fips_endpoint_headroom(bytes: &mut Vec<u8>) {
-    let needed = bytes.len().saturating_add(FIPS_ENDPOINT_PACKET_HEADROOM);
-    if bytes.capacity() < needed {
-        bytes.reserve(needed - bytes.capacity());
-    }
 }
 
 struct FipsEndpointControlReply {
@@ -421,7 +402,7 @@ struct FipsEndpointIdentitySendRun {
     participant_fallback: Option<String>,
     participant_key: Option<ParticipantPubkeyBytes>,
     identity: PeerIdentity,
-    payloads: Vec<Vec<u8>>,
+    payloads: Vec<FipsEndpointData>,
     bytes_len: usize,
 }
 
@@ -430,7 +411,7 @@ impl FipsEndpointIdentitySendRun {
         participant_fallback: Option<String>,
         participant_key: Option<ParticipantPubkeyBytes>,
         identity: PeerIdentity,
-        payload: Vec<u8>,
+        payload: FipsEndpointData,
     ) -> Self {
         let mut run = Self {
             participant_fallback,
@@ -443,7 +424,7 @@ impl FipsEndpointIdentitySendRun {
         run
     }
 
-    fn push_payload(&mut self, payload: Vec<u8>) {
+    fn push_payload(&mut self, payload: FipsEndpointData) {
         let bytes_len = payload.len();
         self.payloads.push(payload);
         self.bytes_len = self.bytes_len.saturating_add(bytes_len);

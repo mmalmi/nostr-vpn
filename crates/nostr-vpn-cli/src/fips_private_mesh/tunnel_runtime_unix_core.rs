@@ -74,7 +74,7 @@ impl FipsPrivateTunnelRuntime {
             cleanup_journal_config_path.to_path_buf(),
         );
         let tun = Arc::new(
-            SystemTun::new(&config.iface)
+            SystemTun::new(&config.iface, config.mesh_mtu.tunnel)
                 .with_context(|| fips_tun_create_context(&config.iface))?
                 .set_non_blocking()
                 .context("failed to set FIPS tunnel nonblocking")?,

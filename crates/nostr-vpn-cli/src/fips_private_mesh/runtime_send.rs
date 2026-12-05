@@ -87,7 +87,7 @@ impl FipsPrivateMeshRuntime {
     #[cfg(target_os = "windows")]
     fn blocking_send_tunnel_packet_batch_owned_with_capacity(
         &self,
-        packets: Vec<Vec<u8>>,
+        packets: Vec<FipsEndpointData>,
         turn_capacity: usize,
         runs: &mut Vec<FipsEndpointIdentitySendRun>,
     ) -> Result<usize> {
@@ -226,9 +226,14 @@ impl FipsPrivateMeshRuntime {
                         destination,
                         packet.bytes,
                     ),
-                    None => mesh
-                        .route_outbound_packet_owned_with_peer(packet.bytes)
-                        .map(RoutedTunPipelinePacket::from),
+                    None => packet_endpoints(packet.bytes.as_slice()).and_then(|(_, destination)| {
+                        cached_tun_destination_route(
+                            &mesh,
+                            &mut cached_destination_peer,
+                            destination,
+                            packet.bytes,
+                        )
+                    }),
                 };
                 let Some(routed) = routed else {
                     if let Some(description) = debug_description {
@@ -280,7 +285,7 @@ impl FipsPrivateMeshRuntime {
         participant_pubkey: &str,
         participant_key: Option<ParticipantPubkeyBytes>,
         endpoint_node_addr: &[u8; 16],
-        payload: Vec<u8>,
+        payload: FipsEndpointData,
     ) {
         if let Some(run) = runs.last_mut()
             && run.matches_endpoint(endpoint_node_addr, participant_key, participant_pubkey)
@@ -322,7 +327,7 @@ impl FipsPrivateMeshRuntime {
         for run in runs {
             let packet_count = run.payloads.len();
             self.endpoint
-                .blocking_send_batch_to_peer(run.identity, run.payloads)
+                .blocking_send_data_batch_to_peer(run.identity, run.payloads)
                 .with_context(|| {
                     format!(
                         "failed to send {packet_count} private packets over FIPS endpoint data"
@@ -345,21 +350,7 @@ struct RoutedTunPipelinePacket<'a> {
     participant_pubkey: &'a str,
     participant_pubkey_bytes: Option<ParticipantPubkeyBytes>,
     endpoint_node_addr: [u8; 16],
-    bytes: Vec<u8>,
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-impl<'a> From<nostr_vpn_core::fips_mesh::RoutedFipsPacket<'a>>
-    for RoutedTunPipelinePacket<'a>
-{
-    fn from(value: nostr_vpn_core::fips_mesh::RoutedFipsPacket<'a>) -> Self {
-        Self {
-            participant_pubkey: value.participant_pubkey,
-            participant_pubkey_bytes: value.participant_pubkey_bytes.copied(),
-            endpoint_node_addr: *value.endpoint_node_addr,
-            bytes: value.bytes,
-        }
-    }
+    bytes: FipsEndpointData,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -367,7 +358,7 @@ fn cached_tun_destination_route<'a>(
     mesh: &'a FipsMeshRuntime,
     cached: &mut Option<(IpAddr, RoutedFipsPeer<'a>)>,
     destination: IpAddr,
-    bytes: Vec<u8>,
+    bytes: FipsEndpointData,
 ) -> Option<RoutedTunPipelinePacket<'a>> {
     let peer = if let Some((cached_destination, peer)) = cached.as_ref()
         && *cached_destination == destination

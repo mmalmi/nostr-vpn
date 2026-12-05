@@ -49,10 +49,13 @@ fn fips_tun_create_context(iface: &str) -> String {
 #[cfg(target_os = "linux")]
 struct SystemTun(LinuxVnetTun);
 #[cfg(target_os = "macos")]
-struct SystemTun(TunSocket);
+struct SystemTun {
+    socket: TunSocket,
+    read_cap: usize,
+}
 #[cfg(target_os = "linux")]
 impl SystemTun {
-    fn new(iface: &str) -> Result<Self> {
+    fn new(iface: &str, _tunnel_mtu: u16) -> Result<Self> {
         LinuxVnetTun::new(iface).map(Self)
     }
 
@@ -71,9 +74,10 @@ impl SystemTun {
     fn read_packets_into(
         &self,
         scratch: &mut [u8],
+        endpoint: &FipsEndpoint,
         batch: &mut TunPipelineBatch,
     ) -> io::Result<usize> {
-        self.0.read_packets_into(scratch, batch)
+        self.0.read_packets_into(scratch, endpoint, batch)
     }
 }
 
@@ -86,74 +90,122 @@ impl AsRawFd for SystemTun {
 
 #[cfg(target_os = "macos")]
 impl SystemTun {
-    fn new(iface: &str) -> Result<Self> {
-        TunSocket::new(iface).map(Self).map_err(Into::into)
+    fn new(iface: &str, tunnel_mtu: u16) -> Result<Self> {
+        let read_cap = (usize::from(tunnel_mtu))
+            .saturating_add(64)
+            .clamp(1500, MESH_MAX_MTU as usize + 64);
+        Ok(Self {
+            socket: TunSocket::new(iface)?,
+            read_cap,
+        })
     }
 
     fn set_non_blocking(self) -> Result<Self> {
-        self.0.set_non_blocking().map(Self).map_err(Into::into)
+        Ok(Self {
+            socket: self.socket.set_non_blocking()?,
+            read_cap: self.read_cap,
+        })
     }
 
     fn name(&self) -> Result<String> {
-        self.0.name().map_err(Into::into)
-    }
-
-    fn read_buffer_len(&self) -> usize {
-        65_535
+        self.socket.name().map_err(Into::into)
     }
 
     fn read_packets_into(
         &self,
-        scratch: &mut [u8],
+        spare_buf: &mut Option<FipsEndpointData>,
+        endpoint: &FipsEndpoint,
         batch: &mut TunPipelineBatch,
     ) -> io::Result<usize> {
-        read_plain_tun_packets_into(&self.0, scratch, batch)
+        read_plain_tun_packets_into(&self.socket, self.read_cap, spare_buf, endpoint, batch)
     }
 }
 
 #[cfg(target_os = "macos")]
 impl AsRawFd for SystemTun {
     fn as_raw_fd(&self) -> RawFd {
-        self.0.as_raw_fd()
+        self.socket.as_raw_fd()
     }
 }
 
 #[cfg(target_os = "macos")]
 fn read_plain_tun_packets_into(
     tun: &TunSocket,
-    scratch: &mut [u8],
+    read_cap: usize,
+    spare_buf: &mut Option<FipsEndpointData>,
+    endpoint: &FipsEndpoint,
     batch: &mut TunPipelineBatch,
 ) -> io::Result<usize> {
-    match tun.read(scratch) {
-        Ok([]) => Ok(0),
-        Ok(packet) => {
-            let mut bytes = copy_with_fips_endpoint_headroom(packet);
-            nostr_vpn_core::packet_checksums::finalize_transport_checksum(&mut bytes);
-            push_tun_pipeline_packet_owned_finalized(batch, bytes);
-            Ok(1)
+    let fd = tun.as_raw_fd();
+    loop {
+        let mut data = spare_buf
+            .take()
+            .unwrap_or_else(|| endpoint.alloc_send_buffer(read_cap));
+        let mut eof = false;
+        let read_result = unsafe {
+            data.write_payload_uninit(read_cap, |dst| {
+                let mut header = [0_u8; 4];
+                let iov = [
+                    libc::iovec {
+                        iov_base: header.as_mut_ptr().cast::<libc::c_void>(),
+                        iov_len: header.len(),
+                    },
+                    libc::iovec {
+                        iov_base: dst.as_mut_ptr().cast::<libc::c_void>(),
+                        iov_len: dst.len(),
+                    },
+                ];
+                let read_len = libc::readv(fd, iov.as_ptr(), iov.len() as libc::c_int);
+                if read_len < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if read_len == 0 {
+                    eof = true;
+                    return Ok(0);
+                }
+                let read_len = read_len as usize;
+                if read_len <= header.len() {
+                    return Ok(0);
+                }
+                let af = u32::from_be_bytes(header);
+                if af != libc::AF_INET as u32 && af != libc::AF_INET6 as u32 {
+                    return Ok(0);
+                }
+                Ok(read_len - header.len())
+            })
+        };
+        match read_result {
+            Ok(0) => {
+                *spare_buf = Some(data);
+                if eof {
+                    return Ok(0);
+                }
+            }
+            Ok(_) => {
+                push_tun_pipeline_packet_owned_finalized(batch, data);
+                return Ok(1);
+            }
+            Err(error) => {
+                *spare_buf = Some(data);
+                return Err(error);
+            }
         }
-        Err(error) => Err(tun_error_to_io(error)),
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn push_tun_pipeline_packet_owned_finalized(batch: &mut TunPipelineBatch, bytes: Vec<u8>) {
+fn push_tun_pipeline_packet_owned_finalized(
+    batch: &mut TunPipelineBatch,
+    bytes: FipsEndpointData,
+) {
     if fips_unix_packet_debug_enabled() {
         eprintln!(
             "fips: TUN -> mesh {} bytes {}",
             bytes.len(),
-            describe_ip_packet(&bytes)
+            describe_ip_packet(bytes.as_slice())
         );
     }
-    batch.push(TunPipelinePacket::new(bytes));
-}
-
-#[cfg(target_os = "macos")]
-fn tun_error_to_io(error: boringtun::device::Error) -> io::Error {
-    match error {
-        boringtun::device::Error::IfaceRead(source) => source,
-        error => io::Error::other(error),
-    }
+    batch.push(TunPipelinePacket::from_data(bytes));
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

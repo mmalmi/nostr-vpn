@@ -45,10 +45,10 @@ impl ProbeFlow {
     pub(super) fn send_run(
         &self,
         mesh: &FipsPrivateMeshRuntime,
-        packet: Vec<u8>,
+        packet: FipsEndpointData,
     ) -> Result<FipsEndpointIdentitySendRun> {
         let key = self.seller.pubkey().serialize();
-        mesh.note_paid_route_outbound_packet(None, Some(&key), &packet)?;
+        mesh.note_paid_route_outbound_packet(None, Some(&key), packet.as_slice())?;
         Ok(FipsEndpointIdentitySendRun::new(
             None,
             Some(key),

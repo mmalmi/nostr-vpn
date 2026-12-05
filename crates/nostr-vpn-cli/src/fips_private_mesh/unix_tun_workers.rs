@@ -12,7 +12,10 @@ fn spawn_tun_send_worker(
         .spawn(move || {
             let tun_fd = BorrowedTunFd::new(tun.as_raw_fd());
             let wake_fd = wake_reader.as_raw_fd();
+            #[cfg(target_os = "linux")]
             let mut buf = vec![0_u8; tun.read_buffer_len()];
+            #[cfg(target_os = "macos")]
+            let mut spare_buf = None;
             let mut batch = Vec::with_capacity(FIPS_TUN_READ_BURST);
             let mut send_runs = Vec::new();
             let pipeline_profile_enabled = crate::pipeline_profile::enabled();
@@ -30,7 +33,12 @@ fn spawn_tun_send_worker(
                         let _t = crate::pipeline_profile::Timer::start(
                             crate::pipeline_profile::Stage::TunRead,
                         );
-                        tun.read_packets_into(&mut buf, &mut batch)
+                        #[cfg(target_os = "linux")]
+                        let res = tun.read_packets_into(&mut buf, mesh.endpoint(), &mut batch);
+                        #[cfg(target_os = "macos")]
+                        let res =
+                            tun.read_packets_into(&mut spare_buf, mesh.endpoint(), &mut batch);
+                        res
                     };
                     match read_result {
                         Ok(0) => {
@@ -163,7 +171,7 @@ fn send_mesh_packet_batch_blocking_or_log(
             if !tun_pipeline_packet_targets_fips_host(packet) {
                 return true;
             }
-            let bytes = std::mem::take(&mut packet.bytes);
+            let bytes = std::mem::take(&mut packet.bytes).into_vec();
             if let Err(error) = mesh.endpoint().blocking_send_ip_packet(bytes) {
                 eprintln!("fips-host: failed to enqueue outbound IPv6 packet: {error}");
             }
