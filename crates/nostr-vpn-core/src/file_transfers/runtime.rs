@@ -267,8 +267,7 @@ async fn run(
             continue;
         }
         let updated_peers = if let Some(updates) = roster.as_mut() {
-            (roster_notified || updates.has_changed()?)
-                .then(|| updates.borrow_and_update().clone())
+            (roster_notified || updates.has_changed()?).then(|| updates.borrow_and_update().clone())
         } else {
             let modified = fs::metadata(&config).and_then(|m| m.modified()).ok();
             if revision.is_none() || revision != modified {
@@ -542,7 +541,9 @@ async fn run(
         } else {
             FILE_TRANSFER_IDLE_CONFIG_TICK
         };
-        timer.as_mut().reset(tokio::time::Instant::now() + next_tick);
+        timer
+            .as_mut()
+            .reset(tokio::time::Instant::now() + next_tick);
         if !take_projection_request(&mut state_dirty, !snapshots.is_empty(), local_work) {
             continue;
         }

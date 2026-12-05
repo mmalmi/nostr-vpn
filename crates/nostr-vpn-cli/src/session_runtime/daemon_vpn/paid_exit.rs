@@ -361,14 +361,14 @@ pub(super) fn apply_paid_exit_session_opens(
                     (peer.connected
                         && matches!(peer.transport_type.as_deref(), Some("udp" | "tcp"))
                         && peer.pubkey_hex() == buyer_pubkey)
-                    .then(|| {
-                        peer.transport_addr
-                            .as_deref()?
-                            .parse::<std::net::SocketAddr>()
-                            .ok()
-                    })
-                    .flatten()
-                    .map(|address| address.ip())
+                        .then(|| {
+                            peer.transport_addr
+                                .as_deref()?
+                                .parse::<std::net::SocketAddr>()
+                                .ok()
+                        })
+                        .flatten()
+                        .map(|address| address.ip())
                 }),
                 seller_npub: seller_npub.clone(),
                 config: app.paid_exit.clone(),
@@ -586,8 +586,8 @@ pub(super) fn flush_fips_paid_route_usage(
     let store_path = paid_route_store_file_path(config_path);
     let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
     let idle_key = (store_stamp, app.paid_exit.enabled);
-    let has_active_accounting = runtime.has_pending_paid_route_usage()
-        || app.public_paid_exit_node_pubkey_hex().is_some();
+    let has_active_accounting =
+        runtime.has_pending_paid_route_usage() || app.public_paid_exit_node_pubkey_hex().is_some();
     if !has_active_accounting && *last_idle_store_stamp == Some(idle_key) {
         return Ok(PaidExitUsageFlush::default());
     }

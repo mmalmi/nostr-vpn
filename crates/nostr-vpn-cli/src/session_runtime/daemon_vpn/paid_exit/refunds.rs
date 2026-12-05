@@ -54,7 +54,8 @@ pub(in crate::session_runtime) struct PaidExitBuyerRefundRuntime {
     next_channel_index: usize,
     attempt_timeout: Duration,
     retry_interval: Duration,
-    last_empty_store_stamp: Option<Option<nostr_vpn_core::paid_route_store::PaidRouteStoreFileStamp>>,
+    last_empty_store_stamp:
+        Option<Option<nostr_vpn_core::paid_route_store::PaidRouteStoreFileStamp>>,
 }
 
 impl PaidExitBuyerRefundRuntime {
@@ -199,7 +200,8 @@ impl PaidExitBuyerRefundRuntime {
 
     fn start_next(&mut self, config_path: &Path) -> Result<()> {
         let store_path = paid_route_store_file_path(config_path);
-        let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
+        let store_stamp =
+            nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
         if self.last_empty_store_stamp == Some(store_stamp) {
             return Ok(());
         }

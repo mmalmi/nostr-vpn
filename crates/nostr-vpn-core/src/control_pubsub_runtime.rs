@@ -721,10 +721,7 @@ async fn publish_local_fips_advert(
         return MAINTENANCE_TICK_INTERVAL;
     };
     match pubsub
-        .publish(
-            event,
-            EventSource::fips_endpoint(endpoint.pubkey_hex()),
-        )
+        .publish(event, EventSource::fips_endpoint(endpoint.pubkey_hex()))
         .await
     {
         Ok(report) if report.accepted => {
@@ -764,9 +761,7 @@ fn fips_advert_refresh_delay(event: &Event) -> Duration {
 
 async fn publish_policy_maintenance(context: PublishContext<'_>, persist_store: bool) {
     let now = now_ms();
-    if persist_store
-        && let Err(error) = prune_control_events(context.events, now / 1_000).await
-    {
+    if persist_store && let Err(error) = prune_control_events(context.events, now / 1_000).await {
         tracing::warn!(%error, "failed to maintain control pubsub cache");
     }
     let policy_events = match context

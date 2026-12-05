@@ -1,10 +1,4 @@
-use std::{
-    collections::HashMap,
-    ffi::CStr,
-    io, mem,
-    net::Ipv4Addr,
-    thread,
-};
+use std::{collections::HashMap, ffi::CStr, io, mem, net::Ipv4Addr, thread};
 
 use tokio::sync::mpsc;
 
@@ -420,9 +414,7 @@ pub(crate) fn capture_linux_ipv4_default_routes_netlink()
     let mut routes = Vec::new();
     let mut buf = [0_u8; 16384];
     loop {
-        let read = unsafe {
-            libc::recv(fd, buf.as_mut_ptr().cast::<libc::c_void>(), buf.len(), 0)
-        };
+        let read = unsafe { libc::recv(fd, buf.as_mut_ptr().cast::<libc::c_void>(), buf.len(), 0) };
         if read < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -500,9 +492,7 @@ fn parse_ipv4_default_route_packet(
                 }
             }
             libc::RTM_NEWROUTE => {
-                if let Some(route) =
-                    parse_ipv4_default_route_rtmsg(payload, &mut resolve_ifname)?
-                {
+                if let Some(route) = parse_ipv4_default_route_rtmsg(payload, &mut resolve_ifname)? {
                     routes.push(route);
                 }
             }
@@ -715,13 +705,8 @@ mod tests {
             "enp41s0",
             None,
         );
-        let eth_carrier_drop = link_message(
-            libc::RTM_NEWLINK,
-            2,
-            libc::IFF_UP as u32,
-            "enp41s0",
-            None,
-        );
+        let eth_carrier_drop =
+            link_message(libc::RTM_NEWLINK, 2, libc::IFF_UP as u32, "enp41s0", None);
         assert!(deduper.has_meaningful_change(&eth_up));
         assert!(!deduper.has_meaningful_change(&eth_feature_change));
         assert!(deduper.has_meaningful_change(&eth_carrier_drop));
@@ -747,7 +732,11 @@ mod tests {
         );
         let mut other_table_attrs = Vec::new();
         append_attribute(&mut other_table_attrs, RTA_OIF_U16, &3_u32.to_ne_bytes());
-        append_attribute(&mut other_table_attrs, RTA_TABLE_U16, &100_u32.to_ne_bytes());
+        append_attribute(
+            &mut other_table_attrs,
+            RTA_TABLE_U16,
+            &100_u32.to_ne_bytes(),
+        );
         packet.extend_from_slice(&route_message(
             libc::RTM_NEWROUTE,
             libc::AF_INET as u8,
