@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.1.26 - 2026-12-05
+
+### Release notes
+
+- Updated FIPS (`0.4.131`), FIPS TCP (`0.2.65`), file transfer (`0.1.16`), and
+  Nostr Pubsub (`fips 0.7.2`) with pooled dataplane buffers, faster macOS utun
+  reads, and Rust 1.99 mobile build compatibility.
+- Boosted Linux Wi-Fi throughput and slashed idle CPU and memory use by caching
+  DNS-over-TLS configuration and skipping redundant peer-path refreshes on
+  established direct links.
+- Accelerated WireGuard exit tunnels and lowered battery drain with batched UDP
+  RX/TX, direct pooled mobile inbound delivery, adaptive idle timer pacing, and
+  a fast-path flow filter cache.
+- Reduced background CPU, wakeups, and memory across Android and iOS with
+  event-driven `kqueue`/`inotify` queue watchers, revision-gated mobile
+  paid-exit sync, bounded wallet worker threads, and `autoreleasepool` packet
+  writes on iOS.
+
 ## 4.1.25 - 2026-12-03
 
 ### Release notes
