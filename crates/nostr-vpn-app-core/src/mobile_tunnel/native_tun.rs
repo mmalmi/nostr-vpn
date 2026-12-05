@@ -74,8 +74,9 @@ impl NativeTunRuntime {
     fn start(
         fd: c_int,
         runtime: &tokio::runtime::Handle,
-        outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
-        inbound_rx: tokio_mpsc::Receiver<Vec<Vec<u8>>>,
+        endpoint: Option<Arc<FipsEndpoint>>,
+        outbound_tx: tokio_mpsc::Sender<Vec<FipsEndpointData>>,
+        inbound_rx: tokio_mpsc::Receiver<Vec<MobileInboundPacket>>,
         packet_capacity: usize,
         counters: Arc<MobileTunAtomicCounters>,
     ) -> Result<Self> {
@@ -87,7 +88,14 @@ impl NativeTunRuntime {
         let read_thread = std::thread::Builder::new()
             .name("nvpn-tun-read".to_string())
             .spawn(move || {
-                native_tun_read_loop(fd, outbound_tx, &read_stop, read_counters, packet_capacity)
+                native_tun_read_loop(
+                    fd,
+                    endpoint.as_deref(),
+                    outbound_tx,
+                    &read_stop,
+                    read_counters,
+                    packet_capacity,
+                )
             })
             .map_err(|error| anyhow!("failed to spawn native tun read thread: {error}"))?;
 
@@ -145,19 +153,20 @@ fn native_tun_packet_capacity(mtu: u16) -> usize {
 
 fn native_tun_read_loop(
     fd: c_int,
-    outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
+    endpoint: Option<&FipsEndpoint>,
+    outbound_tx: tokio_mpsc::Sender<Vec<FipsEndpointData>>,
     stop: &NativeTunStop,
     counters: Arc<MobileTunAtomicCounters>,
     packet_capacity: usize,
 ) {
     let _stop_on_exit = StopOnWorkerExit(stop);
     let mut packets = Vec::with_capacity(MOBILE_FIPS_SEND_BATCH);
-    let mut read_packet = Vec::<u8>::with_capacity(packet_capacity);
+    let mut spare_packet: Option<FipsEndpointData> = None;
     'read: loop {
         packets.clear();
         let mut batch_bytes = 0usize;
         while packets.len() < MOBILE_FIPS_SEND_BATCH {
-            match read_mobile_tun_packet(fd, &mut read_packet) {
+            match read_mobile_tun_packet(fd, endpoint, packet_capacity, &mut spare_packet) {
                 NativeTunRead::Packet(packet) => {
                     batch_bytes = batch_bytes.saturating_add(packet.len());
                     packets.push(packet);
@@ -202,7 +211,7 @@ fn native_tun_read_loop(
 
 fn native_tun_write_loop(
     fd: c_int,
-    mut inbound_rx: tokio_mpsc::Receiver<Vec<Vec<u8>>>,
+    mut inbound_rx: tokio_mpsc::Receiver<Vec<MobileInboundPacket>>,
     stop: &NativeTunStop,
     counters: Arc<MobileTunAtomicCounters>,
 ) {
@@ -245,7 +254,7 @@ fn write_native_tun_inbound_packet(
 }
 
 enum NativeTunRead {
-    Packet(Vec<u8>),
+    Packet(FipsEndpointData),
     WouldBlock,
     Stopped,
 }
@@ -256,23 +265,38 @@ enum NativeTunWrite {
     Stopped,
 }
 
-fn read_mobile_tun_packet(fd: c_int, packet: &mut Vec<u8>) -> NativeTunRead {
-    packet.clear();
+fn read_mobile_tun_packet(
+    fd: c_int,
+    endpoint: Option<&FipsEndpoint>,
+    packet_capacity: usize,
+    spare_packet: &mut Option<FipsEndpointData>,
+) -> NativeTunRead {
     loop {
-        let read = read_mobile_tun_payload(fd, packet);
-        if read > 0 {
-            let len = usize::try_from(read).unwrap_or(0);
-            let Some(packet_len) = mobile_tun_payload_len(len) else {
-                return NativeTunRead::Stopped;
-            };
-            unsafe {
-                packet.set_len(packet_len);
+        let mut data = spare_packet.take().unwrap_or_else(|| match endpoint {
+            Some(endpoint) => endpoint.alloc_send_buffer(packet_capacity),
+            None => FipsEndpointData::new(Vec::with_capacity(packet_capacity)),
+        });
+        let mut raw_read = 0isize;
+        let read_result = unsafe {
+            data.write_payload_uninit(packet_capacity, |dst| {
+                raw_read = libc::read(fd, dst.as_mut_ptr().cast::<libc::c_void>(), dst.len());
+                if raw_read > 0 {
+                    let len = usize::try_from(raw_read).unwrap_or(0);
+                    Ok(mobile_tun_payload_len(len).unwrap_or(0))
+                } else {
+                    Ok(0)
+                }
+            })
+        };
+        if raw_read > 0 {
+            if read_result.is_ok() && !data.is_empty() {
+                return NativeTunRead::Packet(data);
             }
-            let mut next_packet = Vec::with_capacity(packet.capacity());
-            std::mem::swap(packet, &mut next_packet);
-            return NativeTunRead::Packet(next_packet);
+            *spare_packet = Some(data);
+            return NativeTunRead::Stopped;
         }
-        if read == 0 {
+        *spare_packet = Some(data);
+        if raw_read == 0 {
             return NativeTunRead::Stopped;
         }
         let error = std::io::Error::last_os_error();
@@ -283,16 +307,6 @@ fn read_mobile_tun_packet(fd: c_int, packet: &mut Vec<u8>) -> NativeTunRead {
             return NativeTunRead::WouldBlock;
         }
         return NativeTunRead::Stopped;
-    }
-}
-
-fn read_mobile_tun_payload(fd: c_int, packet: &mut Vec<u8>) -> isize {
-    unsafe {
-        libc::read(
-            fd,
-            packet.as_mut_ptr().cast::<libc::c_void>(),
-            packet.capacity(),
-        )
     }
 }
 
@@ -439,7 +453,7 @@ mod native_tun_stop_tests {
         peer.shutdown(Shutdown::Write).unwrap();
         let (sender, _receiver) = tokio_mpsc::channel(1);
         let counters = Arc::new(MobileTunAtomicCounters::default());
-        native_tun_read_loop(tun.as_raw_fd(), sender, &stop, counters.clone(), 1280);
+        native_tun_read_loop(tun.as_raw_fd(), None, sender, &stop, counters.clone(), 1280);
         let totals = counters.snapshot();
         assert_eq!((totals.packets_read, totals.bytes_read, totals.packets_dropped), (1, 3, 1));
     }
@@ -456,6 +470,7 @@ mod native_tun_stop_tests {
         let mut workers = NativeTunRuntime::start(
             tun.into_raw_fd(),
             runtime.handle(),
+            None,
             outbound_tx,
             inbound_rx,
             1280,
@@ -472,8 +487,9 @@ mod native_tun_stop_tests {
                 .unwrap()
                 .unwrap()
         });
-        assert_eq!(batch, [b"out".to_vec()]);
-        inbound_tx.try_send(vec![b"in".to_vec()]).unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].as_slice(), b"out");
+        inbound_tx.try_send(vec![b"in".to_vec().into()]).unwrap();
         let mut reply = [0; 2];
         peer.read_exact(&mut reply).unwrap();
         assert_eq!(&reply, b"in");

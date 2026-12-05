@@ -108,7 +108,7 @@ async fn mobile_path_packet(
     nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(&mut packet);
     sender
         .outbound_tx
-        .send(vec![packet.clone()])
+        .send(vec![FipsEndpointData::new(packet.clone())])
         .await
         .expect("outbound packet");
     let batch = tokio::time::timeout(Duration::from_secs(5), receiver.inbound_rx.recv())

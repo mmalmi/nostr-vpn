@@ -414,7 +414,13 @@
         for _ in 0..50 {
             started
                 .outbound_tx
-                .send(packets.to_vec())
+                .send(
+                    packets
+                        .iter()
+                        .cloned()
+                        .map(FipsEndpointData::new)
+                        .collect(),
+                )
                 .await
                 .expect("send packet batch into mobile tunnel");
             for _ in 0..receive_limit {
@@ -501,7 +507,13 @@
                 let send = async {
                     started
                         .outbound_tx
-                        .send(packets.clone())
+                        .send(
+                            packets
+                                .iter()
+                                .cloned()
+                                .map(FipsEndpointData::new)
+                                .collect(),
+                        )
                         .await
                         .expect("queue outbound burst");
                 };
@@ -566,7 +578,7 @@
                         for bytes in batch {
                             if let Some(index) = remaining
                                 .iter()
-                                .position(|packet| packet.as_slice() == bytes)
+                                .position(|packet| packet.as_slice() == bytes.as_slice())
                             {
                                 remaining.swap_remove(index);
                                 if remaining.is_empty() {

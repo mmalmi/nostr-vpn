@@ -708,7 +708,10 @@
                         &mut secure_dns,
                         Some(dns_server),
                         None,
-                        vec![dns_packet, doh_packet],
+                        vec![
+                            FipsEndpointData::new(dns_packet),
+                            FipsEndpointData::new(doh_packet),
+                        ],
                     ),
                 )
                 .await

@@ -43,6 +43,8 @@ private let packetFlowReleaseCallback: NvpnPacketFlowReleaseCallback = { context
 final class PacketFlowBridge {
     private static let maximumPacketBytes = 65_535
     private static let maximumBatchPackets = 1_024
+    private static let ipv4Protocol = NSNumber(value: AF_INET)
+    private static let ipv6Protocol = NSNumber(value: AF_INET6)
 
     private weak var provider: PacketTunnelProvider?
     private let packetFlow: NEPacketTunnelFlow
@@ -201,17 +203,17 @@ final class PacketFlowBridge {
             guard let firstByte = data.first else {
                 return false
             }
-            let packetProtocol: Int32
+            let packetProtocol: NSNumber
             switch firstByte >> 4 {
             case 4:
-                packetProtocol = AF_INET
+                packetProtocol = Self.ipv4Protocol
             case 6:
-                packetProtocol = AF_INET6
+                packetProtocol = Self.ipv6Protocol
             default:
                 return false
             }
             packets.append(data)
-            protocols.append(NSNumber(value: packetProtocol))
+            protocols.append(packetProtocol)
         }
         return packetFlow.writePackets(packets, withProtocols: protocols)
     }

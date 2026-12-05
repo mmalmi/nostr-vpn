@@ -195,9 +195,10 @@ fn fips_endpoint_config_for_platform(
     platform: RuntimePlatform,
 ) -> FipsConfig {
     let mut config = FipsConfig::new();
-    if platform == RuntimePlatform::Ios {
-        // Supporting neighbors keep the phone reachable without using it for
-        // unrelated mesh transit. FIPS preserves routing with older neighbors.
+    if matches!(platform, RuntimePlatform::Ios | RuntimePlatform::Android) {
+        // Supporting neighbors keep phones reachable without using battery-
+        // powered mobile devices for unrelated mesh transit. FIPS preserves
+        // routing with older neighbors.
         config.node.leaf_only = true;
         // Receiver reports retain link and session health with less idle
         // reporting work on a phone.
@@ -723,6 +724,15 @@ mod endpoint_config_tests {
         assert!(configured_peer.addresses.iter().any(|address| {
             address.transport == "udp" && address.addr == "192.168.50.24:51820"
         }));
+        let android_config =
+            fips_endpoint_config_for_platform("nostr-vpn:test", &mobile, RuntimePlatform::Android);
+        assert_eq!(android_config.node.mmp.mode, fips_core::mmp::MmpMode::Lightweight);
+        assert_eq!(
+            android_config.node.session_mmp.mode,
+            fips_core::mmp::MmpMode::Lightweight
+        );
+        assert!(android_config.node.leaf_only);
+        assert!(android_config.node.discovery.lan.enabled);
     }
 
     #[test]

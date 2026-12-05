@@ -49,7 +49,7 @@
                 None,
                 Some(participant_key),
                 endpoint_node_addr,
-                vec![1],
+                FipsEndpointData::new(vec![1]),
             )
             .is_none()
         );
@@ -60,7 +60,7 @@
                 None,
                 Some(participant_key),
                 endpoint_node_addr,
-                vec![2],
+                FipsEndpointData::new(vec![2]),
             )
             .is_none()
         );
@@ -78,7 +78,13 @@
         assert!(run_participant_fallback.is_none());
         assert_eq!(*run_participant_key, Some(participant_key));
         assert_eq!(*run_identity, identity);
-        assert_eq!(*payloads, vec![vec![1], vec![2]]);
+        assert_eq!(
+            *payloads,
+            vec![
+                FipsEndpointData::new(vec![1]),
+                FipsEndpointData::new(vec![2]),
+            ]
+        );
 
         let previous = push_mobile_endpoint_send_run(
             &mut run,
@@ -86,10 +92,16 @@
             Some("other".to_string()),
             None,
             [9; 16],
-            vec![3],
+            FipsEndpointData::new(vec![3]),
         )
         .expect("peer change should flush previous run");
-        assert_eq!(previous.payloads, vec![vec![1], vec![2]]);
+        assert_eq!(
+            previous.payloads,
+            vec![
+                FipsEndpointData::new(vec![1]),
+                FipsEndpointData::new(vec![2]),
+            ]
+        );
         assert!(run.is_none());
     }
 

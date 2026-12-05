@@ -747,8 +747,8 @@ pub(crate) struct MobileTunnel {
     #[cfg_attr(target_os = "android", allow(dead_code))]
     secure_dns: Option<SecureDnsResolver>,
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    inbound_rx: Mutex<Option<tokio_mpsc::Receiver<Vec<Vec<u8>>>>>,
+    outbound_tx: tokio_mpsc::Sender<Vec<FipsEndpointData>>,
+    inbound_rx: Mutex<Option<tokio_mpsc::Receiver<Vec<MobileInboundPacket>>>>,
     tasks: Vec<JoinHandle<()>>,
     runtime_state_path: Option<PathBuf>,
     wg_upstream: Option<WgUpstreamRuntime>,

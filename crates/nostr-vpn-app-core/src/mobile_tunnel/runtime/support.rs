@@ -172,8 +172,8 @@ fn mobile_wg_inbound_source_allowed(
 
 async fn push_mobile_wg_inbound_batch(
     batch: Vec<Vec<u8>>,
-    packets: &mut Vec<Vec<u8>>,
-    inbound_tx: &tokio_mpsc::Sender<Vec<Vec<u8>>>,
+    packets: &mut Vec<MobileInboundPacket>,
+    inbound_tx: &tokio_mpsc::Sender<Vec<MobileInboundPacket>>,
     wg_addr: Option<Ipv4Addr>,
     mesh_addr: Option<Ipv4Addr>,
     exit_dns_nat: Option<&MobileExitDnsNat>,
@@ -193,7 +193,7 @@ async fn push_mobile_wg_inbound_batch(
         } else if let Some(exit_dns_nat) = exit_dns_nat {
             exit_dns_nat.rewrite_response(&mut packet);
         }
-        packets.push(packet);
+        packets.push(MobileInboundPacket::Owned(packet));
         if packets.len() == MOBILE_FIPS_RECV_BATCH
             && !flush_mobile_inbound_packets(inbound_tx, packets).await
         {
@@ -221,8 +221,8 @@ struct MobileTunnelStarted {
     tun_counters: Arc<MobileTunAtomicCounters>,
     secure_dns: Option<SecureDnsResolver>,
     #[cfg(any(test, target_os = "android", target_os = "ios"))]
-    outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    inbound_rx: tokio_mpsc::Receiver<Vec<Vec<u8>>>,
+    outbound_tx: tokio_mpsc::Sender<Vec<FipsEndpointData>>,
+    inbound_rx: tokio_mpsc::Receiver<Vec<MobileInboundPacket>>,
     tasks: Vec<JoinHandle<()>>,
     runtime_state_path: Option<PathBuf>,
     wg_upstream: Option<WgUpstreamRuntime>,

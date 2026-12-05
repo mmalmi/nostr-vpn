@@ -83,7 +83,7 @@ fn mobile_elapsed_at_least(now: u64, timestamp: u64, interval_secs: u64) -> bool
 
 async fn handle_mobile_endpoint_message_batch<I>(
     control: &MobileEndpointReceiveContext<'_>,
-    inbound_packets: &mut Vec<Vec<u8>>,
+    inbound_packets: &mut Vec<MobileInboundPacket>,
     messages: I,
 ) where
     I: IntoIterator<Item = FipsEndpointMessage>,
@@ -135,17 +135,17 @@ async fn handle_mobile_endpoint_message_batch<I>(
                 None => extra_rx.push((source_pubkey, message_len)),
             },
         }
-        let mut bytes = message.data.into_vec();
-        if let Some(reply) = local_address
-            .and_then(|addr| nostr_vpn_core::packet_checksums::ipv4_icmp_echo_reply(&bytes, addr))
-        {
+        let mut data = message.data;
+        if let Some(reply) = local_address.and_then(|addr| {
+            nostr_vpn_core::packet_checksums::ipv4_icmp_echo_reply(data.as_slice(), addr)
+        }) {
             if let Err(error) = control.endpoint.send_batch_to_peer(source_peer, vec![reply]).await {
                 tracing::warn!(?error, "mobile: failed to send ICMP echo reply");
             }
             continue;
         }
-        nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(&mut bytes);
-        inbound_packets.push(bytes);
+        nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(data.as_mut_slice());
+        inbound_packets.push(MobileInboundPacket::Fips(data));
     }
 
     note_mobile_peer_rx_batch(control.presence, first_rx, &extra_rx, MobilePeerRxKind::Data);
@@ -568,7 +568,7 @@ struct MobileEndpointSendRun {
     participant_key: Option<MobileParticipantPubkeyBytes>,
     endpoint_node_addr: [u8; 16],
     identity: PeerIdentity,
-    payloads: Vec<Vec<u8>>,
+    payloads: Vec<FipsEndpointData>,
 }
 
 impl MobileEndpointSendRun {
@@ -577,7 +577,7 @@ impl MobileEndpointSendRun {
         participant_key: Option<MobileParticipantPubkeyBytes>,
         endpoint_node_addr: [u8; 16],
         identity: PeerIdentity,
-        payload: Vec<u8>,
+        payload: FipsEndpointData,
     ) -> Self {
         Self {
             participant_fallback,
@@ -621,7 +621,7 @@ impl MobileSecureDnsDispatch {
         packet: Vec<u8>,
         app_config: Arc<RwLock<AppConfig>>,
         magic_dns_server: Ipv4Addr,
-        inbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
+        inbound_tx: tokio_mpsc::Sender<Vec<MobileInboundPacket>>,
     ) -> bool {
         while self.tasks.try_join_next().is_some() {}
         if self.tasks.len() >= MOBILE_SECURE_DNS_MAX_IN_FLIGHT {
@@ -638,7 +638,9 @@ impl MobileSecureDnsDispatch {
             )
             .await
             {
-                let _ = inbound_tx.send(vec![response]).await;
+                let _ = inbound_tx
+                    .send(vec![MobileInboundPacket::Owned(response)])
+                    .await;
             }
         });
         true
@@ -683,12 +685,12 @@ async fn dispatch_mobile_outbound_packets(
     wg_send_tx: Option<&tokio_mpsc::Sender<Vec<Vec<u8>>>>,
     wg_addr: Option<Ipv4Addr>,
     mesh_addr: Option<Ipv4Addr>,
-    inbound_tx_for_dns: &tokio_mpsc::Sender<Vec<Vec<u8>>>,
+    inbound_tx_for_dns: &tokio_mpsc::Sender<Vec<MobileInboundPacket>>,
     app_config_for_dns: &Arc<RwLock<AppConfig>>,
     secure_dns: &mut Option<MobileSecureDnsDispatch>,
     magic_dns_server: Option<Ipv4Addr>,
     exit_dns_nat: Option<&MobileExitDnsNat>,
-    packets: Vec<Vec<u8>>,
+    packets: Vec<FipsEndpointData>,
 ) -> bool {
     let mut pending_run = None;
     let mut pending_dns_responses = Vec::new();
@@ -709,7 +711,7 @@ async fn dispatch_mobile_outbound_packets(
             && exit_dns_nat.is_none()
             && parse_mobile_magic_dns_query(&packet, magic_dns_server).is_some()
             && secure_dns.try_spawn_response(
-                packet.clone(),
+                packet.as_slice().to_vec(),
                 Arc::clone(app_config_for_dns),
                 magic_dns_server,
                 inbound_tx_for_dns.clone(),
@@ -740,7 +742,7 @@ async fn dispatch_mobile_outbound_packets(
                     if !flush_mobile_wg_packets(wg_send_tx, &mut pending_wg_packets).await {
                         return false;
                     }
-                    pending_dns_responses.push(response);
+                    pending_dns_responses.push(MobileInboundPacket::Owned(response));
                     continue;
                 }
                 MobileDnsPacketAction::ForwardViaExit => {}
@@ -784,7 +786,7 @@ async fn dispatch_mobile_outbound_packets(
             return false;
         }
         if wg_send_tx.is_some() {
-            push_mobile_wg_packet(&mut pending_wg_packets, packet, wg_addr, mesh_addr);
+            push_mobile_wg_packet(&mut pending_wg_packets, packet.into_vec(), wg_addr, mesh_addr);
         }
     }
     if !flush_mobile_inbound_packets(inbound_tx_for_dns, &mut pending_dns_responses).await {
@@ -797,8 +799,8 @@ async fn dispatch_mobile_outbound_packets(
 }
 
 async fn flush_mobile_inbound_packets(
-    inbound_tx: &tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    packets: &mut Vec<Vec<u8>>,
+    inbound_tx: &tokio_mpsc::Sender<Vec<MobileInboundPacket>>,
+    packets: &mut Vec<MobileInboundPacket>,
 ) -> bool {
     if packets.is_empty() {
         return true;
@@ -828,7 +830,7 @@ fn push_mobile_endpoint_send_run(
     participant_fallback: Option<String>,
     participant_key: Option<MobileParticipantPubkeyBytes>,
     endpoint_node_addr: [u8; 16],
-    packet: Vec<u8>,
+    packet: FipsEndpointData,
 ) -> Option<MobileEndpointSendRun> {
     if let Some(current) = run.as_mut()
         && current.matches(
@@ -875,8 +877,7 @@ async fn send_mobile_endpoint_run(endpoint: &FipsEndpoint, run: MobileEndpointSe
         return true;
     }
     endpoint
-        .send_batch_to_peer(run.identity, run.payloads)
-        .await
+        .blocking_send_data_batch_to_peer(run.identity, run.payloads)
         .inspect_err(|error| {
             tracing::warn!(?error, packet_count, "mobile: failed to send FIPS endpoint data batch");
         })

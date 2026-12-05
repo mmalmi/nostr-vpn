@@ -17,9 +17,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, anyhow};
 use fips_endpoint::{
-    Config as FipsConfig, ConnectPolicy, FipsEndpoint, FipsEndpointMessage, FipsEndpointPeer,
-    NostrDiscoveryPolicy, PeerAddress, PeerConfig as FipsPeerConfig, PeerIdentity, RoutingMode,
-    TransportInstances, UdpConfig, WebSocketConfig,
+    Config as FipsConfig, ConnectPolicy, FipsEndpoint, FipsEndpointData, FipsEndpointMessage,
+    FipsEndpointPeer, NostrDiscoveryPolicy, PeerAddress, PeerConfig as FipsPeerConfig,
+    PeerIdentity, RoutingMode, TransportInstances, UdpConfig, WebSocketConfig,
 };
 use nostr_sdk::prelude::PublicKey;
 use nostr_vpn_core::config::{
@@ -67,6 +67,61 @@ use crate::wg_upstream_nat::{rewrite_ipv4_destination, rewrite_ipv4_source};
 use tokio::runtime::{Builder as RuntimeBuilder, Runtime};
 use tokio::sync::mpsc as tokio_mpsc;
 use tokio::task::JoinHandle;
+
+#[derive(Debug)]
+enum MobileInboundPacket {
+    Fips(FipsEndpointData),
+    Owned(Vec<u8>),
+}
+
+impl MobileInboundPacket {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            Self::Fips(data) => data.as_slice(),
+            Self::Owned(bytes) => bytes.as_slice(),
+        }
+    }
+
+    fn as_mut_slice(&mut self) -> &mut [u8] {
+        match self {
+            Self::Fips(data) => data.as_mut_slice(),
+            Self::Owned(bytes) => bytes.as_mut_slice(),
+        }
+    }
+}
+
+impl std::ops::Deref for MobileInboundPacket {
+    type Target = [u8];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl std::ops::DerefMut for MobileInboundPacket {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.as_mut_slice()
+    }
+}
+
+impl From<Vec<u8>> for MobileInboundPacket {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self::Owned(bytes)
+    }
+}
+
+impl From<FipsEndpointData> for MobileInboundPacket {
+    fn from(data: FipsEndpointData) -> Self {
+        Self::Fips(data)
+    }
+}
+
+#[cfg(test)]
+impl PartialEq<Vec<u8>> for MobileInboundPacket {
+    fn eq(&self, other: &Vec<u8>) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
 
 mod join_roster_watch;
 

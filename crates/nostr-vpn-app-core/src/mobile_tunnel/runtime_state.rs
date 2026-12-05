@@ -181,19 +181,24 @@ struct MobileRuntimeDiagnostics<'a> {
         Option<&'a nostr_vpn_core::wg_upstream::WgUpstreamHandshakeObserver>,
 }
 
-async fn persist_mobile_runtime_state(
+#[allow(clippy::too_many_arguments)]
+async fn persist_mobile_runtime_state_with_peers(
     path: &Path,
     endpoint: &FipsEndpoint,
+    cached_endpoint_peers: Option<Vec<FipsEndpointPeer>>,
     mesh: &MobileMesh,
     presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     config: &Arc<RwLock<MobileTunnelConfig>>,
     tun_counters: &MobileTunAtomicCounters,
     diagnostics: MobileRuntimeDiagnostics<'_>,
 ) -> Result<()> {
-    let endpoint_peers = endpoint
-        .peers()
-        .await
-        .context("mobile FIPS peer snapshot")?;
+    let endpoint_peers = match cached_endpoint_peers {
+        Some(peers) => peers,
+        None => endpoint
+            .peers()
+            .await
+            .context("mobile FIPS peer snapshot")?,
+    };
     let relay_statuses = match diagnostics.pubsub {
         Some(pubsub) => pubsub.relay_statuses().await,
         None => Vec::new(),
@@ -544,6 +549,7 @@ fn mobile_ping_participants(
         .collect()
 }
 
+#[cfg(test)]
 async fn mobile_ping_peers(
     endpoint: &FipsEndpoint,
     mesh: &MobileMesh,
@@ -551,6 +557,28 @@ async fn mobile_ping_peers(
     presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     network_id: &str,
     bootstrap_peers: &HashMap<String, Vec<FipsPeerAddressHint>>,
+) -> Result<usize> {
+    let mut cached_links = None;
+    mobile_ping_peers_with_cached_links(
+        endpoint,
+        mesh,
+        peer_identities,
+        presence,
+        network_id,
+        bootstrap_peers,
+        &mut cached_links,
+    )
+    .await
+}
+
+async fn mobile_ping_peers_with_cached_links(
+    endpoint: &FipsEndpoint,
+    mesh: &MobileMesh,
+    peer_identities: &Arc<RwLock<MobilePeerIdentityMap>>,
+    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
+    network_id: &str,
+    bootstrap_peers: &HashMap<String, Vec<FipsPeerAddressHint>>,
+    cached_links: &mut Option<Vec<FipsEndpointPeer>>,
 ) -> Result<usize> {
     let now = unix_timestamp();
     let peers = {
@@ -581,7 +609,10 @@ async fn mobile_ping_peers(
     }
     // Mobile disables permanent FIPS auto-reconnect. A datagram cannot re-arm
     // an exhausted path, so retry it at the existing offline discovery cadence.
-    let links = endpoint.peers().await?;
+    let links = match cached_links.as_ref() {
+        Some(links) => links,
+        None => cached_links.insert(endpoint.peers().await?),
+    };
     let refresh = {
         let identities = peer_identities
             .read()
