@@ -211,7 +211,9 @@ pub(super) fn macos_service_activation_commands(
         vec!["enable".to_string(), target.clone()],
         vec!["bootout".to_string(), target.clone()],
         vec!["bootstrap".to_string(), "system".to_string(), plist],
-        vec!["kickstart".to_string(), "-k".to_string(), target],
+        // `bootout` just removed any old job, so omit `-k` to avoid killing
+        // the newly bootstrapped `RunAtLoad` process and triggering a respawn.
+        vec!["kickstart".to_string(), target],
     ]
 }
 
@@ -251,7 +253,7 @@ fn macos_service_disable(label: &str) -> Result<()> {
 #[cfg(target_os = "macos")]
 fn macos_service_kickstart(label: &str) -> Result<()> {
     let target = format!("system/{label}");
-    run_launchctl_checked(&["kickstart", "-k", target.as_str()], "kickstart service")
+    run_launchctl_checked(&["kickstart", target.as_str()], "kickstart service")
 }
 
 #[cfg(target_os = "macos")]
@@ -268,18 +270,33 @@ fn macos_service_bootout(label: &str, ignore_missing: bool) -> Result<()> {
 pub(super) fn macos_service_print(label: &str) -> Result<String> {
     let target = format!("system/{label}");
     let output = run_launchctl_raw(&["print", target.as_str()], "print service")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(anyhow!(
+            "launchctl print service failed\nstdout: {}\nstderr: {}",
+            stdout.trim(),
+            stderr.trim()
+        ));
+    }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn macos_service_print_is_running(print_output: &str) -> bool {
-    // A KeepAlive daemon idling between (re)spawns reports `spawn scheduled` or
-    // `waiting`, not `running`; only `not running` means it is actually down.
+    // A KeepAlive daemon launching or idling between (re)spawns reports
+    // `xpcproxy`, `spawning`, `spawn scheduled`, or `waiting`, not `running`;
+    // only `not running` means it is actually down.
     print_output
         .lines()
         .map(str::trim)
         .filter_map(|line| line.strip_prefix("state = "))
-        .any(|state| matches!(state, "running" | "spawn scheduled" | "waiting"))
+        .any(|state| {
+            matches!(
+                state,
+                "running" | "xpcproxy" | "spawning" | "spawn scheduled" | "waiting"
+            )
+        })
 }
 
 #[cfg(target_os = "macos")]

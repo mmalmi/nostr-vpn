@@ -105,7 +105,11 @@ final class AuthorizationServicesPrivilegedCommandRunner: PrivilegedCommandRunne
                 let n = buf.withUnsafeMutableBufferPointer { bp -> Int in
                     read(fd, bp.baseAddress, bp.count)
                 }
-                if n <= 0 { break }
+                if n < 0 {
+                    if errno == EINTR { continue }
+                    break
+                }
+                if n == 0 { break }
                 stdout.append(buf, count: n)
             }
             fclose(pipeFile)

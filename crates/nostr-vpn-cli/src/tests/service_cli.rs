@@ -88,16 +88,20 @@ fn macos_service_disabled_parser_extracts_disabled_state() {
 
 #[test]
 fn macos_service_print_is_running_accepts_keepalive_states() {
-    for state in ["running", "spawn scheduled", "waiting"] {
+    for state in ["running", "xpcproxy", "spawning", "spawn scheduled", "waiting"] {
         let output = format!("system/to.nostrvpn.nvpn = {{\n\tstate = {state}\n}}\n");
         assert!(
             crate::macos_service::macos_service_print_is_running(&output),
             "expected running for state = {state}"
         );
     }
-    assert!(!crate::macos_service::macos_service_print_is_running(
-        "system/to.nostrvpn.nvpn = {\n\tstate = not running\n}\n"
-    ));
+    for state in ["not running", "exiting"] {
+        let output = format!("system/to.nostrvpn.nvpn = {{\n\tstate = {state}\n}}\n");
+        assert!(
+            !crate::macos_service::macos_service_print_is_running(&output),
+            "expected stopped for state = {state}"
+        );
+    }
 }
 
 #[test]
@@ -193,7 +197,6 @@ fn macos_service_activation_enables_before_bootstrap() {
             ],
             vec![
                 "kickstart".to_string(),
-                "-k".to_string(),
                 "system/to.nostrvpn.nvpn".to_string()
             ],
         ]
