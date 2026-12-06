@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented in this file.
 
-## 4.1.26 - 2026-12-05
+## 4.1.27 - 2026-12-06
 
 ### Release notes
 

@@ -255,6 +255,15 @@ cleanup() {
   fi
   remote Cleanup >"$PLATFORM_RESULT/windows-cleanup.log" 2>&1 \
     || cleanup_status=$?
+  if ((status == 0)) \
+    && [[ "${RELEASE_JOIN_ANDROID_MUTATED:-0}" -eq 1 \
+      && -n "${ANDROID_SERIAL_SELECTED:-}" \
+      && -x "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+      && "${ADB[0]:-}" == "${ADB_BIN:-adb}" ]]; then
+    python3 "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+      --adb "${ADB[0]}" --serial "$ANDROID_SERIAL_SELECTED" \
+      --include-ephemeral-my-network >/dev/null 2>&1 || true
+  fi
   release_join_android_stop || cleanup_status=1
   if [[ "$status" -ne 0 && -s "$PRIVATE_DIR/android-ui.xml" ]]; then
     cp "$PRIVATE_DIR/android-ui.xml" "$PLATFORM_RESULT/android-ui-failure.xml"

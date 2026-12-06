@@ -146,6 +146,15 @@ cleanup() {
     remote ReadDaemonLog >"$RESULT_DIR/daemon.log" 2>/dev/null || true
     remote Cleanup "$service_cleanup_armed" >/dev/null 2>&1 || status=1
   fi
+  if ((status == 0)) \
+    && [[ "${RELEASE_JOIN_ANDROID_MUTATED:-0}" -eq 1 \
+      && -n "${ANDROID_SERIAL_SELECTED:-}" \
+      && -x "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+      && "${ADB[0]:-}" == "${ADB_BIN:-adb}" ]]; then
+    python3 "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+      --adb "${ADB[0]}" --serial "$ANDROID_SERIAL_SELECTED" \
+      --include-ephemeral-my-network >/dev/null 2>&1 || true
+  fi
   if ! release_join_android_stop; then
     [[ "$status" -ne 0 ]] || status=1
   fi

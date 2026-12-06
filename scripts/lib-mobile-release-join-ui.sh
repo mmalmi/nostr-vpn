@@ -881,8 +881,8 @@ release_join_android_manual_submit() {
   release_join_android_enter description 'Manual join admin Device ID' "$admin"
   release_join_android_enter \
     description 'Manual join Network ID' "$network" visible-center
-  release_join_android_wait_query description 'Add network manually'
-  release_join_android_tap_center description 'Add network manually'
+  release_join_android_scroll_to description 'Add network manually' visible-center
+  release_join_android_tap_visible description 'Add network manually'
   local deadline=$((SECONDS + 3))
   while ((SECONDS < deadline)); do
     if ! release_join_android_query description 'Add network manually' center >/dev/null 2>&1; then

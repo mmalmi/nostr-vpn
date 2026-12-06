@@ -78,6 +78,7 @@ const harnessOnlyPaths = new Set([
   'scripts/lib-macos-release-app-ownership.sh',
   'scripts/linux-release-mobile-join-remote.sh',
   'scripts/mobile-android-smoke.sh',
+  'scripts/mobile-cleanup-test-networks.py',
   // Test orchestration only; each product's actual build scripts stay inputs.
   'scripts/mobile-test-kit.sh',
   'scripts/mobile_release_artifact_receipt.py',

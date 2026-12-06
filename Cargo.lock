@@ -3954,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-app-core"
-version = "4.1.26"
+version = "4.1.27"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3988,7 +3988,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-core"
-version = "4.1.26"
+version = "4.1.27"
 dependencies = [
  "android-native-keyring-store",
  "anyhow",
@@ -4041,7 +4041,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-sim"
-version = "4.1.26"
+version = "4.1.27"
 dependencies = [
  "anyhow",
  "hex",
@@ -4067,7 +4067,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-web"
-version = "4.1.26"
+version = "4.1.27"
 dependencies = [
  "anyhow",
  "axum",
@@ -4089,7 +4089,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-wintun"
-version = "4.1.26"
+version = "4.1.27"
 dependencies = [
  "anyhow",
  "sha2 0.10.9",
@@ -4185,7 +4185,7 @@ dependencies = [
 
 [[package]]
 name = "nvpn"
-version = "4.1.26"
+version = "4.1.27"
 dependencies = [
  "anyhow",
  "arc-swap",

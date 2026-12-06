@@ -394,7 +394,7 @@ pub(crate) fn capture_linux_ipv4_default_routes_netlink()
 
     let mut request = [0_u8; NETLINK_HEADER_LEN + ROUTE_MESSAGE_LEN];
     request[..4].copy_from_slice(&((NETLINK_HEADER_LEN + ROUTE_MESSAGE_LEN) as u32).to_ne_bytes());
-    request[4..6].copy_from_slice(&(libc::RTM_GETROUTE as u16).to_ne_bytes());
+    request[4..6].copy_from_slice(&libc::RTM_GETROUTE.to_ne_bytes());
     request[6..8].copy_from_slice(&(NLM_F_REQUEST_U16 | NLM_F_DUMP_U16).to_ne_bytes());
     request[8..12].copy_from_slice(&1_u32.to_ne_bytes());
     request[NETLINK_HEADER_LEN] = libc::AF_INET as u8;

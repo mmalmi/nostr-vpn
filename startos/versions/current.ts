@@ -1,7 +1,7 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const currentVersion = VersionInfo.of({
-  version: '4.1.26:0',
+  version: '4.1.27:0',
   releaseNotes: {
     en_US:
       'Restrict the control panel to the StartOS interface and require a password at the StartOS proxy.',

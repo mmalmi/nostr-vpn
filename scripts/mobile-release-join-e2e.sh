@@ -173,6 +173,15 @@ cleanup() {
         >/dev/null 2>&1 || cleanup_status=1
     fi
     package="${NVPN_DEFAULT_APP_ID:-fi.siriusbusiness.nvpn}"
+    if ((status == 0)) \
+      && [[ "${RELEASE_JOIN_ANDROID_MUTATED:-0}" -eq 1 \
+        && -n "${ANDROID_SERIAL_SELECTED:-}" \
+        && -x "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+        && "${ADB[0]:-}" == "${ADB_BIN:-adb}" ]]; then
+      python3 "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+        --adb "${ADB[0]}" --serial "$ANDROID_SERIAL_SELECTED" --package "$package" \
+        --include-ephemeral-my-network >/dev/null 2>&1 || true
+    fi
     "${ADB[@]}" shell am force-stop "$package" >/dev/null 2>&1 || cleanup_status=1
     [[ -z "$("${ADB[@]}" shell pidof "$package" 2>/dev/null | tr -d '\r')" ]] \
       || cleanup_status=1
