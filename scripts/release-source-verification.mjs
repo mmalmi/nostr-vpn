@@ -328,7 +328,8 @@ export function validateMacosRuntimeFipsProvenance({
   artifactReceipt, candidateRoot = defaultCandidateRoot, fipsRoot,
   expectedFipsGitSha, expectedFipsGitTree, expectedFipsVersion, runtimeVersion, cliSha256,
 }) {
-  exactCleanGitCheckout({ root: fipsRoot, env: process.env, label: 'macOS runtime FIPS',
+  const exactFipsRoot = realpathSync(fipsRoot)
+  exactCleanGitCheckout({ root: exactFipsRoot, env: process.env, label: 'macOS runtime FIPS',
     expectedCommit: expectedFipsGitSha, expectedTree: expectedFipsGitTree })
   const candidate = exactCleanGitCheckout({ root: candidateRoot, env: process.env,
     label: 'macOS runtime harness', allowLocalFipsSessionLock: true })
@@ -337,8 +338,10 @@ export function validateMacosRuntimeFipsProvenance({
     candidateCommit: candidate.commit, candidateTree: candidate.tree })
   // The shared registry resolver reads Cargo.lock from the artifact commit,
   // checks Cargo's package checksums and VCS metadata, and disables path patches.
+  const expectedFipsIdentityVersion = readFipsIdentityVersion(exactFipsRoot)
   const exactPackages = resolveWindowsCratesIoFipsPackagesFromCommit({ candidateRoot,
-    expectedAppGitSha: artifactReceipt.appGitSha, expectedFipsGitSha, expectedFipsVersion })
+    expectedAppGitSha: artifactReceipt.appGitSha, expectedFipsGitSha, expectedFipsVersion,
+    expectedFipsIdentityVersion })
   return { ...validateMacosRuntimeFipsVersion({ artifactReceipt, exactPackages,
     expectedFipsGitSha, expectedFipsGitTree, expectedFipsVersion, runtimeVersion, cliSha256 }),
     componentProof }
