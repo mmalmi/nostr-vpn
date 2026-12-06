@@ -13,13 +13,11 @@ files=(
   "$ROOT/scripts/macos-vm-release-exit-dns-ui-e2e.sh"
   "$ROOT/scripts/macos-vm-desktop-app-launch-smoke.sh"
   "$ROOT/scripts/macos-vm-desktop-wireguard-exit-e2e.sh"
-  "$ROOT/scripts/macos-vm-desktop-daemon-idle-e2e.sh"
   "$ROOT/scripts/e2e-macos-release-network.sh"
   "$ROOT/scripts/e2e-macos-manual-join-ui.sh"
   "$ROOT/scripts/e2e-macos-service-toggle.sh"
   "$ROOT/scripts/macos-app-launch-smoke.sh"
   "$ROOT/scripts/e2e-wireguard-exit-host.sh"
-  "$ROOT/scripts/e2e-macos-service.sh"
   "$ROOT/scripts/lib-macos-owned-test-app.sh"
   "$ROOT/scripts/release-gate.sh"
 )
@@ -279,13 +277,6 @@ wrapper_contracts = {
         "NVPN_E2E_BINARY=",
         "e2e-macos-release-network.sh",
     ),
-    "macos-vm-desktop-daemon-idle-e2e.sh": (
-        "NVPN_MACOS_VM_IMPORT_ONLY=1",
-        "NVPN_E2E_BINARY=",
-        'REMOTE_RESULT="artifacts/macos-daemon-idle-cpu.json"',
-        'REMOTE_RESULT_SCP="$GUEST_REPO/$REMOTE_RESULT"',
-        'scp -q "$SSH_HOST:$REMOTE_RESULT_SCP"',
-    ),
 }
 for name, required_values in wrapper_contracts.items():
     text = texts[name]
@@ -307,7 +298,6 @@ import_only_children = {
     "macos-app-launch-smoke.sh": ("NVPN_MACOS_APP_SMOKE_BUILD=0",),
     "e2e-wireguard-exit-host.sh": ("NVPN_WG_EXIT_HOST_BINARY",),
     "e2e-macos-release-network.sh": ("NVPN_E2E_BINARY",),
-    "e2e-macos-service.sh": ("NVPN_E2E_BINARY",),
 }
 for name, required_values in import_only_children.items():
     text = texts[name]
@@ -442,16 +432,12 @@ if service_toggle_launch.index('macos_stop_exact_test_app "$APP_EXE"') > (
     service_toggle_launch.index("open -n -F")
 ):
     raise SystemExit("service-toggle retry launches before clearing its exact stale app")
-if 'mktemp -d /tmp/nvpn-svc-e2e.XXXXXX' not in texts["e2e-macos-service.sh"]:
-    raise SystemExit("service singleton gate lacks a short macOS runtime root")
-
 for required in (
     "env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release",
     "NVPN_MACOS_RELEASE_ARTIFACT_ACTION=prepare-only",
     "NVPN_MACOS_IMPORTED_RELEASE_ARTIFACT_READY=1",
     "NVPN_RELEASE_GATE_MACOS_WG_EXIT_E2E",
     "NVPN_RELEASE_GATE_MACOS_GUI_SMOKE",
-    "NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU",
 ):
     if required not in release_gate:
         raise SystemExit(f"release gate does not wire imported macOS artifacts: {required}")

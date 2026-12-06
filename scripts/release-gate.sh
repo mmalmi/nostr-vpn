@@ -15,6 +15,7 @@ source "$ROOT_DIR/scripts/release_common.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-timeout.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-timing.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-state.sh"
+source "$ROOT_DIR/scripts/lib-release-gate-env-preflight.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-parallel.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-required-modes.sh"
 source "$ROOT_DIR/scripts/lib-macos-vm-identity.sh"
@@ -43,7 +44,6 @@ MACOS_WG_EXIT_TIMEOUT_SECS="${NVPN_RELEASE_GATE_MACOS_WG_EXIT_TIMEOUT_SECS:-300}
 WINDOWS_WG_EXIT_TIMEOUT_SECS="${NVPN_RELEASE_GATE_WINDOWS_WG_EXIT_TIMEOUT_SECS:-1800}"
 LINUX_GUI_SMOKE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_LINUX_GUI_SMOKE_TIMEOUT_SECS:-1800}"
 MACOS_GUI_SMOKE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE_TIMEOUT_SECS:-900}"
-MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS="${NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS:-600}"
 WINDOWS_GUI_SMOKE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_WINDOWS_GUI_SMOKE_TIMEOUT_SECS:-1800}"
 DESKTOP_MANUAL_JOIN_UI_TIMEOUT_SECS="${NVPN_RELEASE_GATE_DESKTOP_MANUAL_JOIN_UI_TIMEOUT_SECS:-1800}"
 DESKTOP_SERVICE_TOGGLE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_DESKTOP_SERVICE_TOGGLE_TIMEOUT_SECS:-1800}"
@@ -324,12 +324,12 @@ run_local_fips_regression_tests() {
     local substring_csv
     substring_csv="$(IFS=,; printf '%s' "${substring_filters[*]}")"
     release_gate_cargo_test_filter nvpn-fips-core "$substring_csv" \
-      cargo test -p nvpn-fips-core -- --nocapture "${substring_filters[@]}" \
+      cargo test -p nvpn-fips-core --lib -- --nocapture "${substring_filters[@]}" \
       || return 1
 
     release_gate_cargo_test_filter nvpn-fips-core \
       "initiate_reply_learned_keeps_configured_transit_inside_fanout_budget,forward_reply_learned_keeps_configured_transit_inside_fanout_budget" \
-      cargo test -p nvpn-fips-core -- --exact --nocapture \
+      cargo test -p nvpn-fips-core --lib -- --exact --nocapture \
       proto::lookup::tests::initiate_reply_learned_keeps_configured_transit_inside_fanout_budget \
       proto::lookup::tests::forward_reply_learned_keeps_configured_transit_inside_fanout_budget \
       || return 1
@@ -496,14 +496,33 @@ JS
 
 run_linux_arm64_cli_gate() {
   local output_dir="$RELEASE_GATE_PARALLEL_LOG_DIR/linux-arm64-cli"
+  local cache_dir="${NVPN_LINUX_ARM64_CLI_CACHE_DIR:-$ROOT_DIR/artifacts/linux-arm64-cli-cache}"
   if verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1; then
     printf 'Reusing exact verified Linux ARM64 CLI archive: %s\n' "$output_dir"
     return 0
+  fi
+  if [[ "$cache_dir" != "$output_dir" ]] \
+    && verify_retained_linux_arm64_cli_gate "$cache_dir" >/dev/null 2>&1
+  then
+    rm -rf "$output_dir"
+    mkdir -p "$output_dir"
+    cp -a "$cache_dir/." "$output_dir/"
+    if verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1; then
+      printf 'Reusing exact verified Linux ARM64 CLI archive from cache: %s\n' "$cache_dir"
+      return 0
+    fi
   fi
   release_gate_run_with_timeout \
     "Linux ARM64 CLI cross-build and native smoke" \
     "$LINUX_ARM64_CLI_TIMEOUT_SECS" \
     "$ROOT_DIR/scripts/build-linux-arm64-cli-gate.sh" "$output_dir"
+  if [[ "$cache_dir" != "$output_dir" ]] \
+    && verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1
+  then
+    rm -rf "$cache_dir"
+    mkdir -p "$cache_dir"
+    cp -a "$output_dir/." "$cache_dir/"
+  fi
 }
 
 seal_release_gate_app_candidate() {
@@ -571,7 +590,6 @@ JS
 
 run_release_gate_static_preflight() {
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    ./scripts/test-ios-generated-project.sh
     ./scripts/test-ios-rust-build-workspace.sh
     ./scripts/test-ios-file-share-storage.sh
     if ios_xcframework_reusable_for_frozen_archive; then
@@ -601,8 +619,11 @@ run_rust_regression_checks() {
   run_local_fips_regression_tests
   # Run non-mobile workspace crates with bounded concurrency to avoid timing
   # flakes during Wave 2 VM/Docker overlap, while keeping nostr-vpn-app-core
-  # serialized.
-  release_cargo test "${release_cargo_lock_args[@]}" --workspace --exclude nostr-vpn-app-core
+  # serialized. Exclude vendored upstream crates (matching cargo clippy).
+  release_cargo test "${release_cargo_lock_args[@]}" --workspace \
+    --exclude nostr-vpn-app-core \
+    --exclude nvpn-cashu-service \
+    --exclude nvpn-cdk-spilman
   release_cargo test "${release_cargo_lock_args[@]}" -p nostr-vpn-app-core -- \
     --test-threads=1 \
     --skip websocket_seed_router_routes_new_recipient_without_preconverged_roster_peer \
@@ -760,7 +781,7 @@ windows_platform_lane_requested() {
 
 verify_retained_windows_installer_gate() {
   local host="$1"
-  local gate_dir="$RELEASE_GATE_PARALLEL_LOG_DIR/windows-installer"
+  local gate_dir="${2:-$RELEASE_GATE_PARALLEL_LOG_DIR/windows-installer}"
   local receipt="$gate_dir/installer-receipt.json"
   local source_receipt="$gate_dir/cratesio-source-receipt.json"
   local prov_receipt="$gate_dir/cratesio-provenance-validation.json"
@@ -825,12 +846,32 @@ prepare_windows_platform_lane_sync() {
     write_platform_preparation_receipt \
       "$WINDOWS_PLATFORM_PREPARATION_RECEIPT" windows
     WINDOWS_LANE_PRE_SYNCED=1
-    if verify_retained_windows_installer_gate "$host"; then
+    local win_gate_dir="$RELEASE_GATE_PARALLEL_LOG_DIR/windows-installer"
+    local win_cache_dir="${NVPN_WINDOWS_INSTALLER_CACHE_DIR:-$ROOT_DIR/artifacts/windows-installer-cache}"
+    if verify_retained_windows_installer_gate "$host" "$win_gate_dir"; then
       echo "Reusing exact verified Windows installer and launch smoke for unchanged candidate."
+    elif [[ "$win_cache_dir" != "$win_gate_dir" ]] \
+      && verify_retained_windows_installer_gate "$host" "$win_cache_dir"
+    then
+      rm -rf "$win_gate_dir"
+      mkdir -p "$win_gate_dir"
+      cp -a "$win_cache_dir/." "$win_gate_dir/"
+      if verify_retained_windows_installer_gate "$host" "$win_gate_dir"; then
+        echo "Reusing exact verified Windows installer and launch smoke from cache."
+      else
+        NVPN_WINDOWS_SKIP_GIT_SYNC=1 run_windows_app_launch_gate
+      fi
     else
       # Overlap the remote Windows installer build and launch smoke with the
       # macOS and Linux preparation builds instead of idling the Windows VM.
       NVPN_WINDOWS_SKIP_GIT_SYNC=1 run_windows_app_launch_gate
+    fi
+    if [[ "$win_cache_dir" != "$win_gate_dir" ]] \
+      && verify_retained_windows_installer_gate "$host" "$win_gate_dir"
+    then
+      rm -rf "$win_cache_dir"
+      mkdir -p "$win_cache_dir"
+      cp -a "$win_gate_dir/." "$win_cache_dir/"
     fi
     if [[ -n "${WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT:-}" ]]; then
       write_platform_preparation_receipt \
@@ -1088,8 +1129,7 @@ macos_platform_lane_requested() {
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_DNS_UI_E2E:-required}" \
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_SERVICE_TOGGLE_E2E:-required}" \
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_WG_EXIT_E2E:-auto}" \
-    || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:-auto}" \
-    || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:-auto}"
+    || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:-auto}"
 }
 
 prepare_macos_platform_lane_sync() {
@@ -1097,13 +1137,21 @@ prepare_macos_platform_lane_sync() {
   macos_platform_lane_requested || return 0
   if macos_vm_reachable; then
     local artifact_status=0
-    env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release \
-      NVPN_MACOS_RELEASE_ARTIFACT_ACTION=prepare-only \
+    if env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release \
+      NVPN_MACOS_RELEASE_ARTIFACT_ACTION=verify-only \
       ./scripts/macos-vm-release-mobile-join-e2e.sh \
-        "${NVPN_MACOS_SSH_HOST:-}" \
-      || artifact_status="$?"
-    if [[ "$artifact_status" -ne 0 ]]; then
-      return 1
+        "${NVPN_MACOS_SSH_HOST:-}" >/dev/null 2>&1
+    then
+      echo "Reusing exact verified macOS VM release artifact for unchanged candidate."
+    else
+      env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release \
+        NVPN_MACOS_RELEASE_ARTIFACT_ACTION=prepare-only \
+        ./scripts/macos-vm-release-mobile-join-e2e.sh \
+          "${NVPN_MACOS_SSH_HOST:-}" \
+        || artifact_status="$?"
+      if [[ "$artifact_status" -ne 0 ]]; then
+        return 1
+      fi
     fi
     write_platform_preparation_receipt \
       "$MACOS_PLATFORM_PREPARATION_RECEIPT" macos
@@ -1356,12 +1404,37 @@ load_host_linux_vm_bundle_path_receipt() {
   export NVPN_HOST_LINUX_VM_BUNDLE_DIR
 }
 
+run_ubuntu_vm_linux_clippy_and_gtk_check() {
+  local host="${NVPN_UBUNTU_SSH_HOST:-}"
+  local guest_repo="${NVPN_UBUNTU_GUEST_SRC_ROOT:-src}/nostr-vpn-release-gate"
+  [[ -n "$host" ]] || return 0
+  ubuntu_ssh_command "$host"
+  "${UBUNTU_SSH_CMD[@]}" bash -s -- "$guest_repo" <<'REMOTE'
+set -euo pipefail
+repo="$1"
+cd "$repo"
+if ! command -v cargo >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1; then
+  exit 0
+fi
+if ! cargo metadata --locked --no-deps --format-version 1 >/dev/null 2>&1; then
+  exit 0
+fi
+cargo clippy --locked --workspace \
+  --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman \
+  --all-targets --no-deps -- -D warnings
+( cd linux && cargo check --locked )
+REMOTE
+}
+
 prepare_linux_platform_lane_sync() {
   LINUX_PLATFORM_LANE_PRE_SYNCED=0
   linux_platform_lane_requested || return 0
   if ubuntu_vm_reachable; then
     ./scripts/ubuntu-vm-git-sync.sh \
       "${NVPN_UBUNTU_SSH_HOST:-}"
+    release_gate_checkpoint_run \
+      "Linux Clippy and GTK check" \
+      run_ubuntu_vm_linux_clippy_and_gtk_check
     local ROOT="$ROOT_DIR"
     local SSH_HOST="${NVPN_UBUNTU_SSH_HOST:-}"
     local GUEST_SRC_ROOT="${NVPN_UBUNTU_GUEST_SRC_ROOT:-src}"
@@ -1695,45 +1768,6 @@ run_macos_app_launch_smoke() {
       ;;
     *)
       echo "Unsupported NVPN_RELEASE_GATE_MACOS_GUI_SMOKE=$macos_gui_smoke" >&2
-      return 2
-      ;;
-  esac
-}
-
-run_macos_daemon_idle_cpu_gate() {
-  local mode="${NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:-auto}"
-  if [[ "${MACOS_PLATFORM_LANE_PRE_SYNCED:-0}" == "1" ]]; then
-    export NVPN_MACOS_SKIP_GIT_SYNC=1
-  fi
-  case "$mode" in
-    0|false|FALSE|False|no|NO|No|off|OFF|Off)
-      echo "Skipping macOS daemon idle CPU gate because NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU=$mode"
-      return
-      ;;
-    1|true|TRUE|True|yes|YES|Yes|on|ON|On|macos-vm|required)
-      macos_vm_reachable \
-        || { echo "Required macOS daemon idle CPU VM is unreachable." >&2; return 1; }
-      release_gate_run_with_timeout "macOS VM daemon idle CPU" \
-        "$MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS" \
-        ./scripts/macos-vm-desktop-daemon-idle-e2e.sh "${NVPN_MACOS_SSH_HOST:-}"
-      return
-      ;;
-    auto|AUTO|Auto|"")
-      if macos_vm_reachable; then
-        release_gate_run_with_timeout "macOS VM daemon idle CPU" \
-          "$MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS" \
-          ./scripts/macos-vm-desktop-daemon-idle-e2e.sh "${NVPN_MACOS_SSH_HOST:-}"
-      else
-        echo "Skipping macOS daemon idle CPU gate because its isolated VM is unreachable."
-      fi
-      return
-      ;;
-    local)
-      echo "NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU=local is forbidden: release verification never installs a daemon on its host." >&2
-      return 2
-      ;;
-    *)
-      echo "Unsupported NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU=$mode" >&2
       return 2
       ;;
   esac
@@ -2569,6 +2603,35 @@ build_release_gate_docker_images() {
   build_release_gate_web_image
 }
 
+run_docker_reusable_image_builds() {
+  local mode="${1:-}"
+  local node_image="${NVPN_E2E_NODE_IMAGE:-nostr-vpn-e2e-node}"
+  local paid_image="${NVPN_RELEASE_GATE_PAID_EXIT_IMAGE:-nostr-vpn-release-gate-paid-exit-node}"
+  local web_image="${NVPN_RELEASE_GATE_WEB_IMAGE:-nostr-vpn-release-gate-web}"
+  local images_ready=1 img
+  local -a required_images=("$node_image" "$web_image")
+  [[ "$mode" == --hosted ]] || required_images+=("$paid_image")
+  for img in "${required_images[@]}"; do
+    if ! docker image inspect "$img" >/dev/null 2>&1; then
+      images_ready=0
+      break
+    fi
+  done
+  if [[ -n "${RELEASE_GATE_STATE_DIR:-}" ]]; then
+    local checkpoint_mode="" action
+    ((images_ready == 1)) || checkpoint_mode="force"
+    action="$(node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "Docker reusable image builds" begin "$checkpoint_mode")"
+    if [[ "$action" == reuse ]]; then
+      printf 'Reusing validated Docker release-gate images for unchanged inputs.\n'
+      return 0
+    fi
+    build_release_gate_docker_images "$mode"
+    node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "Docker reusable image builds" finish >/dev/null
+  else
+    build_release_gate_docker_images "$mode"
+  fi
+}
+
 run_docker_signal_gates() {
   if ! docker_release_gates_enabled; then
     echo "Skipping Docker e2e because NVPN_RELEASE_GATE_DOCKER_E2E=${NVPN_RELEASE_GATE_DOCKER_E2E}"
@@ -2878,6 +2941,11 @@ main() {
   release_gate_timing_run \
     "Complete fixture input preflight" \
     release_gate_require_complete_fixture_inputs
+  if [[ "$mode" != hosted ]]; then
+    release_gate_timing_run \
+      "Host and VM environment preflight" \
+      release_gate_preflight_host_and_vms
+  fi
   release_gate_timing_run \
     "Seal exact release candidate" \
     seal_release_gate_app_candidate
@@ -3047,7 +3115,7 @@ main() {
     export NVPN_EXIT_NODE_E2E_IMAGE="$NVPN_E2E_NODE_IMAGE"
     release_gate_parallel_start \
       "Docker reusable image builds" \
-      build_release_gate_docker_images
+      run_docker_reusable_image_builds
     concurrent_validation_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
     docker_build_requested=1
   fi

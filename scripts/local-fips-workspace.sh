@@ -540,6 +540,23 @@ nvpn_force_rebuild_local_fips_target() {
   [[ -n "${NVPN_FIPS_REPO_PATH:-}" ]] || return 0
   local key="NVPN_LOCAL_FIPS_CLEANED_${target//-/_}_${profile}"
   [[ -z "${!key:-}" ]] || return 0
+  local fips_head="" fips_tree="" fips_dirty="" stamp=""
+  if git -C "$NVPN_FIPS_REPO_PATH" rev-parse HEAD >/dev/null 2>&1; then
+    fips_head="$(git -C "$NVPN_FIPS_REPO_PATH" rev-parse HEAD)"
+    fips_tree="$(git -C "$NVPN_FIPS_REPO_PATH" rev-parse 'HEAD^{tree}')"
+    fips_dirty="$(git -C "$NVPN_FIPS_REPO_PATH" status --porcelain --untracked-files=all 2>/dev/null || true)"
+    if [[ -z "$fips_dirty" ]]; then
+      stamp="${fips_head}:${fips_tree}:${target}:${profile}"
+    fi
+  fi
+  local deps_dir="$root/target/$target/$profile/deps"
+  if [[ -n "$stamp" && -f "$marker" && -d "$deps_dir" ]] \
+    && [[ "$(cat "$marker" 2>/dev/null || true)" == "$stamp" ]] \
+    && [[ -n "$(find "$deps_dir" -maxdepth 1 -name 'libnvpn_fips_core-*.d' -newer "$marker" -print -quit 2>/dev/null)" ]]
+  then
+    printf -v "$key" 1
+    return 0
+  fi
   local -a profile_args=()
   [[ "$profile" != "release" ]] || profile_args+=(--release)
   (
@@ -548,6 +565,10 @@ nvpn_force_rebuild_local_fips_target() {
       --target "$target" "${profile_args[@]}"
   ) >/dev/null
   mkdir -p "$(dirname "$marker")"
-  touch "$marker"
+  if [[ -n "$stamp" ]]; then
+    printf '%s\n' "$stamp" >"$marker"
+  else
+    : >"$marker"
+  fi
   printf -v "$key" 1
 }

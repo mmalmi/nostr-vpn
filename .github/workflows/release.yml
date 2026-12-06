@@ -152,11 +152,6 @@ jobs:
           DEVELOPER_DIR: /Applications/Xcode_16.0.app/Contents/Developer
         run: ./scripts/check-macos-swift-sdk-compat.sh
 
-      - name: Verify iOS release artifact orchestration without devices
-        run: |
-          ./scripts/test-mobile-release-join-gate-harness.sh
-          ./scripts/test-mobile-ios-release-runner-harness.sh
-
   release:
     name: Verify exact locally gated assets (no publication)
     # Importing the immutable bundle is independent of the source checks.

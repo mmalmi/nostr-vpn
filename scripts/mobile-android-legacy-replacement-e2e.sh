@@ -195,7 +195,7 @@ build_retired_fixture_apks() {
       NVPN_ANDROID_PACKAGE="$package" \
         NVPN_ANDROID_LEGACY_FIXTURE_WITHOUT_NATIVE_LIBS=1 \
         NVPN_ANDROID_DEBUG_RELEASE_SIGNING=1 \
-        gradle :app:assembleDebug -x buildRustArm64
+        gradle --no-daemon :app:assembleDebug -x buildRustArm64
     )
     cp "$ROOT/android/app/build/outputs/apk/debug/app-debug.apk" \
       "$work_dir/$output_name"

@@ -95,9 +95,8 @@ mkdir -p "$TARGET_DIR"
 if [[ -n "$FIPS_REPO_PATH" ]]; then
   FIPS_PATCH_DIR="$WORK_DIR/.fips-patch"
   fips_head="$(git -C "$FIPS_REPO_PATH" rev-parse HEAD)"
-  git clone --no-hardlinks --quiet "$FIPS_REPO_PATH" "$FIPS_PATCH_DIR"
-  git -C "$FIPS_PATCH_DIR" checkout --detach --quiet "$fips_head"
-  git -C "$FIPS_PATCH_DIR" clean -ffd >/dev/null
+  mkdir -p "$FIPS_PATCH_DIR"
+  git -C "$FIPS_REPO_PATH" archive --format=tar "$fips_head" | tar -x -C "$FIPS_PATCH_DIR"
 
   if [[ -f "$FIPS_PATCH_DIR/crates/fips-endpoint/Cargo.toml" ]]; then
     DOCKER_ENV+=(-e NVPN_FIPS_ENDPOINT_PATCH_PATH=/home/rust/src/.fips-patch/crates/fips-endpoint)

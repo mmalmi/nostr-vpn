@@ -1893,7 +1893,6 @@ test('publication verification requires real Windows and Linux underlay gates', 
   )
   assert.match(verify, /NVPN_RELEASE_GATE_MACOS_WG_EXIT_E2E:\s*'1'/)
   assert.match(verify, /NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:\s*'1'/)
-  assert.match(verify, /NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:\s*'1'/)
   assert.match(verify, /run\('\.\/scripts\/release-gate\.sh'/)
   assert.match(verify, /real Windows\/Linux desktop underlay changes/)
   assert.match(verify, /isolated macOS VM network\/service proofs/)

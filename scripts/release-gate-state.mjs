@@ -125,10 +125,12 @@ export function checkpoint(dir, label, operation, mode = '') {
   // device lanes remain excluded.
   const allowed = [
     'Source quality',
+    'Linux Clippy and GTK check',
     'Host iOS static preflight',
     'Rust regression checks',
     'CLI e2e checks',
     'Android static checks',
+    'Docker reusable image builds',
     'Local FIPS websocket transit timing regression',
     'Local mobile QR join latency',
     'Local FIPS public transit',

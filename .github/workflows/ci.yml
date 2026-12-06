@@ -118,8 +118,8 @@ jobs:
       - name: Run workspace tests once
         run: |
           set -o pipefail
-          cargo test --locked --workspace --no-run --message-format=json > "$RUNNER_TEMP/nvpn-test-artifacts.jsonl"
-          cargo test --locked --workspace
+          cargo test --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --no-run --message-format=json > "$RUNNER_TEMP/nvpn-test-artifacts.jsonl"
+          cargo test --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman
 
       - name: Check cleanup journal ownership as root
         run: |

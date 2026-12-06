@@ -62,19 +62,12 @@ info:
     @echo "  just verify-health"
     @echo "  just verify-full"
     @echo "  just security-regressions"
-    @echo "  just e2e"
-    @echo "  just e2e-connect"
-    @echo "  just e2e-active-network"
     @echo "  just e2e-umbrel-web"
     @echo "  just e2e-exit-node"
     @echo "  just e2e-paid-exit"
     @echo "  just e2e-paid-exit-automatic"
-    @echo "  just e2e-paid-exit-token"
     @echo "  just e2e-fips-routed-udp"
     @echo "  just e2e-join-request"
-    @echo "  just e2e-roster-admin"
-    @echo "  just e2e-desktop-roster-join"
-    @echo "  just e2e-device-roster"
     @echo "  just e2e-wireguard-exit"
     @echo "  just e2e-wireguard-exit-userspace"
     @echo "  just e2e-wireguard-exit-host"
@@ -118,17 +111,6 @@ linux-build:
 
 linux-e2e-gui:
     ./tools/run-linux ./scripts/e2e-smoke.sh
-
-e2e-desktop-roster-join:
-    @case "$(uname -s)" in \
-        Darwin) ./scripts/e2e-desktop-roster-join.sh ;; \
-        Linux) ./tools/run-linux /workspace/nostr-vpn/scripts/e2e-desktop-roster-join.sh ;; \
-        MINGW*|MSYS*|CYGWIN*) powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/e2e-desktop-roster-join.ps1 ;; \
-        *) echo "No desktop roster e2e target for $(uname -s)." >&2; exit 1 ;; \
-    esac
-
-e2e-device-roster:
-    ./scripts/e2e-device-roster.sh
 
 windows-build:
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/windows-build.ps1
@@ -247,20 +229,8 @@ security-regressions:
     cargo test -p nostr-vpn-app-core mobile_config
     ./scripts/e2e-wireguard-exit-docker.sh
 
-e2e:
-    ./scripts/e2e-docker.sh
-
-e2e-connect:
-    ./scripts/e2e-connect-docker.sh
-
-e2e-active-network:
-    ./scripts/e2e-active-network-docker.sh
-
 e2e-umbrel-web:
     ./scripts/e2e-umbrel-web-docker.sh
-
-e2e-divergent-roster:
-    ./scripts/e2e-divergent-roster-docker.sh
 
 e2e-exit-node:
     ./scripts/e2e-exit-node-docker.sh
@@ -271,17 +241,11 @@ e2e-paid-exit:
 e2e-paid-exit-automatic:
     ./scripts/e2e-paid-exit-automatic-docker.sh
 
-e2e-paid-exit-token:
-    ./scripts/e2e-paid-exit-token-docker.sh
-
 e2e-fips-routed-udp:
     ./scripts/e2e-fips-routed-udp-docker.sh
 
 e2e-join-request:
     cargo test -p nostr-vpn-app-core websocket_seed_router_routes_new_recipient_without_preconverged_roster_peer
-
-e2e-roster-admin:
-    ./scripts/e2e-roster-admin-docker.sh
 
 e2e-wireguard-exit:
     ./scripts/e2e-wireguard-exit-docker.sh

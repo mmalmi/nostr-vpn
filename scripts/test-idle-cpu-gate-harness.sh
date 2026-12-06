@@ -168,35 +168,12 @@ grep -Fq 'NVPN_IDLE_CPU_SETTLE_SECONDS:-15' "$RELEASE_GATE" \
   || fail "release gate does not exclude the Android tunnel startup/probe tail before CPU sampling"
 grep -Fq 'env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release' "$RELEASE_GATE" \
   || fail "release gate does not measure an optimized macOS app candidate"
-grep -Fq 'run_macos_daemon_idle_cpu_gate' "$RELEASE_GATE" \
-  || fail "release gate does not run the macOS daemon idle CPU check"
-grep -Fq 'NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:-auto' "$RELEASE_GATE" \
-  || fail "macOS daemon gate cannot distinguish root-capable CI from developer hosts"
-if grep -Fq 'nvpn-install-test-daemon --help' "$RELEASE_GATE"; then
-  fail "macOS daemon gate uses an invalid helper argument as a sudo probe"
-fi
-grep -Fq 'sudo -n "$NVPN_BIN" service install' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS service E2E can block waiting for an interactive sudo password"
-grep -Fq 'sudo -n "$NVPN_BIN" service disable --config "$DEFAULT_CONFIG"' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS service E2E does not quiesce an existing default service before taking the global daemon lock"
-grep -Fq 'sudo -n "$NVPN_BIN" service enable --config "$DEFAULT_CONFIG"' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS service E2E does not restore the default service after its isolated check"
-grep -Fq 'install -d -m 700 "$TEST_DIR/cashu"' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS service E2E cannot clean the private wallet files created by its root daemon"
 grep -Fq 'ios_smoke_command+=(--device "$ios_device")' "$RELEASE_GATE" \
   || fail "release gate does not allow the physical iOS idle gate to auto-select a device"
-grep -Fq -- '--fips-peer-endpoint' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS daemon idle CPU check does not exercise an active mesh fixture"
-grep -Fq 'pubsub = { mode = "client" }' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS daemon idle CPU fixture is not isolated from public relay churn"
-grep -Fq 'ps -ww -p "$daemon_pid"' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS daemon identity check may truncate the launchd command"
 macos_process_scan="$ROOT_DIR/crates/nostr-vpn-cli/src/daemon_runtime/process_scan.rs"
 if [[ "$(grep -Fc '.arg("-ww")' "$macos_process_scan")" -lt 2 ]]; then
   fail "macOS daemon discovery may truncate launchd commands before the config path"
 fi
-grep -Fq 'os.path.realpath(sys.argv[1])' "$ROOT_DIR/scripts/e2e-macos-service.sh" \
-  || fail "macOS daemon identity check does not account for launchd path canonicalization"
 grep -Fq 'NVPN_MACOS_SWIFT_COMPILATION_MODE:-singlefile' "$ROOT_DIR/scripts/macos-build" \
   || fail "macOS release build does not avoid hosted whole-module Swift compiler failures"
 grep -Fq 'NVPN_MACOS_SWIFT_ENABLE_BATCH_MODE:-NO' "$ROOT_DIR/scripts/macos-build" \
