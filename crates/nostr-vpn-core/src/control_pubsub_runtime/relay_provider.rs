@@ -31,6 +31,11 @@ impl RelayProvider {
         let bus = if let Some(network) = host_network {
             let client = Client::builder()
                 .signer(nostr_sdk::Keys::generate())
+                .opts(
+                    nostr_sdk::ClientOptions::new()
+                        .automatic_authentication(false)
+                        .verify_subscriptions(true),
+                )
                 .websocket_transport(fips_core::host_network::NostrHostTransport(network))
                 .build();
             RelayEventBus::with_client(client, relays, RELAY_QUERY_TIMEOUT).await

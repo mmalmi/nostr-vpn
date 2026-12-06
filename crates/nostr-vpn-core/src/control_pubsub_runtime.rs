@@ -742,17 +742,17 @@ async fn publish_local_fips_advert(
 ) -> Duration {
     let event = match endpoint.local_nostr_discovery_advert_event().await {
         Ok(Some(event)) => event,
-        Ok(None) => return MAINTENANCE_TICK_INTERVAL,
+        Ok(None) => return next_fips_advert_retry_delay(retry_delay),
         Err(error) => {
             tracing::debug!(%error, "local FIPS advert is not ready for Nostr pubsub publication");
-            return MAINTENANCE_TICK_INTERVAL;
+            return next_fips_advert_retry_delay(retry_delay);
         }
     };
     let refresh_after = fips_advert_refresh_delay(&event);
     let event_id = event.id;
     let Ok(event) = VerifiedEvent::try_from(event) else {
         tracing::warn!(%event_id, "FIPS produced an invalid signed local advert");
-        return MAINTENANCE_TICK_INTERVAL;
+        return next_fips_advert_retry_delay(retry_delay);
     };
     match pubsub
         .publish(event, EventSource::fips_endpoint(endpoint.pubkey_hex()))
@@ -772,6 +772,10 @@ async fn publish_local_fips_advert(
             tracing::debug!(%error, %event_id, "local FIPS advert publication deferred");
         }
     }
+    next_fips_advert_retry_delay(retry_delay)
+}
+
+fn next_fips_advert_retry_delay(retry_delay: &mut Duration) -> Duration {
     let retry_after = *retry_delay;
     *retry_delay = retry_delay.saturating_mul(2).min(FIPS_ADVERT_RETRY_MAX);
     retry_after

@@ -259,8 +259,11 @@ fn fips_endpoint_config_for_platform(
     } else {
         NostrDiscoveryPolicy::ConfiguredOnly
     };
-    config.node.discovery.nostr.open_discovery_max_pending =
-        MOBILE_NOSTR_OPEN_DISCOVERY_MAX_PENDING;
+    config.node.discovery.nostr.open_discovery_max_pending = mobile_open_discovery_max_pending(
+        mobile,
+        include_non_roster_transit,
+        join_request_pending,
+    );
     config.node.discovery.nostr.failure_streak_threshold = MOBILE_NOSTR_FAILURE_STREAK_THRESHOLD;
     config.node.discovery.nostr.startup_sweep_max_age_secs = FIPS_NOSTR_STARTUP_SWEEP_MAX_AGE_SECS;
     config.node.discovery.nostr.share_local_candidates = mobile.share_local_candidates;
@@ -367,6 +370,44 @@ fn mobile_udp_transports(
 fn mobile_join_request_pending(mobile: &MobileTunnelConfig) -> bool {
     !mobile.pending_join_request_recipient.trim().is_empty()
         && mobile.pending_join_requested_at != 0
+}
+
+fn mobile_open_discovery_max_pending(
+    mobile: &MobileTunnelConfig,
+    include_non_roster_transit: bool,
+    join_request_pending: bool,
+) -> usize {
+    let non_roster_transit_seeds = if include_non_roster_transit {
+        mobile_non_roster_transit_seed_count(mobile)
+    } else {
+        0
+    };
+    let min_open_discovery = usize::from(
+        mobile.device_approval_pending
+            || mobile.local_identity_confirmation_pending
+            || join_request_pending,
+    );
+    MOBILE_NOSTR_OPEN_DISCOVERY_MAX_PENDING
+        .saturating_sub(non_roster_transit_seeds)
+        .max(min_open_discovery)
+}
+
+fn mobile_non_roster_transit_seed_count(mobile: &MobileTunnelConfig) -> usize {
+    let roster = mobile
+        .peers
+        .iter()
+        .map(|peer| peer.participant_pubkey.as_str())
+        .collect::<HashSet<_>>();
+    mobile
+        .bootstrap_peers
+        .iter()
+        .chain(mobile.peer_hints.iter())
+        .filter(|(participant, hints)| {
+            !hints.is_empty() && !roster.contains(participant.as_str())
+        })
+        .map(|(participant, _)| participant.as_str())
+        .collect::<HashSet<_>>()
+        .len()
 }
 
 fn mobile_includes_non_roster_transit(mobile: &MobileTunnelConfig) -> bool {
@@ -803,5 +844,22 @@ mod endpoint_config_tests {
         assert!(config.transports.webrtc.is_empty());
         assert!(!config.transports.websocket.is_empty());
         assert!(!config.transports.udp.is_empty());
+    }
+
+    #[test]
+    fn mobile_bootstrap_seeds_deduct_from_open_discovery_budget() {
+        let app = AppConfig::default();
+        let mobile = MobileTunnelConfig {
+            bootstrap_peers: mobile_bootstrap_peer_hints(&app),
+            connect_to_non_roster_fips_peers: true,
+            ..empty_config()
+        };
+        let config = fips_endpoint_config("nostr-vpn:test", &mobile);
+
+        assert_eq!(config.node.discovery.nostr.policy, NostrDiscoveryPolicy::Open);
+        assert_eq!(
+            config.node.discovery.nostr.open_discovery_max_pending, 0,
+            "configured bootstrap peers already fill mobile's leaf-only transit budget"
+        );
     }
 }
