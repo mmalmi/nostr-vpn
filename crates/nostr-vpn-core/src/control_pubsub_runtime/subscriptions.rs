@@ -305,6 +305,10 @@ struct FipsSubscriptionState {
 }
 
 impl FipsSubscriptionState {
+    fn is_attached(&self) -> bool {
+        self.subscription.is_some() && self.owner_subscription.is_some()
+    }
+
     async fn recv(&mut self) -> Option<QueryEvent> {
         tokio::select! {
             event = fips_notification(&mut self.subscription) => event,

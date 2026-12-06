@@ -43,6 +43,7 @@ const STORE_MAX_EVENTS: usize = 1_024;
 const COMMAND_CAPACITY: usize = 64;
 const MAX_PUBSUB_PEERS: usize = 64;
 const MAINTENANCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
+const MAINTENANCE_IDLE_TICK_INTERVAL: Duration = Duration::from_secs(10);
 const CONTROL_STORE_PERSIST_INTERVAL: Duration = Duration::from_secs(30);
 const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const OUTBOX_BATCH: usize = 8;
@@ -466,11 +467,11 @@ async fn run(
         #[cfg(feature = "updater")]
         update_events,
     } = state;
-    let mut maintenance_tick = tokio::time::interval(MAINTENANCE_TICK_INTERVAL);
-    maintenance_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let maintenance_tick = tokio::time::sleep(MAINTENANCE_TICK_INTERVAL);
+    tokio::pin!(maintenance_tick);
     let mut last_store_persist = tokio::time::Instant::now();
-    let mut outbox_tick = tokio::time::interval(OUTBOX_POLL_INTERVAL);
-    outbox_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut outbox_watcher = outbox_path.clone().map(OutboxWatcher::new);
+    let mut outbox_retry_pending = false;
     let advert_refresh = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(advert_refresh);
     let mut advert_retry_delay = FIPS_ADVERT_RETRY_INITIAL;
@@ -486,6 +487,20 @@ async fn run(
         &mut fips_subscription,
     )
     .await;
+    if let Some(path) = outbox_path.as_deref() {
+        outbox_retry_pending = publish_outbox_batch(
+            PublishContext {
+                endpoint: &endpoint,
+                pubsub: &pubsub,
+                events: &events,
+                pubsub_policy: &pubsub_policy,
+                #[cfg(feature = "updater")]
+                update_events: &update_events,
+            },
+            path,
+        )
+        .await;
+    }
 
     loop {
         tokio::select! {
@@ -524,22 +539,29 @@ async fn run(
                     }
                 }
             }
-            _ = outbox_tick.tick(), if outbox_path.is_some() => {
-                publish_outbox_batch(
-                    PublishContext {
-                        endpoint: &endpoint,
-                        pubsub: &pubsub,
-                        events: &events,
-                        pubsub_policy: &pubsub_policy,
-                        #[cfg(feature = "updater")]
-                        update_events: &update_events,
-                    },
-                    outbox_path.as_deref().expect("outbox path is present"),
-                )
-                .await;
+            () = wait_outbox_watcher(&mut outbox_watcher, outbox_retry_pending) => {
+                if let Some(path) = outbox_path.as_deref() {
+                    outbox_retry_pending = publish_outbox_batch(
+                        PublishContext {
+                            endpoint: &endpoint,
+                            pubsub: &pubsub,
+                            events: &events,
+                            pubsub_policy: &pubsub_policy,
+                            #[cfg(feature = "updater")]
+                            update_events: &update_events,
+                        },
+                        path,
+                    )
+                    .await;
+                }
             }
             delivery = fips_subscription.recv() => {
-                let Some(delivery) = delivery else { continue; };
+                let Some(delivery) = delivery else {
+                    maintenance_tick
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + MAINTENANCE_TICK_INTERVAL);
+                    continue;
+                };
                 process_fips_delivery(
                     &endpoint,
                     relay.as_ref().map(|provider| Arc::clone(&provider.bus)),
@@ -550,6 +572,8 @@ async fn run(
                     delivery,
                 )
                 .await;
+                #[cfg(feature = "paid-exit")]
+                sync_provider_profiles(&mut relay, &events).await;
             }
             notification = relay_notification(&mut relay) => {
                 let Some(delivery) = notification else { continue; };
@@ -563,12 +587,14 @@ async fn run(
                     delivery,
                 )
                 .await;
+                #[cfg(feature = "paid-exit")]
+                sync_provider_profiles(&mut relay, &events).await;
             }
             _ = &mut advert_refresh => {
                 let refresh_after = publish_local_fips_advert(&endpoint, &pubsub, &mut advert_retry_delay).await;
                 advert_refresh.as_mut().reset(tokio::time::Instant::now() + refresh_after);
             }
-            _ = maintenance_tick.tick() => {
+            _ = &mut maintenance_tick => {
                 #[cfg(feature = "paid-exit")]
                 sync_provider_profiles(&mut relay, &events).await;
                 let delivery = fips_pubsub.delivery_snapshot();
@@ -615,6 +641,14 @@ async fn run(
                 if persist_store {
                     last_store_persist = tokio::time::Instant::now();
                 }
+                let next_tick = if fips_subscription.is_attached() {
+                    MAINTENANCE_IDLE_TICK_INTERVAL
+                } else {
+                    MAINTENANCE_TICK_INTERVAL
+                };
+                maintenance_tick
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + next_tick);
             }
         }
     }
@@ -796,9 +830,18 @@ async fn publish_policy_maintenance(context: PublishContext<'_>, persist_store: 
     }
 }
 
-async fn publish_outbox_batch(context: PublishContext<'_>, outbox_path: &Path) {
-    for path in control_pubsub_outbox_event_paths(outbox_path) {
-        let event = match fs::read(&path)
+async fn wait_outbox_watcher(watcher: &mut Option<OutboxWatcher>, retry_pending: bool) {
+    match watcher.as_mut() {
+        Some(watcher) => watcher.wait(retry_pending).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn publish_outbox_batch(context: PublishContext<'_>, outbox_path: &Path) -> bool {
+    let paths = control_pubsub_outbox_event_paths(outbox_path);
+    let mut deferred = false;
+    for path in &paths {
+        let event = match fs::read(path)
             .with_context(|| format!("failed to read {}", path.display()))
             .and_then(|bytes| {
                 serde_json::from_slice::<Event>(&bytes)
@@ -807,28 +850,32 @@ async fn publish_outbox_batch(context: PublishContext<'_>, outbox_path: &Path) {
             Ok(event) => event,
             Err(error) => {
                 tracing::warn!(%error, "discarding invalid control pubsub outbox entry");
-                let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(path);
                 continue;
             }
         };
         if let Err(error) = validate_control_pubsub_event(&event) {
             tracing::warn!(%error, path = %path.display(), "discarding rejected control pubsub outbox entry");
-            let _ = fs::remove_file(&path);
+            let _ = fs::remove_file(path);
             continue;
         }
         match publish_local(context, event).await {
             Ok(true) => {
-                if let Err(error) = fs::remove_file(&path) {
+                if let Err(error) = fs::remove_file(path) {
                     tracing::warn!(%error, path = %path.display(), "failed to remove published control pubsub outbox entry");
                 }
             }
-            Ok(false) => break,
+            Ok(false) => {
+                deferred = true;
+                break;
+            }
             Err(error) => {
                 tracing::warn!(%error, path = %path.display(), "discarding rejected control pubsub outbox entry");
-                let _ = fs::remove_file(&path);
+                let _ = fs::remove_file(path);
             }
         }
     }
+    deferred || paths.len() >= OUTBOX_BATCH
 }
 
 async fn process_fips_delivery(
@@ -906,6 +953,12 @@ async fn observe_policy_event(policy: &Arc<Mutex<FipsPubsubPolicy>>, event: &Eve
 }
 
 async fn ingest_into_fips_discovery(endpoint: &FipsEndpoint, event: &Event) {
+    if !matches!(
+        u16::from(event.kind),
+        FIPS_PEER_ADVERT_KIND | RATING_FACT_KIND
+    ) {
+        return;
+    }
     match endpoint.ingest_nostr_discovery_event(event.clone()).await {
         Ok(true) => {}
         Ok(false) => {

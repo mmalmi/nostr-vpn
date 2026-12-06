@@ -85,6 +85,79 @@ fn control_pubsub_outbox_event_paths(directory: &Path) -> Vec<PathBuf> {
     paths
 }
 
+struct OutboxWatcher {
+    outbox_path: PathBuf,
+    watch: Option<crate::dir_watch::DirectoryWatch>,
+    watching_outbox: bool,
+}
+
+impl OutboxWatcher {
+    fn new(outbox_path: PathBuf) -> Self {
+        let mut watcher = Self {
+            outbox_path,
+            watch: None,
+            watching_outbox: false,
+        };
+        watcher.arm();
+        watcher
+    }
+
+    fn arm(&mut self) {
+        if !crate::dir_watch::DirectoryWatch::is_event_driven() {
+            return;
+        }
+        if let Ok(watch) =
+            crate::dir_watch::DirectoryWatch::watch_existing(self.outbox_path.clone())
+        {
+            self.watch = Some(watch);
+            self.watching_outbox = true;
+            return;
+        }
+        self.watching_outbox = false;
+        self.watch = self
+            .outbox_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .and_then(|parent| {
+                crate::dir_watch::DirectoryWatch::watch_existing(parent.to_path_buf()).ok()
+            });
+    }
+
+    async fn wait(&mut self, retry_pending: bool) {
+        if self.watch.is_none() {
+            self.arm();
+        }
+        match self.watch.as_mut() {
+            Some(watch) if retry_pending => {
+                let changed = tokio::select! {
+                    result = watch.changed() => Some(result),
+                    () = tokio::time::sleep(OUTBOX_POLL_INTERVAL) => None,
+                };
+                if let Some(Err(_)) = changed {
+                    self.watch = None;
+                    self.watching_outbox = false;
+                    self.arm();
+                } else if !self.watching_outbox && self.outbox_path.exists() {
+                    self.arm();
+                }
+            }
+            Some(watch) => {
+                if watch.changed().await.is_err() {
+                    self.watch = None;
+                    self.watching_outbox = false;
+                    self.arm();
+                } else if !self.watching_outbox && self.outbox_path.exists() {
+                    self.arm();
+                }
+            }
+            None => {
+                tokio::time::sleep(OUTBOX_POLL_INTERVAL).await;
+                self.arm();
+            }
+        }
+    }
+}
+
 #[cfg(any(feature = "paid-exit", test))]
 pub fn load_control_pubsub_events(config_path: &Path) -> Result<Vec<Event>> {
     #[cfg(feature = "updater")]

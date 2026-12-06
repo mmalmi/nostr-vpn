@@ -6,9 +6,10 @@ All notable changes to this project are documented in this file.
 
 ### Release notes
 
-- Updated FIPS (`0.4.131`), FIPS TCP (`0.2.65`), file transfer (`0.1.16`), and
-  Nostr Pubsub (`fips 0.7.2`) with pooled dataplane buffers, faster macOS utun
-  reads, and Rust 1.99 mobile build compatibility.
+- Updated FIPS (`0.4.133`), FIPS TCP (`0.2.67`), file transfer (`0.1.18`), and
+  Nostr Pubsub (`fips 0.7.4`) with pooled dataplane buffers, faster macOS utun
+  reads, cached WebRTC/DTLS state, on-demand AEAD worker scaling, fast-path idle
+  open-discovery and peer snapshots, and Rust 1.99 mobile build compatibility.
 - Boosted Linux Wi-Fi throughput and slashed idle CPU and memory use by caching
   DNS-over-TLS configuration and skipping redundant peer-path refreshes on
   established direct links.
