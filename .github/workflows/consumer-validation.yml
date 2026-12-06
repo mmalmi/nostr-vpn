@@ -2,8 +2,6 @@ name: Consumer validation
 
 on:
   workflow_dispatch:
-  push:
-    branches: ['codex/*-consumer']
 
 permissions:
   contents: read
