@@ -3965,7 +3965,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-app-core"
-version = "4.1.27"
+version = "4.1.28"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3995,7 +3995,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-core"
-version = "4.1.27"
+version = "4.1.28"
 dependencies = [
  "android-native-keyring-store",
  "anyhow",
@@ -4044,7 +4044,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-linux"
-version = "4.1.27"
+version = "4.1.28"
 dependencies = [
  "gio",
  "glib",
@@ -5844,9 +5844,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.150"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8014e44b4736ed0538adeecded0fce2a272f22dc9578a7eb6b2d9993c74cfb9"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

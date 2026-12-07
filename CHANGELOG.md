@@ -2,6 +2,20 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.1.28 - 2026-12-08
+
+### Release notes
+
+- Fixed a macOS post-install background service startup race so the system
+  service starts reliably right after installing or upgrading the app.
+- Allowed failed, cancelled, and declined iOS file transfers to stay dismissed
+  across app reloads without hiding future transfers.
+- Updated `serde_json` to `1.0.157` to resolve upstream JSON parsing security
+  advisories (`RUSTSEC-2026-0649`, `RUSTSEC-2026-0650`).
+- Made GitHub Releases an optional mirror in local release publication so
+  Hashtree remains the canonical release target, and hardened release pipeline
+  checks.
+
 ## 4.1.27 - 2026-12-06
 
 ### Release notes

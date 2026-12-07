@@ -88,7 +88,13 @@ fn macos_service_disabled_parser_extracts_disabled_state() {
 
 #[test]
 fn macos_service_print_is_running_accepts_keepalive_states() {
-    for state in ["running", "xpcproxy", "spawning", "spawn scheduled", "waiting"] {
+    for state in [
+        "running",
+        "xpcproxy",
+        "spawning",
+        "spawn scheduled",
+        "waiting",
+    ] {
         let output = format!("system/to.nostrvpn.nvpn = {{\n\tstate = {state}\n}}\n");
         assert!(
             crate::macos_service::macos_service_print_is_running(&output),
