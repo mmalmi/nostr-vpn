@@ -15,13 +15,22 @@ const tag = 'v4.1.5'
 const cid = 'nhash1acdefghjklmnpqrstuvwxyz023456789'
 const repository = 'example/nostr-vpn'
 
-function options() {
+function options(overrides = {}) {
   return {
     stageDir: '/private/release/stage',
     tag,
     cid,
     env: {},
+    ...overrides,
   }
+}
+
+function githubWorkflowOptions(overrides = {}) {
+  return options({
+    mirrorGithub: true,
+    withGithubWorkflow: true,
+    ...overrides,
+  })
 }
 
 function successfulGate(events, { failAt = 0 } = {}) {
@@ -226,10 +235,68 @@ function mutationNames(events) {
   return events.filter((event) => event.mutation).map((event) => event.name)
 }
 
-test('exact ref publication gates every external phase and waits for exact CI', () => {
+test('default ref publication pushes exact tag to htree without requiring GitHub or gh', () => {
   const fake = fakePublication()
   const validateGate = successfulGate(fake.events)
   const published = publishReleaseRefs(options(), {
+    runCommand: (command, args, commandOptions) => {
+      assert.notEqual(command, 'gh', 'default ref publication must not invoke gh')
+      if (command === 'git') {
+        assert.equal(args.includes('github'), false, 'default ref publication must not touch github remote')
+      }
+      return fake.runCommand(command, args, commandOptions)
+    },
+    sleep: () => {},
+    validateGate,
+  })
+
+  assert.deepEqual(published, {
+    cid,
+    commit,
+    githubMirrored: false,
+    repository: null,
+    runId: null,
+    status: 'passed',
+    tag,
+    tree,
+  })
+  assert.deepEqual(mutationNames(fake.events), ['htree-push'])
+  assert.deepEqual(
+    fake.events.filter((event) => event.name === 'gate')
+      .map((event) => event.requireTag),
+    [false, true],
+  )
+})
+
+test('optional --mirror-github pushes htree and github tags without requiring GitHub Actions', () => {
+  const fake = fakePublication()
+  const validateGate = successfulGate(fake.events)
+  const published = publishReleaseRefs(options({ mirrorGithub: true }), {
+    runCommand: (command, args, commandOptions) => {
+      assert.notEqual(command, 'gh', '--mirror-github without --with-github-workflow must not invoke gh')
+      return fake.runCommand(command, args, commandOptions)
+    },
+    sleep: () => {},
+    validateGate,
+  })
+
+  assert.deepEqual(published, {
+    cid,
+    commit,
+    githubMirrored: true,
+    repository,
+    runId: null,
+    status: 'passed',
+    tag,
+    tree,
+  })
+  assert.deepEqual(mutationNames(fake.events), ['htree-push', 'github-push'])
+})
+
+test('exact ref publication with --with-github-workflow gates every external phase and waits for exact CI', () => {
+  const fake = fakePublication()
+  const validateGate = successfulGate(fake.events)
+  const published = publishReleaseRefs(githubWorkflowOptions(), {
     runCommand: fake.runCommand,
     sleep: () => {},
     validateGate,
@@ -238,6 +305,7 @@ test('exact ref publication gates every external phase and waits for exact CI', 
   assert.deepEqual(published, {
     cid,
     commit,
+    githubMirrored: true,
     repository,
     runId: 415,
     status: 'passed',
@@ -245,8 +313,8 @@ test('exact ref publication gates every external phase and waits for exact CI', 
     tree,
   })
   assert.deepEqual(mutationNames(fake.events), [
-    'github-push',
     'htree-push',
+    'github-push',
     'workflow-dispatch',
   ])
   assert.deepEqual(
@@ -305,7 +373,7 @@ test('exact successful retry performs no external mutation or duplicate dispatch
     workflow: 'success',
   })
   const validateGate = successfulGate(fake.events)
-  publishReleaseRefs(options(), {
+  publishReleaseRefs(githubWorkflowOptions(), {
     runCommand: fake.runCommand,
     sleep: () => {},
     validateGate,
@@ -377,7 +445,7 @@ test('conflicting release tags on either remote stop before any mutation', () =>
   for (const key of ['githubTag', 'htreeTag']) {
     const fake = fakePublication({ [key]: previous })
     assert.throws(
-      () => publishReleaseRefs(options(), {
+      () => publishReleaseRefs(githubWorkflowOptions(), {
         runCommand: fake.runCommand,
         sleep: () => {},
         validateGate: successfulGate(fake.events),
@@ -393,7 +461,7 @@ test('different configured push URL stops before tag or external mutation', () =
   for (const remote of ['github', 'origin']) {
     const fake = fakePublication({ mismatchedPushUrl: remote })
     assert.throws(
-      () => publishReleaseRefs(options(), {
+      () => publishReleaseRefs(githubWorkflowOptions(), {
         runCommand: fake.runCommand,
         sleep: () => {},
         validateGate: successfulGate(fake.events),
@@ -412,7 +480,7 @@ test('multiple configured push URLs stop before external mutation', () => {
   for (const remote of ['github', 'origin']) {
     const fake = fakePublication({ multiplePushUrls: remote })
     assert.throws(
-      () => publishReleaseRefs(options(), {
+      () => publishReleaseRefs(githubWorkflowOptions(), {
         runCommand: fake.runCommand,
         sleep: () => {},
         validateGate: successfulGate(fake.events),
@@ -425,7 +493,7 @@ test('multiple configured push URLs stop before external mutation', () => {
 
 test('newer or divergent masters are preserved while only release tags publish', () => {
   const fake = fakePublication({ githubMaster: previous, htreeMaster: 'd'.repeat(40) })
-  publishReleaseRefs(options(), {
+  publishReleaseRefs(githubWorkflowOptions(), {
     runCommand: fake.runCommand,
     sleep: () => {},
     validateGate: successfulGate(fake.events),
@@ -446,7 +514,7 @@ test('tag conflicts arising during a gate replay stop the next push', () => {
   for (const key of ['githubTag', 'htreeTag']) {
     const fake = fakePublication()
     const gate = successfulGate(fake.events)
-    assert.throws(() => publishReleaseRefs(options(), {
+    assert.throws(() => publishReleaseRefs(githubWorkflowOptions(), {
       runCommand: fake.runCommand,
       sleep: () => {},
       validateGate: (gateOptions) => {
@@ -460,9 +528,9 @@ test('tag conflicts arising during a gate replay stop the next push', () => {
 })
 
 test('a rejected tag push stops publication without forcing or dispatching', () => {
-  for (const remote of ['github', 'origin']) {
+  for (const remote of ['origin', 'github']) {
     const fake = fakePublication()
-    assert.throws(() => publishReleaseRefs(options(), {
+    assert.throws(() => publishReleaseRefs(githubWorkflowOptions(), {
       runCommand: (command, args, commandOptions) => {
         if (command === 'git' && args[0] === 'push' && args.includes(remote)) {
           assert.deepEqual(args, ['push', '--no-follow-tags', remote, `${commit}:refs/tags/${tag}`])
@@ -473,21 +541,21 @@ test('a rejected tag push stops publication without forcing or dispatching', () 
       sleep: () => {},
       validateGate: successfulGate(fake.events),
     }), /tag already exists/i)
-    assert.deepEqual(mutationNames(fake.events), remote === 'github' ? [] : ['github-push'])
+    assert.deepEqual(mutationNames(fake.events), remote === 'origin' ? [] : ['htree-push'])
   }
 })
 
-test('gate failure after GitHub stops htree and workflow mutations', () => {
+test('gate failure after htree stops GitHub and workflow mutations', () => {
   const fake = fakePublication()
   assert.throws(
-    () => publishReleaseRefs(options(), {
+    () => publishReleaseRefs(githubWorkflowOptions(), {
       runCommand: fake.runCommand,
       sleep: () => {},
       validateGate: successfulGate(fake.events, { failAt: 3 }),
     }),
     /gate failure 3/,
   )
-  assert.deepEqual(mutationNames(fake.events), ['github-push'])
+  assert.deepEqual(mutationNames(fake.events), ['htree-push'])
 })
 
 test('different-CID workflow for exact tag and commit fails closed', () => {
@@ -499,7 +567,7 @@ test('different-CID workflow for exact tag and commit fails closed', () => {
     conflictingCid: 'nhash1acdefghjklmnpqrstuvwxyz023456780',
   })
   assert.throws(
-    () => publishReleaseRefs(options(), {
+    () => publishReleaseRefs(githubWorkflowOptions(), {
       runCommand: fake.runCommand,
       sleep: () => {},
       validateGate: successfulGate(fake.events),
@@ -517,7 +585,7 @@ test('workflow appearing after final gate is resumed without dispatch', () => {
     localTag: true,
     workflowAppearsOnList: 2,
   })
-  publishReleaseRefs(options(), {
+  publishReleaseRefs(githubWorkflowOptions(), {
     runCommand: fake.runCommand,
     sleep: () => {},
     validateGate: successfulGate(fake.events),
@@ -539,7 +607,7 @@ test('duplicate identical workflow runs are rejected', () => {
     duplicateExactRuns: true,
   })
   assert.throws(
-    () => publishReleaseRefs(options(), {
+    () => publishReleaseRefs(githubWorkflowOptions(), {
       runCommand: fake.runCommand,
       sleep: () => {},
       validateGate: successfulGate(fake.events),
@@ -559,7 +627,7 @@ test('tag loss before dispatch or after workflow resume fails closed on either r
         workflow,
         driftBeforeWorkflowList: remote,
       })
-      assert.throws(() => publishReleaseRefs(options(), {
+      assert.throws(() => publishReleaseRefs(githubWorkflowOptions(), {
         runCommand: fake.runCommand,
         sleep: () => {},
         validateGate: successfulGate(fake.events),
@@ -579,7 +647,7 @@ test('same exact workflow inputs with a different event head fail closed', () =>
     workflowHeadSha: previous,
   })
   assert.throws(
-    () => publishReleaseRefs(options(), {
+    () => publishReleaseRefs(githubWorkflowOptions(), {
       runCommand: fake.runCommand,
       sleep: () => {},
       validateGate: successfulGate(fake.events),

@@ -3620,3 +3620,17 @@ reuse_exact_preflight_package_receipts
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+test('draft promotion treats GitHub Releases as an optional mirror gated by --mirror-github', () => {
+  const source = readFileSync(
+    join(process.cwd(), 'scripts/local-release.mjs'),
+    'utf8',
+  )
+  const promoteStart = source.indexOf('if (options.promoteDraft) {\n    if (!commandExists')
+  const promoteEnd = source.indexOf('\n  const steps = [', promoteStart)
+  const promote = source.slice(promoteStart, promoteEnd)
+  assert.match(source, /mirrorGithub:\s*false/)
+  assert.match(promote, /if \(mirrorGithub\) \{\s*githubPreflight = preflightGithubRelease\(\{/)
+  assert.match(promote, /if \(mirrorGithub\) \{\s*channelTasks\.push\(\['GitHub', runPromotionWorker\('github'/)
+  assert.match(promote, /if \(mirrorGithub\) \{\s*const githubRelease = publishExactGithubRelease\(\{/)
+})

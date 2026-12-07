@@ -62,14 +62,20 @@ export function inspectReleaseTagRefs({
   tag,
   commit,
   requirePublished = false,
+  includeGithub = true,
   runCommand = spawnSync,
 }) {
   const reference = `refs/tags/${tag}`
   const refs = {}
-  for (const [remote, key] of [
-    ['github', 'githubTag'],
-    ['origin', 'htreeTag'],
-  ]) {
+  const targets = includeGithub
+    ? [
+      ['github', 'githubTag'],
+      ['origin', 'htreeTag'],
+    ]
+    : [
+      ['origin', 'htreeTag'],
+    ]
+  for (const [remote, key] of targets) {
     const result = runCommand(
       'git',
       ['ls-remote', '--exit-code', remote, reference],

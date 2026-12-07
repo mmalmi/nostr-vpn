@@ -130,6 +130,10 @@ Options:
                             publication
   --skip-umbrel             With --promote-draft, skip the required multi-arch
                             Umbrel image publication and public readback
+  --mirror-github           With --promote-draft, also mirror the exact staged
+                            release assets to GitHub Releases (optional mirror)
+  --skip-github             With --promote-draft, skip GitHub Releases mirror
+                            (default unless --mirror-github is set)
   --require-zapstore        With --promote-draft, require a signed APK, zsp,
                             signing configuration, successful publication,
                             and post-publish Zapstore verification
@@ -164,6 +168,8 @@ function parseArgs(argv) {
     skipCargoPublish: false,
     skipZapstore: false,
     skipUmbrel: false,
+    mirrorGithub: false,
+    skipGithub: false,
     requireZapstore: false,
     skipVerify: false,
     reuseGateReceipts: false,
@@ -215,6 +221,12 @@ function parseArgs(argv) {
         break
       case '--skip-umbrel':
         options.skipUmbrel = true
+        break
+      case '--mirror-github':
+        options.mirrorGithub = true
+        break
+      case '--skip-github':
+        options.skipGithub = true
         break
       case '--require-zapstore':
         options.requireZapstore = true
@@ -2534,6 +2546,9 @@ async function main() {
     androidReleaseAssetName(tag),
   )
   const allowPartial = options.allowPartial || envFlagEnabled(env.NVPN_RELEASE_ALLOW_PARTIAL)
+  const mirrorGithub =
+    (options.mirrorGithub || envFlagEnabled(env.NVPN_RELEASE_MIRROR_GITHUB))
+    && !options.skipGithub
   const finalPublication = options.publish && !options.draft
   const requireZapstore = zapstorePublicationRequired({
     cliRequired: options.requireZapstore || finalPublication,
@@ -2562,6 +2577,8 @@ async function main() {
       || options.skipCargoPublish
       || options.skipZapstore
       || options.skipUmbrel
+      || options.mirrorGithub
+      || options.skipGithub
       || options.requireZapstore
     )
   ) {
@@ -2593,6 +2610,8 @@ async function main() {
     if (options.skipCargoPublish) conflicts.push('--skip-cargo-publish')
     if (options.skipZapstore) conflicts.push('--skip-zapstore')
     if (options.skipUmbrel) conflicts.push('--skip-umbrel')
+    if (options.mirrorGithub) conflicts.push('--mirror-github')
+    if (options.skipGithub) conflicts.push('--skip-github')
     if (options.requireZapstore) conflicts.push('--require-zapstore')
     if (options.skipVerify) conflicts.push('--skip-verify')
     if (options.only) conflicts.push('--only')
@@ -2789,12 +2808,14 @@ async function main() {
         env: mutationEnv,
         dryRun: options.dryRun,
       })
-      githubPreflight = preflightGithubRelease({
-        repoRoot,
-        tag,
-        commit: stagedCommit,
-        dryRun: options.dryRun,
-      })
+      if (mirrorGithub) {
+        githubPreflight = preflightGithubRelease({
+          repoRoot,
+          tag,
+          commit: stagedCommit,
+          dryRun: options.dryRun,
+        })
+      }
       iosPublication = preflightIosPublication({
         repoRoot,
         stagedManifest,
@@ -2898,8 +2919,9 @@ async function main() {
       requireTag: true,
     })
     if (parallelPromote) {
-      const channelTasks = [
-        ['GitHub', runPromotionWorker('github', {
+      const channelTasks = []
+      if (mirrorGithub) {
+        channelTasks.push(['GitHub', runPromotionWorker('github', {
           dryRun: false,
           mutationEnv,
           repository: githubPreflight.repository,
@@ -2907,8 +2929,12 @@ async function main() {
           stagedCommit,
           stagedManifest,
           tag,
-        })],
-      ]
+        })])
+      } else {
+        console.log(
+          `Skipping optional GitHub release mirror for ${tag} (pass --mirror-github to mirror to GitHub Releases).`,
+        )
+      }
       if (!options.skipUmbrel) {
         channelTasks.push(['Umbrel', runPromotionWorker('umbrel', {
           dryRun: false,
@@ -2959,24 +2985,30 @@ async function main() {
         throw new Error(`Post-promotion publication failed:\n${failures.join('\n')}`)
       }
     } else {
-      const githubRelease = publishExactGithubRelease({
-        repoRoot,
-        stageDir,
-        manifest: stagedManifest,
-        tag,
-        commit: stagedCommit,
-        repository: githubPreflight.repository,
-        beforeMutation: () => replayCanonicalMutationGate({
+      if (mirrorGithub) {
+        const githubRelease = publishExactGithubRelease({
+          repoRoot,
           stageDir,
+          manifest: stagedManifest,
           tag,
-          env: mutationEnv,
-          requireTag: true,
-        }),
-        dryRun: options.dryRun,
-      })
-      console.log(
-        `${githubRelease.created ? 'Created and verified' : 'Verified existing'} exact GitHub release ${tag}.`,
-      )
+          commit: stagedCommit,
+          repository: githubPreflight.repository,
+          beforeMutation: () => replayCanonicalMutationGate({
+            stageDir,
+            tag,
+            env: mutationEnv,
+            requireTag: true,
+          }),
+          dryRun: options.dryRun,
+        })
+        console.log(
+          `${githubRelease.created ? 'Created and verified' : 'Verified existing'} exact GitHub release ${tag}.`,
+        )
+      } else {
+        console.log(
+          `Skipping optional GitHub release mirror for ${tag} (pass --mirror-github to mirror to GitHub Releases).`,
+        )
+      }
       if (!options.skipUmbrel) {
         const umbrel = publishVerifiedUmbrelRelease({
           beforeMutation: () => replayCanonicalMutationGate({
