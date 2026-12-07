@@ -61,6 +61,29 @@ import UniformTypeIdentifiers
     }
 
     static func main() async throws {
+        let suite = "nvpn.file-dismissals.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var dismissals = FileTransferDismissals(defaults: defaults)
+        func transfer(_ status: String) -> FileTransferPresentation {
+            FileTransferPresentation(id: status, peerNpub: "fixture-peer", peerName: "Fixture",
+                isSender: false, files: [], status: status, transferredBytes: 0, totalBytes: 0, error: nil)
+        }
+        let terminal = ["failed", "cancelled", "declined"].map(transfer)
+        let retained = ["queued", "preparing", "connecting", "transferring", "paused", "offered",
+                        "cancelling", "declining", "completed"].map(transfer)
+        let rows = terminal + retained
+        for row in rows { dismissals.dismiss(row) }
+        let reopened = FileTransferDismissals(defaults: UserDefaults(suiteName: suite)!)
+        for live in [rows, []] {
+            let visible = mergedFileTransfers(live: live, app: rows).filter { !reopened.contains($0) }
+            require(visible.map(\.id) == retained.map(\.id), "Dismissals did not survive reloading live/app state")
+        }
+        let restarted = FileTransferPresentation(id: "failed", peerNpub: "fixture-peer", peerName: "Fixture",
+            isSender: false, files: [], status: "offered", transferredBytes: 0, totalBytes: 0, error: nil)
+        require(!reopened.contains(restarted), "A dismissal hid a new offer with a reused ID")
+        print("iOS file dismissals: terminal rows persist; queued, active, incoming and saved files remain")
+
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }

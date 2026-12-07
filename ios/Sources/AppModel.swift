@@ -31,6 +31,7 @@ final class AppModel: ObservableObject {
     @Published var fileTransfersRequested = false
     @Published var highlightedFileTransfer: String?
     @Published var observedFileTransfers: [FileTransferPresentation] = []
+    @Published var fileTransferDismissals = FileTransferDismissals()
     @Published var filePreparationText = ""
     @Published var filePreparationProgress = 0.0
     @Published var fileNotificationsEnabled = false

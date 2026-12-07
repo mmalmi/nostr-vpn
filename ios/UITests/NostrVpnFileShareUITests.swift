@@ -5,6 +5,72 @@ import XCTest
 /// The host prepares an isolated recipient snapshot and verifies the durable
 /// command and copied bytes through USB after this real Files share-sheet flow.
 final class NostrVpnFileShareUITests: XCTestCase {
+    func testDismissFailedTransferSurvivesRelaunch() throws {
+        #if targetEnvironment(simulator)
+        guard let path = ProcessInfo.processInfo.environment["NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH"],
+              !path.isEmpty, !path.hasPrefix("$(") else {
+            throw XCTSkip("Requires an isolated simulator's transfer state path")
+        }
+        let stateURL = URL(fileURLWithPath: path)
+        let manager = FileManager.default
+        guard !manager.fileExists(atPath: path) else {
+            throw XCTSkip("Preserve existing transfer history; use a fresh simulator installation")
+        }
+        continueAfterFailure = false
+        let id = UUID().uuidString
+        let rows: [[String: Any]] = [
+            ["id": id, "peerNpub": "fixture", "peerName": "Test device", "isSender": true,
+             "files": [], "status": "failed", "transferredBytes": 0, "totalBytes": 0,
+             "error": "This device is not in an enabled private network"],
+            ["id": "incoming-\(id)", "peerNpub": "fixture", "peerName": "Test device", "isSender": false,
+             "files": [["name": "Incoming fixture.txt", "sizeBytes": 12]], "status": "offered",
+             "transferredBytes": 0, "totalBytes": 12],
+            ["id": "active-\(id)", "peerNpub": "fixture", "peerName": "Test device", "isSender": true,
+             "files": [["name": "Queued fixture.txt", "sizeBytes": 12]], "status": "queued",
+             "transferredBytes": 0, "totalBytes": 12],
+        ]
+        let snapshot = try JSONSerialization.data(withJSONObject: rows)
+        try manager.createDirectory(at: stateURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try snapshot.write(to: stateURL, options: .withoutOverwriting)
+        defer { try? manager.removeItem(at: stateURL) }
+        let app = XCUIApplication()
+        app.launchArguments = ["--nvpn-debug-add-network", "File dismissal check",
+            "--nvpn-debug-isolate-idle-network", "--nvpn-disconnect", "--nvpn-screenshot-tab", "devices",
+            "-vpnDesiredEnabled", "NO", "-vpnDisclosureAccepted", "YES"]
+        app.launch()
+        let dismiss = app.buttons["dismiss-file-transfer-\(id)"]
+        XCTAssertTrue(dismiss.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Could not transfer files"].exists)
+        screenshot("failed-transfer-before-dismissal")
+        dismiss.tap()
+        XCTAssertTrue(dismiss.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Incoming fixture.txt"].exists)
+        XCTAssertTrue(app.buttons["Decline"].isEnabled)
+        XCTAssertTrue(app.staticTexts["Queued fixture.txt"].exists)
+        XCTAssertTrue(app.buttons["Cancel"].isEnabled)
+        screenshot("failed-transfer-dismissed")
+
+        app.tabBars.buttons["Settings"].tap()
+        app.tabBars.buttons["Devices"].tap()
+        XCTAssertFalse(dismiss.exists)
+        app.terminate()
+        app.launchArguments = ["--nvpn-screenshot-tab", "devices", "-vpnDesiredEnabled", "NO",
+            "-vpnDisclosureAccepted", "YES"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Incoming fixture.txt"].waitForExistence(timeout: 10))
+        XCTAssertFalse(dismiss.exists)
+        XCTAssertFalse(app.staticTexts["Could not transfer files"].exists)
+        XCTAssertTrue(app.buttons["Decline"].isEnabled)
+        XCTAssertTrue(app.staticTexts["Queued fixture.txt"].exists)
+        XCTAssertTrue(app.buttons["Cancel"].isEnabled)
+        XCTAssertEqual(try Data(contentsOf: stateURL), snapshot, "Dismissal must preserve the transfer service's state")
+        screenshot("dismissal-persisted-after-relaunch")
+        app.terminate()
+        #else
+        throw XCTSkip("This persistence check uses an isolated simulator.")
+        #endif
+    }
+
     func testEnableFileNotifications() throws {
         #if targetEnvironment(simulator)
         let app = XCUIApplication()

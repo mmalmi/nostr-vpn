@@ -119,6 +119,11 @@
             isEnabled = "YES">
          </EnvironmentVariable>
          <EnvironmentVariable
+            key = "NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH"
+            value = "$(NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
             key = "NVPN_XCUITEST_LIFECYCLE_BACKGROUND_DWELL_SECS"
             value = "$(NVPN_XCUITEST_LIFECYCLE_BACKGROUND_DWELL_SECS)"
             isEnabled = "YES">
