@@ -75,7 +75,7 @@ nostr-pubsub = "=0.1.26"
 nostr-pubsub-fips = "=0.7.5"
 nostr-pubsub-relay = "0.1.17"
 nostr-pubsub-social-graph = "=0.3.5"
-nostr-social-graph = "=0.2.4"
+nostr-social-graph = "=0.2.6"
 nostr-social-memory = "0.2.1"
 nostr-identity = "0.4.0"
 nostr-vpn-core = { version = "=4.1.28", path = "crates/nostr-vpn-core", default-features = false }
