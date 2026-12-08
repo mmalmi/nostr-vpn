@@ -22,6 +22,17 @@ PLAN_ONLY=0
 PREFLIGHT_ONLY=0
 WAIT_TIME="${CARGO_PUBLISH_WAIT_SECS:-30}"
 FAILED_CRATES=()
+TEMP_PATHS=()
+
+cleanup_temp_paths() {
+    local path
+    for path in "${TEMP_PATHS[@]:-}"; do
+        if [[ -n "$path" && -e "$path" ]]; then
+            rm -rf "$path"
+        fi
+    done
+}
+trap cleanup_temp_paths EXIT
 
 for arg in "$@"; do
     case "$arg" in
@@ -243,6 +254,7 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["packageSha256"])
 ' "$PACKAGE_RECEIPT_DIR/${crate}.json"
     )"
     downloaded="$(mktemp "${TMPDIR:-/tmp}/nvpn-crate.XXXXXX")"
+    TEMP_PATHS+=("$downloaded")
     for _ in {1..20}; do
         if curl -fsSL \
             "https://static.crates.io/crates/${crate}/${crate}-${version}.crate" \
@@ -328,6 +340,7 @@ prepare_payment_dependencies() {
     fi
     metadata="$(cargo metadata --locked --no-deps --format-version 1)"
     tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-dependencies.XXXXXX")"
+    TEMP_PATHS+=("$tmp_dir")
     while IFS=$'\t' read -r crate version manifest; do
         crates+=("$crate")
         versions+=("$version")
@@ -453,6 +466,7 @@ publish_tier() {
     local crates=("$@")
     local log_dir
     log_dir="$(mktemp -d "${TMPDIR:-/tmp}/nostr-vpn-publish.XXXXXX")"
+    TEMP_PATHS+=("$log_dir")
     local pids=()
     local crate
 
