@@ -423,10 +423,9 @@ final class NostrVpnReleaseNetworkUITests: XCTestCase {
                     picker: "exit-dns-provider-picker",
                     option: "exit-dns-provider-custom"
                 )
-                replaceText(
-                    scrollToElement("exit-dns-custom-url"),
-                    with: spec.customUrl
-                )
+                let customUrlField = scrollToElement("exit-dns-custom-url")
+                replaceText(customUrlField, with: spec.customUrl)
+                try finishExitDnsTextEntry(customUrlField)
                 let bootstrapField = scrollToElement("exit-dns-custom-bootstrap-ips")
                 replaceText(bootstrapField, with: spec.bootstrapIps)
                 try finishExitDnsTextEntry(bootstrapField)

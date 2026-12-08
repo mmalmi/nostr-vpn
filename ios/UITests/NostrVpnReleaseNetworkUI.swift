@@ -263,18 +263,41 @@ extension NostrVpnReleaseNetworkUITests {
 
     func scrollToElement(_ identifier: String) -> XCUIElement {
         let target = element(identifier)
-        for _ in 0..<10 {
-            if target.isHittable {
+        let topGutter = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.25))
+        let bottomGutter = app.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.72))
+        for attempt in 0..<12 {
+            if target.exists && target.isHittable {
                 break
             }
             if target.exists, target.frame.midY < app.frame.midY {
-                app.swipeDown()
+                if attempt % 2 == 0 {
+                    topGutter.press(forDuration: 0.02, thenDragTo: bottomGutter)
+                } else {
+                    app.swipeDown()
+                }
             } else {
-                app.swipeUp()
+                if attempt % 2 == 0 {
+                    bottomGutter.press(forDuration: 0.02, thenDragTo: topGutter)
+                } else {
+                    app.swipeUp()
+                }
+            }
+        }
+        let exists = target.waitForExistence(timeout: 3)
+        if exists && !target.isHittable {
+            for _ in 0..<4 {
+                if target.isHittable {
+                    break
+                }
+                if target.frame.midY < app.frame.midY {
+                    topGutter.press(forDuration: 0.02, thenDragTo: bottomGutter)
+                } else {
+                    bottomGutter.press(forDuration: 0.02, thenDragTo: topGutter)
+                }
             }
         }
         XCTAssertTrue(
-            target.waitForExistence(timeout: 3) && target.isHittable,
+            exists && target.isHittable,
             "\(identifier) was unavailable"
         )
         return target
