@@ -1,10 +1,10 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const currentVersion = VersionInfo.of({
-  version: '4.1.28:0',
+  version: '4.1.28:1',
   releaseNotes: {
     en_US:
-      'Restrict the control panel to the StartOS interface and require a password at the StartOS proxy.',
+      'Add a UDP interface for direct FIPS peer connections. The control panel requires a password at the StartOS proxy.',
   },
   migrations: {
     up: async () => {},

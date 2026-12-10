@@ -17,6 +17,8 @@ const dict = {
   'Sign in as admin with this password.': 13,
   Password: 14,
   'Set a password to open the control panel.': 15,
+  'FIPS peer connections': 16,
+  'UDP port for direct VPN peer connections': 17,
 } as const
 
 export type I18nKey = keyof typeof dict

@@ -53,17 +53,47 @@ async function configure(t, stored) {
   return { effects, file, render }
 }
 
-test('fresh install withholds the panel and clears prior UI bindings', async (t) => {
+test('fresh install exports the peer port and clears prior UI bindings', async (t) => {
   const { effects, render } = await configure(t)
   assert.deepEqual(
     (await render()).map((d) => d.id),
     ['prepare-data', 'daemon'],
   )
-  assert.equal(effects.bind.mock.callCount(), 0)
-  assert.equal(effects.exportServiceInterface.mock.callCount(), 0)
-  for (const method of ['clearBindings', 'clearServiceInterfaces']) {
-    assert.deepEqual(effects[method].mock.calls[0].arguments, [{ except: [] }])
-  }
+  assert.deepEqual(
+    effects.bind.mock.calls.map((call) => call.arguments[0]),
+    [
+      {
+        id: 'fips-udp',
+        internalPort: 51820,
+        protocol: null,
+        preferredExternalPort: 51820,
+        transport: 'udp',
+        secure: { ssl: false },
+        addSsl: null,
+      },
+    ],
+  )
+  const peers = effects.exportServiceInterface.mock.calls.map(
+    (call) => call.arguments[0],
+  )
+  assert.deepEqual(
+    peers.map((peer) => peer.id),
+    ['fips-udp'],
+  )
+  assert.deepEqual(peers[0].addressInfo, {
+    hostId: 'fips-udp',
+    internalPort: 51820,
+    scheme: 'udp',
+    sslScheme: null,
+    suffix: '',
+    username: null,
+  })
+  assert.deepEqual(effects.clearBindings.mock.calls[0].arguments, [
+    { except: [{ id: 'fips-udp', internalPort: 51820 }] },
+  ])
+  assert.deepEqual(effects.clearServiceInterfaces.mock.calls[0].arguments, [
+    { except: ['fips-udp'] },
+  ])
 })
 
 test('community credential configures the authenticated StartOS route to the loopback panel', async (t) => {
@@ -72,8 +102,15 @@ test('community credential configures the authenticated StartOS route to the loo
     controlPanelPassword: password,
   })
   const daemons = await render()
-  const [binding] = effects.bind.mock.calls[0].arguments
-  const [ui] = effects.exportServiceInterface.mock.calls[0].arguments
+  const bindings = effects.bind.mock.calls.map((call) => call.arguments[0])
+  assert.deepEqual(bindings.map((binding) => binding.id).sort(), [
+    'fips-udp',
+    'ui-multi',
+  ])
+  const binding = bindings.find((item) => item.id === 'ui-multi')
+  const ui = effects.exportServiceInterface.mock.calls
+    .map((call) => call.arguments[0])
+    .find((item) => item.id === 'ui')
   assert.deepEqual(binding.addSsl.auth, {
     type: 'basic',
     realm: null,
