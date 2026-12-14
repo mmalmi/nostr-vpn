@@ -577,7 +577,11 @@ impl MobileTunnelConfig {
             peer_hints: mobile_static_peer_hints(app),
             bootstrap_peers: mobile_bootstrap_peer_hints(app),
             route_targets,
-            nostr_relays: effective_nostr_relays(&app.nostr.relays, &app.nostr.disabled_relays),
+            nostr_relays: if app.nostr.pubsub.forwarding() {
+                effective_nostr_relays(&app.nostr.relays, &app.nostr.disabled_relays)
+            } else {
+                Vec::new()
+            },
             websocket_seed_urls: app.fips_websocket_seed_urls.clone(),
             stun_servers: app.nat.stun_servers.clone(),
             share_local_candidates: app.lan_discovery_enabled,

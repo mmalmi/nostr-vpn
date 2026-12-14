@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(not(target_os = "macos"))]
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::config::{NostrPubsubConfig, NostrPubsubMode};
@@ -35,7 +35,7 @@ use nostr_sdk::prelude::Keys;
 use nostr_sdk::prelude::{Client, Event, EventId, Filter, Kind, PublicKey};
 use nostr_social_memory::rating_from_event;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 const STORE_VERSION: u8 = 1;
@@ -46,6 +46,7 @@ const MAINTENANCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
 const MAINTENANCE_IDLE_TICK_INTERVAL: Duration = Duration::from_secs(10);
 const CONTROL_STORE_PERSIST_INTERVAL: Duration = Duration::from_secs(30);
 const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const OUTBOX_IDLE_POLL_INTERVAL: Duration = Duration::from_secs(10);
 const OUTBOX_BATCH: usize = 8;
 const RELAY_REPLAY_LIMIT: usize = 32;
 const FIPS_REPLAY_LIMIT: usize = 32;

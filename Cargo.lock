@@ -2413,9 +2413,9 @@ dependencies = [
 
 [[package]]
 name = "hashtree-blossom"
-version = "0.3.6"
+version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d14f6ee52b0d82b6eda21d547a6b63f1cd7bb2e6cfcc9fd6690869e788109278"
+checksum = "7bcb3f8405eb07991197e7b14406f14bc8cc0da3c05fbfbd11bfe103a85cd62d"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -2435,9 +2435,9 @@ dependencies = [
 
 [[package]]
 name = "hashtree-config"
-version = "0.2.86"
+version = "0.2.88"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "98823c171947f0729e54af2c08d7bdb39cf95e123186ba54e181aad5c59abdf2"
+checksum = "44dffd18370a25036e6c016e83198aa93aa0324ac6904cb150a1201b35f8088b"
 dependencies = [
  "anyhow",
  "dirs",
@@ -2447,9 +2447,9 @@ dependencies = [
 
 [[package]]
 name = "hashtree-core"
-version = "0.3.6"
+version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd6ef1d5475c7632b980da21377de466ec1ad9663b28685de4ed9120ee2f6730"
+checksum = "875bf048a8933983c360a0e959ba61adb4758dac919b384b6cf518d1d7b6d3c4"
 dependencies = [
  "aes-gcm 0.11.1",
  "async-trait",
@@ -2468,9 +2468,9 @@ dependencies = [
 
 [[package]]
 name = "hashtree-resolver"
-version = "0.3.5"
+version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb6fb4d83b0bc90e6aabbdf9103ac5eb89abe85dc83ef5113480c671dd46d98b"
+checksum = "a97af6c113282bebdce8f4ff6c9c90e8ef615cffbddca1ac1f8765c6f0328afc"
 dependencies = [
  "async-trait",
  "hashtree-core",
@@ -2485,9 +2485,9 @@ dependencies = [
 
 [[package]]
 name = "hashtree-updater"
-version = "0.3.7"
+version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "260ba81d5ee7eb9f47881f7c4876c4b8452a227149d2ccc8ce124788b671248a"
+checksum = "d15803e0019b3fc2756307e630dec8f06f0c0ecf58ff4707e22451c4edeb72de"
 dependencies = [
  "async-trait",
  "flate2",

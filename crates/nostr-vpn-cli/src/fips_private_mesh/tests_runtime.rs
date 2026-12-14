@@ -37,8 +37,9 @@
             advertise_public_endpoint: public,
             nostr_discovery_enabled: nostr_discovery,
             advertise_on_nostr: true,
+            nostr_relays: vec!["wss://relay.example.org".to_string()],
             webrtc_enabled: false,
-            stun_servers: Vec::new(),
+            stun_servers: vec!["stun:stun.example.org:3478".to_string()],
             websocket: fips_endpoint::WebSocketConfig::default(),
             share_local_candidates,
         }

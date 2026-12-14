@@ -201,6 +201,14 @@ mod tests {
             effective_nostr_relays(&["  wss://relay.example  ".to_string()], &[]),
             vec!["wss://relay.example"]
         );
+        assert!(
+            effective_nostr_relays(
+                &["  wss://relay.example  ".to_string()],
+                &["wss://relay.example".to_string()],
+            )
+            .is_empty(),
+            "disabling every configured relay must yield an empty relay list"
+        );
     }
 
     #[test]

@@ -17,6 +17,11 @@ async fn bind_fips_private_mesh(
         advertise_public_endpoint: config.advertise_public_endpoint,
         nostr_discovery_enabled: config.nostr_discovery_enabled,
         advertise_on_nostr: config.advertise_on_nostr,
+        nostr_relays: if config.nostr_pubsub.forwarding() {
+            config.nostr_relays.clone()
+        } else {
+            Vec::new()
+        },
         webrtc_enabled: config.webrtc_enabled,
         stun_servers: config.stun_servers.clone(),
         websocket: config.websocket.clone(),
