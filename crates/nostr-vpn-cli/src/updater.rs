@@ -5,7 +5,7 @@ use std::process::Command;
 use anyhow::{Context, Result, anyhow};
 use nostr_vpn_core::updater::{
     ProductUpdateMode, ProductUpdateResult, ProductUpdateSource, check_product_update_with_config,
-    download_product_update_with_config,
+    download_product_update_with_config, is_haps_managed_install,
 };
 
 use super::{PRODUCT_VERSION, UpdateArgs, UpdateSource, default_config_path};
@@ -54,6 +54,16 @@ pub(crate) async fn run_update(args: UpdateArgs) -> Result<()> {
     } else {
         false
     };
+    if mode == UpdateMode::Cli
+        && !args.check
+        && !args.download_only
+        && args.path.is_none()
+        && is_haps_managed_install()
+    {
+        anyhow::bail!(
+            "This nvpn binary is managed by Haps; run `haps update nvpn` instead of self-updating in place."
+        );
+    }
     let config_path = default_config_path();
 
     let check =

@@ -15,15 +15,15 @@ use fips_core::config::{
 use fips_core::{Config as FipsConfig, FipsEndpoint};
 pub use hashtree_updater::{
     DownloadCallback, DownloadEvent, ProductUpdateMode, SECURE_SOURCE_NAME, UpdateAutoCheckPolicy,
-    UpdateEventCache, UpdateRef,
+    UpdateEventCache, UpdateRef, is_haps_managed_executable, is_haps_managed_install,
 };
 use hashtree_updater::{
     DownloadOptions, ProductAssetPolicy, SecurePubsubBlossomConfig, SecurePubsubBlossomSelection,
     UpdateAsset, UpdateManifest, build_secure_pubsub_blossom_updater, current_archive_target,
     dedupe_nonempty, download_product_selection, env_csv, preferred_app_asset_for_suffixes,
-    preferred_cli_asset_for_target, select_product_update,
-    selected_download_path as shared_selected_download_path, update_ref_from_override,
-    write_downloaded_asset,
+    preferred_cli_asset_for_target, select_product_update_unified,
+    select_product_update_with_fallback, selected_download_path as shared_selected_download_path,
+    update_ref_from_override, write_downloaded_asset,
 };
 use nostr_pubsub::NostrEventSubscriber;
 use nostr_pubsub_fips::{FipsPubsubClient, FipsPubsubClientOptions};
@@ -36,6 +36,10 @@ mod linux_assets;
 pub const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/mmalmi/nostr-vpn/releases/latest";
 pub const HTREE_MANIFEST_URL: &str = "https://upload.iris.to/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/releases%2Fnostr-vpn/latest/release.json";
+pub const HAPS_APP_UPDATE_REF: &str =
+    "haps://npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/nostr-vpn";
+pub const HAPS_CLI_UPDATE_REF: &str =
+    "haps://npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/nvpn";
 pub const HTREE_UPDATE_REF: &str = "htree://npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/releases%2Fnostr-vpn/latest";
 pub const LEGACY_HTREE_SOURCE_NAME: &str = "legacy-htree-url";
 pub const GITHUB_SOURCE_NAME: &str = "github";
@@ -353,7 +357,7 @@ async fn secure_selection(
     mode: ProductUpdateMode,
     config_path: Option<&Path>,
 ) -> Result<SecurePubsubBlossomSelection> {
-    let reference = configured_update_ref()?;
+    let explicit_override = explicit_update_override()?;
     let app = match config_path {
         Some(path) if path.exists() => AppConfig::load(path)?,
         _ => AppConfig::default(),
@@ -377,15 +381,31 @@ async fn secure_selection(
     )
     .await
     .context("timed out starting update pubsub")??;
-    let selection = secure_selection_with_pubsub_timeout(
-        current_version,
-        mode,
-        Arc::new(client.fresh_subscriber()),
-        reference,
-        config_path,
-        manifest_timeout,
-    )
-    .await;
+    let selection = match explicit_override {
+        Some(reference) => {
+            secure_selection_with_pubsub_timeout(
+                current_version,
+                mode,
+                Arc::new(client.fresh_subscriber()),
+                reference,
+                config_path,
+                manifest_timeout,
+            )
+            .await
+        }
+        None => {
+            secure_selection_with_pubsub_fallback(
+                current_version,
+                mode,
+                Arc::new(client.fresh_subscriber()),
+                default_haps_update_ref(mode)?,
+                UpdateRef::parse(HTREE_UPDATE_REF)?,
+                config_path,
+                manifest_timeout,
+            )
+            .await
+        }
+    };
     client.shutdown_shared().await;
     endpoint
         .shutdown()
@@ -401,19 +421,45 @@ pub async fn check_product_update_with_pubsub(
     mode: ProductUpdateMode,
     provider: Arc<dyn NostrEventSubscriber>,
 ) -> Result<ProductUpdateResult> {
-    let selection = secure_selection_with_pubsub(
-        current_version,
-        mode,
-        provider,
-        configured_update_ref()?,
-        None,
-    )
-    .await?;
+    let selection = match explicit_update_override()? {
+        Some(reference) => {
+            secure_selection_with_pubsub(current_version, mode, provider, reference, None).await?
+        }
+        None => {
+            secure_selection_with_pubsub_fallback(
+                current_version,
+                mode,
+                provider,
+                default_haps_update_ref(mode)?,
+                UpdateRef::parse(HTREE_UPDATE_REF)?,
+                None,
+                Duration::from_secs(8),
+            )
+            .await?
+        }
+    };
     Ok(result_from_selection(
         current_version,
         &UpdateSelection::Secure(Box::new(selection)),
         None,
     ))
+}
+
+fn default_haps_update_ref(mode: ProductUpdateMode) -> Result<UpdateRef> {
+    UpdateRef::parse(match mode {
+        ProductUpdateMode::App => HAPS_APP_UPDATE_REF,
+        ProductUpdateMode::Cli => HAPS_CLI_UPDATE_REF,
+    })
+    .context("invalid Haps update ref")
+}
+
+fn explicit_update_override() -> Result<Option<UpdateRef>> {
+    std::env::var("NVPN_UPDATE_HTREE_REF")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(|raw| UpdateRef::parse(&raw).context("invalid update hashtree ref"))
+        .transpose()
 }
 
 async fn secure_selection_with_pubsub(
@@ -468,7 +514,7 @@ async fn secure_selection_with_pubsub_timeout(
         }
     }
     let resolver = updater.resolver().clone();
-    let selection = select_product_update(
+    let selection = select_product_update_unified(
         updater,
         reference.clone(),
         current_version,
@@ -488,6 +534,68 @@ async fn secure_selection_with_pubsub_timeout(
                 .is_some_and(|latest| latest.as_event().id == observed),
             "update check inconclusive: a newer release announcement was observed concurrently"
         );
+    }
+    selection
+}
+
+async fn secure_selection_with_pubsub_fallback(
+    current_version: &str,
+    mode: ProductUpdateMode,
+    provider: Arc<dyn NostrEventSubscriber>,
+    primary: UpdateRef,
+    fallback: UpdateRef,
+    config_path: Option<&Path>,
+    manifest_timeout: Duration,
+) -> Result<SecurePubsubBlossomSelection> {
+    let updater = build_secure_pubsub_blossom_updater(
+        provider,
+        SecurePubsubBlossomConfig {
+            manifest_timeout,
+            download_timeout: Duration::from_secs(180),
+            blossom_read_servers: blossom_read_servers(),
+        },
+    )
+    .await?;
+    for reference in [&primary, &fallback] {
+        if let Ok(watermark) = cache::update_watermark(reference, config_path, None) {
+            for event in watermark.resolver_events() {
+                let _ = updater.resolver().ingest_event(event).await;
+            }
+        }
+    }
+    if let Some(config_path) = config_path {
+        let path = crate::control_pubsub::control_pubsub_store_path(config_path);
+        match cached_update_events(&path) {
+            Ok(events) => {
+                for event in events {
+                    let _ = updater.resolver().ingest_event(event).await;
+                }
+            }
+            Err(error) => tracing::warn!(%error, "ignored invalid update announcement cache"),
+        }
+    }
+    let resolver = updater.resolver().clone();
+    let selection = select_product_update_with_fallback(
+        updater,
+        primary.clone(),
+        fallback.clone(),
+        current_version,
+        mode,
+        &asset_policy(),
+    )
+    .await
+    .context("failed to resolve a fresh signed hashtree release over pubsub");
+    for reference in [&primary, &fallback] {
+        if let Some(event) = resolver.latest_event(&reference.resolver_key()).await? {
+            let observed = event.id;
+            let saved = cache::update_watermark(reference, config_path, Some(event))?;
+            ensure!(
+                saved
+                    .latest()
+                    .is_some_and(|latest| latest.as_event().id == observed),
+                "update check inconclusive: a newer release announcement was observed concurrently"
+            );
+        }
     }
     selection
 }

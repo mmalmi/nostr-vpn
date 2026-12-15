@@ -2485,15 +2485,16 @@ dependencies = [
 
 [[package]]
 name = "hashtree-updater"
-version = "0.3.10"
+version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d15803e0019b3fc2756307e630dec8f06f0c0ecf58ff4707e22451c4edeb72de"
+checksum = "ac60117e3244e89066325833f3d3945fb4d96a4f562f2224bd7bfab787b43418"
 dependencies = [
  "async-trait",
  "flate2",
  "hashtree-blossom",
  "hashtree-core",
  "hashtree-resolver",
+ "nostr",
  "nostr-pubsub",
  "semver",
  "serde",

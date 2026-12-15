@@ -11,7 +11,14 @@
       "commands": {
         "nostr-vpn": "Nostr VPN.app/Contents/MacOS/Nostr VPN"
       },
-      "app": "Nostr VPN.app"
+      "app": "Nostr VPN.app",
+      "installer_assets": [
+        {
+          "asset": "nostr-vpn-{tag}-macos-arm64.dmg",
+          "kind": "archive",
+          "optional": true
+        }
+      ]
     },
     {
       "name": "nostr-vpn",
@@ -25,7 +32,19 @@
         "name": "Nostr VPN",
         "command": "nostr-vpn",
         "icon": "usr/share/icons/hicolor/256x256/apps/nostr-vpn.png"
-      }
+      },
+      "installer_assets": [
+        {
+          "asset": "nostr-vpn-{tag}-linux-x64.AppImage",
+          "kind": "appimage",
+          "optional": true
+        },
+        {
+          "asset": "nostr-vpn-{tag}-linux-x64.deb",
+          "kind": "deb",
+          "optional": true
+        }
+      ]
     },
     {
       "name": "nvpn",
