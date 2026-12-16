@@ -14,8 +14,10 @@ use fips_core::config::{
 };
 use fips_core::{Config as FipsConfig, FipsEndpoint};
 pub use hashtree_updater::{
-    DownloadCallback, DownloadEvent, ProductUpdateMode, SECURE_SOURCE_NAME, UpdateAutoCheckPolicy,
-    UpdateEventCache, UpdateRef, is_haps_managed_executable, is_haps_managed_install,
+    DownloadCallback, DownloadEvent, HapsInstallInfo, HapsManagedUpdateResult, ProductUpdateMode,
+    SECURE_SOURCE_NAME, UpdateAutoCheckPolicy, UpdateEventCache, UpdateRef,
+    apply_haps_managed_update, current_haps_install, detect_haps_install, haps_release_event_id,
+    is_haps_managed_executable, is_haps_managed_install,
 };
 use hashtree_updater::{
     DownloadOptions, ProductAssetPolicy, SecurePubsubBlossomConfig, SecurePubsubBlossomSelection,

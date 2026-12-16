@@ -4,8 +4,9 @@ use std::process::Command;
 
 use anyhow::{Context, Result, anyhow};
 use nostr_vpn_core::updater::{
-    ProductUpdateMode, ProductUpdateResult, ProductUpdateSource, check_product_update_with_config,
-    download_product_update_with_config, is_haps_managed_install,
+    ProductUpdateMode, ProductUpdateResult, ProductUpdateSource, apply_haps_managed_update,
+    check_product_update_with_config, current_haps_install, download_product_update_with_config,
+    is_haps_managed_install,
 };
 
 use super::{PRODUCT_VERSION, UpdateArgs, UpdateSource, default_config_path};
@@ -54,16 +55,6 @@ pub(crate) async fn run_update(args: UpdateArgs) -> Result<()> {
     } else {
         false
     };
-    if mode == UpdateMode::Cli
-        && !args.check
-        && !args.download_only
-        && args.path.is_none()
-        && is_haps_managed_install()
-    {
-        anyhow::bail!(
-            "This nvpn binary is managed by Haps; run `haps update nvpn` instead of self-updating in place."
-        );
-    }
     let config_path = default_config_path();
 
     let check =
@@ -76,6 +67,35 @@ pub(crate) async fn run_update(args: UpdateArgs) -> Result<()> {
     if !check.available && !args.force {
         print_up_to_date(mode, &check, args.json)?;
         return Ok(());
+    }
+    if mode == UpdateMode::Cli && !args.download_only && args.path.is_none() {
+        if current_haps_install().is_some() {
+            let applied =
+                apply_haps_managed_update(None).context("applying Haps-managed nvpn update")?;
+            let installed_path = applied
+                .command_path(Some("nvpn"))
+                .unwrap_or(&applied.install_dir)
+                .to_path_buf();
+            if args.json {
+                let mut result = check;
+                result.tag = applied.tag;
+                result.latest_version = applied.version;
+                result.path = Some(installed_path.display().to_string());
+                print_update_json(&result)?;
+            } else {
+                println!(
+                    "updated nvpn via Haps at {} from {PRODUCT_VERSION} to {}",
+                    installed_path.display(),
+                    applied.tag
+                );
+            }
+            return Ok(());
+        }
+        if is_haps_managed_install() {
+            anyhow::bail!(
+                "This nvpn binary is managed by Haps; run `haps update nvpn` instead of self-updating in place."
+            );
+        }
     }
 
     let temp_dir = create_temp_dir("nvpn-update")?;
