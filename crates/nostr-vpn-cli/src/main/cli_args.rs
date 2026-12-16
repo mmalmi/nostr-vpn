@@ -487,6 +487,9 @@ struct StatusArgs {
     /// Include the daemon's ephemeral join link in JSON output for the native app.
     #[arg(long, hide = true)]
     include_join_request: bool,
+    /// Inspect an isolated Unix daemon instance in its protected runtime directory.
+    #[arg(long, hide = true, value_parser = parse_daemon_instance_id)]
+    daemon_instance: Option<String>,
 }
 
 #[derive(Debug, Args)]

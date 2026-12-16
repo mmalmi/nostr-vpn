@@ -64,6 +64,7 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
     {
         drop(signer);
     }
+    let state_persister = DaemonStatePersister::spawn()?;
     write_daemon_control_ready(&config_path, std::process::id())?;
     let DaemonVpnLoopState {
         mut vpn_status,
@@ -138,10 +139,8 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                 if let Err(error) = app.ensure_pending_nostr_join_request(unix_timestamp()) {
                     eprintln!("daemon: failed to rotate expired join request: {error}");
                 }
-                if daemon_log_compact_check_due(&mut last_log_compact_check)
-                    && let Err(error) = compact_daemon_log_if_needed(&config_path)
-                {
-                    eprintln!("daemon: failed to compact service log: {error}");
+                if daemon_log_compact_check_due(&mut last_log_compact_check) {
+                    state_persister.schedule_log_compaction(config_path.clone());
                 }
                 #[cfg(feature = "paid-exit")]
                 match reconcile_automatic_paid_exit_selection(
@@ -599,18 +598,24 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                                         if let Err(error) = reloaded_app
                                             .ensure_pending_nostr_join_request(unix_timestamp())
                                         {
-                                            let _ = write_daemon_control_result(
-                                                &config_path,
+                                            write_daemon_control_result_async(
+                                                config_path.clone(),
                                                 request,
                                                 Err(error.context(
                                                     "failed to preserve daemon join request",
                                                 )),
-                                            );
+                                            )
+                                            .await;
                                             continue;
                                         }
                                         #[cfg(target_os = "linux")]
                                         if let Err(error) = crate::linux_exit_intent::update(&reloaded_app, vpn_enabled) {
-                                            let _ = write_daemon_control_result(&config_path, request, Err(error));
+                                            write_daemon_control_result_async(
+                                                config_path.clone(),
+                                                request,
+                                                Err(error),
+                                            )
+                                            .await;
                                             continue;
                                         }
                                         let reload = build_daemon_reload_config(
@@ -818,23 +823,23 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                 } else {
                     port_mapping_runtime.stop().await;
                 }
-                let state_persisted =
-                    persist_current_daemon_state(DaemonStatePersistContext {
-                    state_file: &state_file,
-                    config_path: &config_path,
-                    app: &app,
-                    vpn_enabled,
-                    expected_peers,
-                    tunnel_runtime: &tunnel_runtime,
-                    fips_tunnel_runtime: &fips_tunnel_runtime,
-                    endpoint_peer_signature: &last_fips_endpoint_peer_signature,
-                    vpn_status: &vpn_status,
-                    network_snapshot: &network_snapshot,
-                    network_changed_at,
-                    captive_portal,
-                    port_mapping_runtime: &port_mapping_runtime,
-                })
-                .await;
+                let state_persisted = state_persister
+                    .persist_daemon_state_and_wait(DaemonStatePersistContext {
+                        state_file: &state_file,
+                        config_path: &config_path,
+                        app: &app,
+                        vpn_enabled,
+                        expected_peers,
+                        tunnel_runtime: &tunnel_runtime,
+                        fips_tunnel_runtime: &fips_tunnel_runtime,
+                        endpoint_peer_signature: &last_fips_endpoint_peer_signature,
+                        vpn_status: &vpn_status,
+                        network_snapshot: &network_snapshot,
+                        network_changed_at,
+                        captive_portal,
+                        port_mapping_runtime: &port_mapping_runtime,
+                    })
+                    .await;
                 if state_persisted {
                     last_state_persisted_at = Instant::now();
                 } else if control_result.is_ok() {
@@ -846,7 +851,8 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                     Ok(()) => eprintln!("daemon: {} completed at {}", request.as_str(), unix_timestamp()),
                     Err(error) => eprintln!("daemon: {} failed at {}: {error:#}", request.as_str(), unix_timestamp()),
                 }
-                let _ = write_daemon_control_result(&config_path, request, control_result);
+                write_daemon_control_result_async(config_path.clone(), request, control_result)
+                    .await;
             }
             if !state_background_ready {
                 continue;
@@ -870,30 +876,31 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
             {
                 vpn_status = "VPN on".to_string();
             }
-            if last_state_persisted_at.elapsed() >= daemon_state_persist_interval
-                && persist_current_daemon_state(DaemonStatePersistContext {
-                    state_file: &state_file,
-                    config_path: &config_path,
-                    app: &app,
-                    vpn_enabled,
-                    expected_peers,
-                    tunnel_runtime: &tunnel_runtime,
-                    fips_tunnel_runtime: &fips_tunnel_runtime,
-                    endpoint_peer_signature: &last_fips_endpoint_peer_signature,
-                    vpn_status: &vpn_status,
-                    network_snapshot: &network_snapshot,
-                    network_changed_at,
-                    captive_portal,
-                    port_mapping_runtime: &port_mapping_runtime,
-                })
-                .await
-            {
+            if last_state_persisted_at.elapsed() >= daemon_state_persist_interval {
+                state_persister
+                    .schedule_periodic_daemon_state(DaemonStatePersistContext {
+                        state_file: &state_file,
+                        config_path: &config_path,
+                        app: &app,
+                        vpn_enabled,
+                        expected_peers,
+                        tunnel_runtime: &tunnel_runtime,
+                        fips_tunnel_runtime: &fips_tunnel_runtime,
+                        endpoint_peer_signature: &last_fips_endpoint_peer_signature,
+                        vpn_status: &vpn_status,
+                        network_snapshot: &network_snapshot,
+                        network_changed_at,
+                        captive_portal,
+                        port_mapping_runtime: &port_mapping_runtime,
+                    })
+                    .await;
                 last_state_persisted_at = Instant::now();
             }
     }};
 }
     let mut fatal_runtime_failure = None;
     include!("daemon_vpn/run_loop.rs");
+    state_persister.shutdown().await;
     #[cfg(feature = "paid-exit")]
     daemon_cashu_wallet_worker.stop();
     shutdown_daemon_vpn(DaemonVpnShutdown {

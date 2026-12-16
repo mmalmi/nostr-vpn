@@ -77,6 +77,7 @@ loop {
                     RecentPeerRefresh {
                         recent_peers: &mut recent_peers,
                         recent_peers_path: &recent_peers_path,
+                        state_persister: Some(&state_persister),
                         last_endpoint_peer_signature: &mut last_fips_endpoint_peer_signature,
                         last_refresh_signature: &mut last_recent_peer_refresh_signature,
                         last_cache_persisted_at: &mut last_recent_peer_cache_persisted_at,
@@ -132,7 +133,7 @@ loop {
                     break;
                 }
                 if let Some(runtime) = fips_tunnel_runtime.as_ref() {
-                    drop(start_queued_join_roster_deliveries(runtime, &config_path));
+                    drop(start_queued_join_roster_deliveries_async(runtime, &config_path).await);
                 }
             }
             if !vpn_active {
@@ -344,6 +345,7 @@ loop {
                 own_pubkey: own_pubkey.as_deref(),
                 recent_peers: &mut recent_peers,
                 recent_peers_path: &recent_peers_path,
+                state_persister: Some(&state_persister),
                 last_endpoint_peer_signature: &mut last_fips_endpoint_peer_signature,
                 last_refresh_signature: &mut last_recent_peer_refresh_signature,
                 last_cache_persisted_at: &mut last_recent_peer_cache_persisted_at,

@@ -81,6 +81,10 @@ pub(super) async fn initialize_daemon_vpn(args: &DaemonArgs) -> Result<DaemonVpn
     let config_path = args.config.clone().unwrap_or_else(default_config_path);
     let instance_lock =
         acquire_daemon_instance_lock_for_daemon(&config_path, args.daemon_instance.as_deref())?;
+    #[cfg(all(target_os = "linux", not(test)))]
+    if let Some(runtime_dir) = instance_lock.volatile_runtime_dir() {
+        set_daemon_volatile_runtime_dir(runtime_dir.to_path_buf());
+    }
     if args.service
         && let Err(error) = redirect_stdio_to_daemon_log(&config_path)
     {

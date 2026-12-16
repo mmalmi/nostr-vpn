@@ -661,12 +661,20 @@ async fn run(
 }
 
 async fn publish_local(context: PublishContext<'_>, event: Event) -> Result<bool> {
+    publish_local_with_flush(context, event, true).await
+}
+
+async fn publish_local_with_flush(
+    context: PublishContext<'_>,
+    event: Event,
+    flush_immediately: bool,
+) -> Result<bool> {
     let verified = verify_control_event(
         event,
         #[cfg(feature = "updater")]
         context.update_events,
     )?;
-    publish_verified(context, verified).await
+    publish_verified_with_flush(context, verified, flush_immediately).await
 }
 
 fn verify_control_event(
@@ -703,7 +711,11 @@ fn validate_control_event_shape(
     Ok(())
 }
 
-async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) -> Result<bool> {
+async fn publish_verified_with_flush(
+    context: PublishContext<'_>,
+    verified: VerifiedEvent,
+    flush_immediately: bool,
+) -> Result<bool> {
     validate_control_event_shape(
         verified.as_event(),
         #[cfg(feature = "updater")]
@@ -731,7 +743,11 @@ async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) 
     };
     tracing::debug!(event_id = %event.id, published, "publishing local control event");
     observe_policy_event(context.pubsub_policy, &event).await;
-    insert_verified_control_event(context.events, verified).await?;
+    if flush_immediately {
+        insert_verified_control_event(context.events, verified).await?;
+    } else {
+        context.events.lock().await.insert_verified_memory(verified);
+    }
     ingest_into_fips_discovery(context.endpoint, &event).await;
     Ok(published)
 }
@@ -816,8 +832,9 @@ async fn publish_policy_maintenance(context: PublishContext<'_>, persist_store: 
             return;
         }
     };
+    let had_policy_events = !policy_events.is_empty();
     for event in policy_events {
-        let published = match publish_local(context, event.clone()).await {
+        let published = match publish_local_with_flush(context, event.clone(), false).await {
             Ok(published) => published,
             Err(error) => {
                 tracing::warn!(%error, "failed to publish pubsub policy event");
@@ -832,6 +849,11 @@ async fn publish_policy_maintenance(context: PublishContext<'_>, persist_store: 
         {
             tracing::warn!(%error, "failed to complete pubsub policy maintenance");
         }
+    }
+    if had_policy_events
+        && let Err(error) = flush_control_events(context.events).await
+    {
+        tracing::warn!(%error, "failed to flush pubsub policy maintenance cache");
     }
 }
 

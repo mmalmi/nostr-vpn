@@ -197,6 +197,7 @@ const RECENT_PEER_CACHE_TIMESTAMP_FLUSH_SECS: u64 = 5 * 60;
 struct RecentPeerRefresh<'a> {
     recent_peers: &'a mut nostr_vpn_core::recent_peers::RecentPeerEndpoints,
     recent_peers_path: &'a std::path::Path,
+    state_persister: Option<&'a DaemonStatePersister>,
     last_endpoint_peer_signature: &'a mut EndpointPeerSignature,
     last_refresh_signature: &'a mut Option<RecentPeerRefreshSignature>,
     last_cache_persisted_at: &'a mut u64,
@@ -222,6 +223,7 @@ struct FipsLinkRefreshCompletion<'a> {
     own_pubkey: Option<&'a str>,
     recent_peers: &'a mut nostr_vpn_core::recent_peers::RecentPeerEndpoints,
     recent_peers_path: &'a std::path::Path,
+    state_persister: Option<&'a DaemonStatePersister>,
     last_endpoint_peer_signature: &'a mut EndpointPeerSignature,
     last_refresh_signature: &'a mut Option<RecentPeerRefreshSignature>,
     last_cache_persisted_at: &'a mut u64,
@@ -512,18 +514,38 @@ async fn update_recent_peers_from_runtime(
     let cache_timestamp_flush_due = changed
         && now.saturating_sub(*refresh.last_cache_persisted_at)
             >= RECENT_PEER_CACHE_TIMESTAMP_FLUSH_SECS;
-    if (topology_changed || cache_timestamp_flush_due)
-        && let Err(error) = crate::recent_peers_store::write_recent_peers(
-            refresh.recent_peers_path,
-            refresh.recent_peers,
-        )
-    {
-        eprintln!(
-            "daemon: failed to write recent peers cache {}: {error}",
-            refresh.recent_peers_path.display()
-        );
-    } else if topology_changed || cache_timestamp_flush_due {
-        *refresh.last_cache_persisted_at = now;
+    if topology_changed || cache_timestamp_flush_due {
+        if let Some(persister) = refresh.state_persister {
+            persister.schedule_recent_peers(
+                refresh.recent_peers_path.to_path_buf(),
+                refresh.recent_peers.clone(),
+            );
+            *refresh.last_cache_persisted_at = now;
+        } else {
+            let path = refresh.recent_peers_path.to_path_buf();
+            let snapshot = refresh.recent_peers.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::recent_peers_store::write_recent_peers(&path, &snapshot)
+            })
+            .await
+            {
+                Ok(Ok(())) => {
+                    *refresh.last_cache_persisted_at = now;
+                }
+                Ok(Err(error)) => {
+                    eprintln!(
+                        "daemon: failed to write recent peers cache {}: {error}",
+                        refresh.recent_peers_path.display()
+                    );
+                }
+                Err(error) => {
+                    eprintln!(
+                        "daemon: recent peers cache persistence task failed for {}: {error}",
+                        refresh.recent_peers_path.display()
+                    );
+                }
+            }
+        }
     }
     let live_peer_endpoints = runtime.peer_endpoint_hints();
     let input_signature = recent_peer_refresh_signature(refresh.recent_peers, &live_peer_endpoints);
@@ -739,6 +761,7 @@ async fn complete_fips_link_event_refresh(context: FipsLinkRefreshCompletion<'_>
             RecentPeerRefresh {
                 recent_peers: context.recent_peers,
                 recent_peers_path: context.recent_peers_path,
+                state_persister: context.state_persister,
                 last_endpoint_peer_signature: context.last_endpoint_peer_signature,
                 last_refresh_signature: context.last_refresh_signature,
                 last_cache_persisted_at: context.last_cache_persisted_at,

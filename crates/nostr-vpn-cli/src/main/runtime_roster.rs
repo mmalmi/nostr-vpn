@@ -13,6 +13,16 @@ fn publish_fips_active_network_roster_to(
         Err(_) => return Ok(0),
     };
 
+    let mut recipients = app.active_network_signal_pubkeys_hex();
+    recipients.extend(extra_recipients.iter().cloned());
+    recipients.extend(pending_recipients.drain());
+    recipients.retain(|recipient| recipient != &own_pubkey);
+    recipients.sort();
+    recipients.dedup();
+    if recipients.is_empty() {
+        return Ok(0);
+    }
+
     let Some(signed_roster) = active_signed_roster_for_sync(app, config_path, false)? else {
         return Ok(0);
     };
@@ -20,12 +30,6 @@ fn publish_fips_active_network_roster_to(
         .removals
         .remove(&normalize_runtime_network_id(&signed_roster.network_id()?))
         .unwrap_or_default();
-    let mut recipients = app.active_network_signal_pubkeys_hex();
-    recipients.extend(extra_recipients.iter().cloned());
-    recipients.extend(pending_recipients.drain());
-    recipients.retain(|recipient| recipient != &own_pubkey);
-    recipients.sort();
-    recipients.dedup();
 
     let awaiting_approval = nostr_vpn_core::join_delivery::load_join_rosters(config_path)
         .into_iter()

@@ -198,6 +198,10 @@ pub(super) fn start_queued_join_roster_deliveries(
     runtime: &FipsPrivateTunnelRuntime,
     config_path: &Path,
 ) -> Vec<tokio::task::JoinHandle<bool>> {
+    let queued = load_join_rosters(config_path);
+    if queued.is_empty() {
+        return Vec::new();
+    }
     // The outbox is committed before the UI asks the daemon to reload. Read
     // the authoritative persisted roster here so a heartbeat holding the old
     // in-memory snapshot cannot reject or claim the new approval first.
@@ -208,8 +212,48 @@ pub(super) fn start_queued_join_roster_deliveries(
             return Vec::new();
         }
     };
+    start_loaded_join_roster_deliveries(runtime, queued, &participants)
+}
+
+pub(super) async fn start_queued_join_roster_deliveries_async(
+    runtime: &FipsPrivateTunnelRuntime,
+    config_path: &Path,
+) -> Vec<tokio::task::JoinHandle<bool>> {
+    let config_path_owned = config_path.to_path_buf();
+    let loaded = match tokio::task::spawn_blocking(move || {
+        let queued = load_join_rosters(&config_path_owned);
+        if queued.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let participants = AppConfig::load(&config_path_owned)?.participant_pubkeys_hex();
+        Ok::<_, anyhow::Error>((queued, participants))
+    })
+    .await
+    {
+        Ok(Ok(loaded)) => loaded,
+        Ok(Err(error)) => {
+            eprintln!("join roster delivery is waiting for readable config: {error:#}");
+            return Vec::new();
+        }
+        Err(error) => {
+            eprintln!("join roster delivery scan failed: {error}");
+            return Vec::new();
+        }
+    };
+    let (queued, participants) = loaded;
+    if queued.is_empty() {
+        return Vec::new();
+    }
+    start_loaded_join_roster_deliveries(runtime, queued, &participants)
+}
+
+fn start_loaded_join_roster_deliveries(
+    runtime: &FipsPrivateTunnelRuntime,
+    queued_rosters: Vec<(PathBuf, QueuedJoinRoster)>,
+    participants: &[String],
+) -> Vec<tokio::task::JoinHandle<bool>> {
     let mut deliveries = Vec::new();
-    for (path, mut queued) in load_join_rosters(config_path) {
+    for (path, mut queued) in queued_rosters {
         if !claim_join_roster_delivery(&path) {
             continue;
         }

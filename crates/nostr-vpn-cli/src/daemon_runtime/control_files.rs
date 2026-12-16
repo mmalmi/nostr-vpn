@@ -1,13 +1,73 @@
+#[cfg(target_os = "linux")]
+static DAEMON_VOLATILE_RUNTIME_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "linux")]
+pub(crate) fn set_daemon_volatile_runtime_dir(path: PathBuf) {
+    let _ = DAEMON_VOLATILE_RUNTIME_DIR.set(path);
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn daemon_instance_volatile_runtime_dir(
+    config_path: &Path,
+    daemon_instance: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    let Some(id) = daemon_instance else {
+        return Ok(None);
+    };
+    let lock_path = daemon_instance_lock_file_path_for_instance(config_path, Some(id))?;
+    let dir = lock_path.parent().ok_or_else(|| {
+        anyhow!(
+            "daemon instance lock has no runtime directory: {}",
+            lock_path.display()
+        )
+    })?;
+    Ok(Some(dir.to_path_buf()))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn activate_daemon_instance_volatile_runtime_dir(
+    config_path: &Path,
+    daemon_instance: Option<&str>,
+) -> Result<()> {
+    let Some(dir) = daemon_instance_volatile_runtime_dir(config_path, daemon_instance)? else {
+        return Ok(());
+    };
+    if fs::symlink_metadata(&dir).is_ok() {
+        validate_unix_daemon_lock_parent(&dir, unsafe { libc::geteuid() })?;
+    }
+    set_daemon_volatile_runtime_dir(dir);
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn daemon_volatile_runtime_dir(config_path: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = DAEMON_VOLATILE_RUNTIME_DIR.get() {
+        return dir.clone();
+    }
+    config_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
+}
+
+fn daemon_control_runtime_dir(config_path: &Path) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if let Some(dir) = DAEMON_VOLATILE_RUNTIME_DIR.get() {
+        return dir.clone();
+    }
+    config_path
+        .parent()
+        .map_or_else(|| Path::new(".").to_path_buf(), PathBuf::from)
+}
+
 // macOS snapshots share the protected log/cleanup directory. Never import old
 // user-directory PID/state files: these are disposable, untrusted snapshots.
 pub(crate) fn daemon_pid_file_path(config_path: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     return Ok(crate::macos_privileged_files::runtime_directory(config_path)?.join("daemon.pid"));
     #[cfg(not(target_os = "macos"))]
-    Ok(config_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("daemon.pid"))
+    Ok(daemon_volatile_runtime_dir(config_path).join("daemon.pid"))
 }
 
 #[cfg(unix)]
@@ -100,6 +160,15 @@ pub(crate) fn daemon_instance_lock_file_path(config_path: &Path) -> Result<PathB
 
 pub(crate) struct DaemonInstanceLock {
     _file: fs::File,
+    #[cfg(target_os = "linux")]
+    volatile_runtime_dir: Option<PathBuf>,
+}
+
+#[cfg(target_os = "linux")]
+impl DaemonInstanceLock {
+    pub(crate) fn volatile_runtime_dir(&self) -> Option<&Path> {
+        self.volatile_runtime_dir.as_deref()
+    }
 }
 
 pub(crate) fn acquire_daemon_instance_lock(config_path: &Path) -> Result<DaemonInstanceLock> {
@@ -127,7 +196,13 @@ pub(crate) fn acquire_daemon_instance_lock_for_daemon(
                 )
             ));
         }
-        return acquire_unix_daemon_instance_lock_at(&lock_path, expected_uid);
+        #[allow(unused_mut)]
+        let mut lock = acquire_unix_daemon_instance_lock_at(&lock_path, expected_uid)?;
+        #[cfg(target_os = "linux")]
+        if daemon_instance.is_some() {
+            lock.volatile_runtime_dir = lock_path.parent().map(Path::to_path_buf);
+        }
+        return Ok(lock);
     }
 
     #[cfg(windows)]
@@ -235,7 +310,11 @@ pub(crate) fn acquire_unix_daemon_instance_lock_at(
         ));
     }
 
-    Ok(DaemonInstanceLock { _file: file })
+    Ok(DaemonInstanceLock {
+        _file: file,
+        #[cfg(target_os = "linux")]
+        volatile_runtime_dir: None,
+    })
 }
 
 #[cfg(unix)]
@@ -313,7 +392,11 @@ fn acquire_windows_daemon_instance_lock_at(lock_path: &Path) -> Result<DaemonIns
         )
     })?;
 
-    Ok(DaemonInstanceLock { _file: file })
+    Ok(DaemonInstanceLock {
+        _file: file,
+        #[cfg(target_os = "linux")]
+        volatile_runtime_dir: None,
+    })
 }
 
 pub(crate) fn visible_daemon_state_for_status(
@@ -495,10 +578,7 @@ pub(crate) fn daemon_state_file_path(config_path: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     return Ok(crate::macos_privileged_files::runtime_directory(config_path)?.join("daemon.state.json"));
     #[cfg(not(target_os = "macos"))]
-    Ok(config_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("daemon.state.json"))
+    Ok(daemon_volatile_runtime_dir(config_path).join("daemon.state.json"))
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -517,24 +597,15 @@ pub(crate) fn daemon_network_cleanup_file_path(config_path: &Path) -> Result<Pat
 }
 
 pub(crate) fn daemon_control_file_path(config_path: &Path) -> PathBuf {
-    let parent = config_path
-        .parent()
-        .map_or_else(|| Path::new(".").to_path_buf(), PathBuf::from);
-    parent.join("daemon.control")
+    daemon_control_runtime_dir(config_path).join("daemon.control")
 }
 
 pub(crate) fn daemon_control_ready_file_path(config_path: &Path) -> PathBuf {
-    let parent = config_path
-        .parent()
-        .map_or_else(|| Path::new(".").to_path_buf(), PathBuf::from);
-    parent.join("daemon.control.ready")
+    daemon_control_runtime_dir(config_path).join("daemon.control.ready")
 }
 
 pub(crate) fn daemon_control_result_file_path(config_path: &Path) -> PathBuf {
-    let parent = config_path
-        .parent()
-        .map_or_else(|| Path::new(".").to_path_buf(), PathBuf::from);
-    parent.join("daemon.control.result.json")
+    daemon_control_runtime_dir(config_path).join("daemon.control.result.json")
 }
 
 pub(crate) fn daemon_staged_config_file_path(config_path: &Path) -> PathBuf {
@@ -741,6 +812,17 @@ pub(crate) fn write_daemon_control_result(
     write_runtime_file_atomically(&result_file, &raw)
         .with_context(|| format!("failed to write {}", result_file.display()))?;
     Ok(())
+}
+
+pub(crate) async fn write_daemon_control_result_async(
+    config_path: PathBuf,
+    request: DaemonControlRequest,
+    result: Result<()>,
+) {
+    let _ = tokio::task::spawn_blocking(move || {
+        let _ = write_daemon_control_result(&config_path, request, result);
+    })
+    .await;
 }
 
 pub(crate) fn read_daemon_control_result(

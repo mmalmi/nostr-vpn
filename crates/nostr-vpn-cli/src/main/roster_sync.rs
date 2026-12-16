@@ -248,17 +248,19 @@ fn sync_fips_roster_with_connected_peers(
         .map(|status| status.pubkey)
         .collect::<HashSet<_>>();
 
+    let candidates = connected
+        .into_iter()
+        .filter(|peer| roster_peers.contains(peer) || state.removal_rosters.contains_key(peer))
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+
     let awaiting_approval = nostr_vpn_core::join_delivery::load_join_rosters(config_path)
         .into_iter()
         .map(|(_, queued)| queued.recipient_npub)
         .collect();
-    let (connected, _) = split_ready_fips_roster_recipients(
-        connected
-            .into_iter()
-            .filter(|peer| roster_peers.contains(peer) || state.removal_rosters.contains_key(peer))
-            .collect(),
-        &awaiting_approval,
-    );
+    let (connected, _) = split_ready_fips_roster_recipients(candidates, &awaiting_approval);
 
     state
         .sent_by_peer

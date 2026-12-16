@@ -214,11 +214,97 @@ fn write_linux_daemon_cleanup_file(directory: &fs::File, path: &Path, raw: &[u8]
     result
 }
 
+static CLEANUP_JOURNAL_MUTATION_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn cleanup_journal_generation() -> u64 {
+    CLEANUP_JOURNAL_MUTATION_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn note_cleanup_journal_mutation() {
+    CLEANUP_JOURNAL_MUTATION_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FipsNetworkCleanupSnapshot {
+    #[cfg(target_os = "macos")]
+    state: Option<MacosNetworkCleanupState>,
+    #[cfg(target_os = "linux")]
+    state: Option<LinuxNetworkCleanupState>,
+    #[cfg(target_os = "windows")]
+    state: WindowsNetworkCleanupState,
+}
+
+impl FipsNetworkCleanupSnapshot {
+    pub(crate) fn capture(
+        runtime: Option<&crate::fips_private_mesh::FipsPrivateTunnelRuntime>,
+    ) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                state: runtime
+                    .and_then(
+                        crate::fips_private_mesh::FipsPrivateTunnelRuntime::macos_network_cleanup_state,
+                    )
+                    .or_else(crate::fips_private_mesh::pending_macos_network_cleanup_state),
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                state: runtime
+                    .and_then(LinuxNetworkCleanupState::from_runtime)
+                    .or_else(crate::fips_private_mesh::pending_linux_network_cleanup_state),
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                state: WindowsNetworkCleanupState::from_runtime_and_pending(runtime),
+            }
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = runtime;
+            Self {}
+        }
+    }
+
+    pub(crate) fn fingerprint(&self) -> Result<Option<Vec<u8>>> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.state
+                .as_ref()
+                .map(serde_json::to_vec)
+                .transpose()
+                .map_err(Into::into)
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if self.state.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(serde_json::to_vec(&self.state)?))
+            }
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            Ok(None)
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn write_daemon_network_cleanup_state(
     path: &Path,
     state: &DaemonNetworkCleanupState,
 ) -> Result<()> {
+    note_cleanup_journal_mutation();
     let raw = serde_json::to_string_pretty(state)?;
     #[cfg(target_os = "linux")]
     {
@@ -251,6 +337,7 @@ pub(crate) fn write_daemon_network_cleanup_state(
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn remove_runtime_file_if_exists(path: &Path) -> Result<()> {
+    note_cleanup_journal_mutation();
     #[cfg(target_os = "linux")]
     if let Some(directory) = open_linux_daemon_cleanup_directory(path, false).ok().flatten() {
         use std::os::fd::AsRawFd as _;
@@ -282,8 +369,8 @@ pub(crate) fn persist_daemon_network_cleanup_state(
 ) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let path = daemon_network_cleanup_file_path(config_path)?;
         if let Some(state) = tunnel_runtime.macos_network_cleanup_state() {
+            let path = daemon_network_cleanup_file_path(config_path)?;
             write_daemon_network_cleanup_state(&path, &state)?;
         }
     }
@@ -367,29 +454,19 @@ pub(crate) fn persist_fips_daemon_network_cleanup_state(
     config_path: &Path,
     runtime: Option<&crate::fips_private_mesh::FipsPrivateTunnelRuntime>,
 ) -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let path = daemon_network_cleanup_file_path(config_path)?;
-        let state = runtime
-            .and_then(
-                crate::fips_private_mesh::FipsPrivateTunnelRuntime::macos_network_cleanup_state,
-            )
-            .or_else(crate::fips_private_mesh::pending_macos_network_cleanup_state);
-        if let Some(state) = state {
-            write_daemon_network_cleanup_state(&path, &state)?;
-        } else {
-            remove_runtime_file_if_exists(&path)?;
-        }
-    }
+    let snapshot = FipsNetworkCleanupSnapshot::capture(runtime);
+    persist_fips_network_cleanup_snapshot(config_path, &snapshot)
+}
 
-    #[cfg(target_os = "linux")]
+pub(crate) fn persist_fips_network_cleanup_snapshot(
+    config_path: &Path,
+    snapshot: &FipsNetworkCleanupSnapshot,
+) -> Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let path = daemon_network_cleanup_file_path(config_path)?;
-        let state = runtime
-            .and_then(LinuxNetworkCleanupState::from_runtime)
-            .or_else(crate::fips_private_mesh::pending_linux_network_cleanup_state);
-        if let Some(state) = state {
-            write_daemon_network_cleanup_state(&path, &state)?;
+        if let Some(state) = snapshot.state.as_ref() {
+            write_daemon_network_cleanup_state(&path, state)?;
         } else {
             remove_runtime_file_if_exists(&path)?;
         }
@@ -400,7 +477,7 @@ pub(crate) fn persist_fips_daemon_network_cleanup_state(
         let _journal_lock = windows_network_cleanup_journal_lock();
         let path = daemon_network_cleanup_file_path(config_path)?;
         let durable = read_daemon_network_cleanup_state(&path)?.unwrap_or_default();
-        let mut state = WindowsNetworkCleanupState::from_runtime_and_pending(runtime);
+        let mut state = snapshot.state.clone();
         state.routes.merge(durable.routes);
         for cleanup in durable.native_wireguard {
             if let Some(existing) = state
@@ -425,7 +502,7 @@ pub(crate) fn persist_fips_daemon_network_cleanup_state(
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        let _ = (config_path, runtime);
+        let _ = (config_path, snapshot);
     }
 
     Ok(())
