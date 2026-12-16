@@ -150,6 +150,21 @@ mod tests {
     }
 
     #[test]
+    fn linux_tunnel_address_reconciliation_reads_point_to_point_prefix_from_peer() {
+        // `ip -j` reports this address as local 192.0.2.1, prefixlen 30.
+        let state = "\
+5: utun100    inet 192.0.2.1 peer 192.0.2.2/30 scope global utun100\\       valid_lft forever preferred_lft forever
+5: utun100    inet 192.0.2.5 peer 192.0.2.6/30 scope global utun100\\       valid_lft forever preferred_lft forever
+";
+        let desired = vec!["192.0.2.1/30".to_string()];
+
+        assert_eq!(
+            stale_linux_interface_addresses(state, &desired),
+            vec!["192.0.2.5/30"]
+        );
+    }
+
+    #[test]
     fn wireguard_upstream_inbound_drop_rule_blocks_new_mesh_forwards() {
         assert_eq!(
             linux_wireguard_exit_inbound_drop_rule("nvpn-wg-exit", "nvpn0", "10.44.0.0/16"),

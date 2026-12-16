@@ -378,7 +378,17 @@ fn stale_linux_interface_addresses(raw: &str, desired: &[String]) -> Vec<String>
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             fields.find(|field| matches!(*field, "inet" | "inet6"))?;
-            let normalized = normalized_linux_interface_address(fields.next()?)?;
+            let local = fields.next()?;
+            // A point-to-point address prints as `inet LOCAL peer PEER/LEN`: the
+            // prefix belongs to the local address, as `ip -j` reports it.
+            let address = match (local.contains('/'), fields.next(), fields.next()) {
+                (false, Some("peer"), Some(peer)) => match peer.split_once('/') {
+                    Some((_, prefix_len)) => format!("{local}/{prefix_len}"),
+                    None => local.to_string(),
+                },
+                _ => local.to_string(),
+            };
+            let normalized = normalized_linux_interface_address(&address)?;
             let link_local = match normalized.0 {
                 IpAddr::V4(ip) => ip.is_link_local(),
                 IpAddr::V6(ip) => ip.is_unicast_link_local(),
