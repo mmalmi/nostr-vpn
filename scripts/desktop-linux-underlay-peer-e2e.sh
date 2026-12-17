@@ -271,8 +271,20 @@ cleanup() {
     "$BINARY" repair-network --config "$CONFIG" >/dev/null 2>&1 || true
   fi
   stop_pid_file "$STATE_DIR/peer-process.pid"
-  rm -f "/run/nvpn-$PEER_NETNS/to.nostrvpn.nvpn.daemon.instance.lock"
-  rmdir "/run/nvpn-$PEER_NETNS" 2>/dev/null || true
+  if [[ "$PEER_NETNS" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]; then
+    local runtime_dir="/run/nvpn-$PEER_NETNS"
+    if [[ -d "$runtime_dir" && ! -L "$runtime_dir" ]]; then
+      rm -f \
+        "$runtime_dir/to.nostrvpn.nvpn.daemon.instance.lock" \
+        "$runtime_dir/daemon.state.json" \
+        "$runtime_dir/daemon.pid" \
+        "$runtime_dir/daemon.control" \
+        "$runtime_dir/daemon.control.ready" \
+        "$runtime_dir/daemon.control.result.json" \
+        "$runtime_dir"/.daemon.*.tmp-*
+      rmdir "$runtime_dir" 2>/dev/null || true
+    fi
+  fi
   remove_counter_chain
   wireguard_cleanup
 }
@@ -289,8 +301,16 @@ read_npub() {
   ' "$CONFIG"
 }
 
+peer_status_json() {
+  "$BINARY" status \
+    --config "$CONFIG" \
+    --daemon-instance "$PEER_NETNS" \
+    --json \
+    --discover-secs 0
+}
+
 status_ready() {
-  "$BINARY" status --config "$CONFIG" --json --discover-secs 0 2>/dev/null \
+  peer_status_json 2>/dev/null \
     | jq -e --arg rev "$EXPECTED_FIPS_REV" '
         .status_source == "daemon"
         and .daemon.running == true
@@ -512,12 +532,12 @@ case "$ACTION" in
     }
     for _ in $(seq 1 300); do
       if status_ready; then
-        "$BINARY" status --config "$CONFIG" --json --discover-secs 0
+        peer_status_json
         exit 0
       fi
       sleep 0.1
     done
-    "$BINARY" status --config "$CONFIG" --json --discover-secs 0 || true
+    peer_status_json || true
     tail -n 80 "$STATE_DIR/daemon.stderr.log" 2>/dev/null >&2 || true
     echo "peer FIPS mesh did not become ready" >&2
     exit 1
