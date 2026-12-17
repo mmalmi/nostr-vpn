@@ -65,6 +65,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        updateWindowVisibility()
+    }
+
+    private func updateWindowVisibility() {
+        manager?.mainWindowVisible = NSApp.windows.contains {
+            $0.title == "Nostr VPN" && $0.isVisible && $0.occlusionState.contains(.visible)
+        }
+    }
+
     func showMainWindow() {
         startsHidden = false
         manager?.refresh()
@@ -119,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = self
             configureMainWindow(window)
         }
+        updateWindowVisibility()
     }
 
     private func configureMainWindow(_ window: NSWindow) {

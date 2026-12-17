@@ -88,6 +88,7 @@ final class TrayController: NSObject {
         // fire while the NSMenu is open (the run loop is in eventTracking
         // mode then, which RunLoop.main's default scheduling skips).
         manager.objectWillChange
+            .merge(with: manager.trayOnlyChange)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
                 // objectWillChange fires before the new value lands; hop a

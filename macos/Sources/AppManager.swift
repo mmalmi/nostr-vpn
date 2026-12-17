@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import Foundation
 import SwiftUI
@@ -27,7 +28,28 @@ final class AppManager: ObservableObject {
     var fileNotifications = FileTransferNotifications()
     var fileObservation: FileTransferObservation?
     var pendingFileNotificationAction: (String, String)?
-    @Published var state: NativeAppState
+    // Ordering a window out keeps its SwiftUI hierarchy and drafts alive.
+    // Refresh the menu alone until the window can display the latest state.
+    let trayOnlyChange = ObservableObjectPublisher()
+    private var needsWindowRefresh = false
+    var mainWindowVisible = true {
+        didSet {
+            if mainWindowVisible && needsWindowRefresh {
+                needsWindowRefresh = false
+                objectWillChange.send()
+            }
+        }
+    }
+    var state: NativeAppState {
+        willSet {
+            if mainWindowVisible {
+                objectWillChange.send()
+            } else {
+                needsWindowRefresh = true
+                trayOnlyChange.send()
+            }
+        }
+    }
     @Published var paidExitChooserRequested = false
     @Published var sellingSettingsRequested = false
     @Published var actionInFlight = false
@@ -201,7 +223,6 @@ final class AppManager: ObservableObject {
         syncLaunchAgentWithSettings()
         performUpdateAction("resume")
         startAutomaticUpdateChecks()
-        refresh()
         guard refreshTask == nil else {
             return
         }
