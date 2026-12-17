@@ -58,7 +58,7 @@ fn write_runtime_file_atomically_with_mode(
             ".{file_name}.tmp-{}-{nonce}-{attempt}",
             std::process::id()
         ));
-        let mut options = OpenOptions::new();
+        let mut options = runtime_open_options_no_follow();
         options.create_new(true).write(true);
         #[cfg(unix)]
         {

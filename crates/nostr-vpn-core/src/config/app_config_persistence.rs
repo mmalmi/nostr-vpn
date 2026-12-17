@@ -274,6 +274,15 @@ impl AppConfig {
         persistence: SecretPersistence,
     ) -> Result<()> {
         if let Some(parent) = path.parent() {
+            #[cfg(target_os = "windows")]
+            if crate::windows_file_security::is_protected_windows_machine_dir(parent) {
+                crate::windows_file_security::ensure_protected_machine_dir(parent)
+                    .with_context(|| format!("failed to secure {}", parent.display()))?;
+            } else {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("failed to create {}", parent.display()))?;
+            }
+            #[cfg(not(target_os = "windows"))]
             fs::create_dir_all(parent)
                 .with_context(|| format!("failed to create {}", parent.display()))?;
         }

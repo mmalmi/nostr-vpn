@@ -584,6 +584,17 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                         })
                     }
                     DaemonControlRequest::Reload => {
+                        #[cfg(target_os = "windows")]
+                        if let Err(error) = nostr_vpn_core::windows_file_security::verify_windows_service_config_for_reload(&config_path) {
+                            vpn_status = format!("Config reload refused ({error})");
+                            write_daemon_control_result_async(
+                                config_path.clone(),
+                                request,
+                                Err(error),
+                            )
+                            .await;
+                            continue;
+                        }
                         match update_daemon_config_from_staged_request(&config_path) {
                             Ok(staged_config_applied) => {
                                 match load_config_with_overrides(

@@ -371,26 +371,8 @@ fn validate_unix_daemon_lock_file(
 
 #[cfg(windows)]
 fn acquire_windows_daemon_instance_lock_at(lock_path: &Path) -> Result<DaemonInstanceLock> {
-    if let Some(parent) = lock_path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-
-    let mut options = runtime_open_options_no_follow();
-    options.create(true).read(true).write(true);
-
-    use std::os::windows::fs::OpenOptionsExt;
-    // A zero share mode makes opening the same lock file fail until the
-    // first daemon drops its handle.
-    options.share_mode(0);
-
-    let file = options.open(&lock_path).map_err(|error| {
-        anyhow!(
-            "daemon already running or instance lock {} is unavailable: {}",
-            lock_path.display(),
-            error
-        )
-    })?;
+    let file =
+        nostr_vpn_core::windows_file_security::open_exclusive_windows_instance_lock(lock_path)?;
 
     Ok(DaemonInstanceLock {
         _file: file,
@@ -416,7 +398,9 @@ pub(crate) fn daemon_log_file_path(config_path: &Path) -> Result<PathBuf> {
 pub(crate) fn runtime_open_options_no_follow() -> OpenOptions {
     #[cfg(unix)]
     let mut options = OpenOptions::new();
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    let options = nostr_vpn_core::windows_file_security::open_options_no_reparse();
+    #[cfg(not(any(unix, target_os = "windows")))]
     let options = OpenOptions::new();
     #[cfg(unix)]
     {
@@ -891,6 +875,24 @@ pub(crate) fn wait_for_daemon_control_ack(config_path: &Path, timeout: Duration)
 
 pub(crate) fn take_daemon_control_request(config_path: &Path) -> Option<DaemonControlRequest> {
     let control_file = daemon_control_file_path(config_path);
+    #[cfg(target_os = "windows")]
+    let raw = match nostr_vpn_core::windows_file_security::read_optional_verified_file_to_string(
+        &control_file,
+    ) {
+        Ok(Some(raw)) => raw,
+        Ok(None) => return None,
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "daemon: failed to read control request {}: {}",
+                    control_file.display(),
+                    error
+                );
+            }
+            return None;
+        }
+    };
+    #[cfg(not(target_os = "windows"))]
     let raw = match fs::read_to_string(&control_file) {
         Ok(raw) => raw,
         Err(error) => {

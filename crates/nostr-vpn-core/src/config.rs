@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 use crate::macos_file_io as fs;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use fs::OpenOptions;
 use std::collections::{HashMap, HashSet};
 #[cfg(not(target_os = "macos"))]

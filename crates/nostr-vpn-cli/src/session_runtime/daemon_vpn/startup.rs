@@ -79,6 +79,14 @@ pub(super) async fn initialize_daemon_vpn(args: &DaemonArgs) -> Result<DaemonVpn
     };
 
     let config_path = args.config.clone().unwrap_or_else(default_config_path);
+    #[cfg(target_os = "windows")]
+    if args.service
+        || nostr_vpn_core::windows_file_security::is_protected_windows_machine_path(&config_path)
+    {
+        nostr_vpn_core::windows_file_security::ensure_windows_service_config_path_safe(
+            &config_path,
+        )?;
+    }
     let instance_lock =
         acquire_daemon_instance_lock_for_daemon(&config_path, args.daemon_instance.as_deref())?;
     #[cfg(all(target_os = "linux", not(test)))]

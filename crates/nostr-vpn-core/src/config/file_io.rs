@@ -29,7 +29,11 @@ pub(crate) fn read_config_file_to_string(path: &Path) -> std::io::Result<String>
         file.read_to_string(&mut raw)?;
         Ok(raw)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::windows_file_security::read_verified_file_to_string(path)
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
     {
         fs::read_to_string(path)
     }
@@ -196,6 +200,10 @@ pub(crate) fn write_private_file_with_owner(
 ) -> std::io::Result<()> {
     let _ = desired_owner;
 
+    #[cfg(target_os = "windows")]
+    let (_ancestor_guards, protected_machine_target) =
+        crate::windows_file_security::prepare_private_write_target(path)?;
+
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -214,8 +222,28 @@ pub(crate) fn write_private_file_with_owner(
             ".{file_name}.tmp-{}-{nonce}-{attempt}",
             std::process::id()
         ));
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
+        #[cfg(target_os = "windows")]
+        let options = {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            use windows_sys::Win32::Storage::FileSystem::{
+                READ_CONTROL, WRITE_DAC, WRITE_OWNER,
+            };
+
+            let mut options = crate::windows_file_security::open_options_no_reparse();
+            options.create_new(true).write(true);
+            if protected_machine_target {
+                options
+                    .read(true)
+                    .access_mode(0xC000_0000 | READ_CONTROL | WRITE_DAC | WRITE_OWNER);
+            }
+            options
+        };
+        #[cfg(not(target_os = "windows"))]
+        let options = {
+            let mut options = OpenOptions::new();
+            options.create_new(true).write(true);
+            options
+        };
         match options.open(&candidate) {
             Ok(file) => {
                 temp_path = Some(candidate);
@@ -233,11 +261,22 @@ pub(crate) fn write_private_file_with_owner(
         )
     })?;
     let mut file = temp_file.expect("temp file set with temp path");
+    #[cfg(target_os = "windows")]
+    if protected_machine_target
+        && let Err(error) =
+            crate::windows_file_security::finalize_protected_temp_file(&file, &temp_path)
+    {
+        drop(file);
+        let _ = fs::remove_file(&temp_path);
+        return Err(error);
+    }
     if let Err(error) = file.write_all(raw) {
+        drop(file);
         let _ = fs::remove_file(&temp_path);
         return Err(error);
     }
     if let Err(error) = file.sync_all() {
+        drop(file);
         let _ = fs::remove_file(&temp_path);
         return Err(error);
     }

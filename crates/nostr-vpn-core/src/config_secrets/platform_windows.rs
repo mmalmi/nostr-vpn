@@ -30,7 +30,7 @@ mod platform {
 
     pub(super) fn read_secret(path: &Path, kind: ConfigSecret) -> Result<Option<String>> {
         let path = secret_path(path, kind);
-        let bytes = match fs::read(&path) {
+        let bytes = match crate::windows_file_security::read_verified_file_bytes(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => {
@@ -53,11 +53,16 @@ mod platform {
     pub(super) fn write_secret(path: &Path, kind: ConfigSecret, value: &str) -> Result<()> {
         let secret_path = secret_path(path, kind);
         if let Some(parent) = secret_path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create {}", parent.display()))?;
+            if crate::windows_file_security::is_protected_windows_machine_dir(parent) {
+                crate::windows_file_security::ensure_protected_machine_dir(parent)
+                    .with_context(|| format!("failed to secure {}", parent.display()))?;
+            } else {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("failed to create {}", parent.display()))?;
+            }
         }
         let encrypted = dpapi_protect(value.as_bytes())?;
-        fs::write(&secret_path, encrypted)
+        crate::config::write_private_file_preserving_user_owner(&secret_path, &encrypted)
             .with_context(|| format!("failed to write {}", secret_path.display()))
     }
 
