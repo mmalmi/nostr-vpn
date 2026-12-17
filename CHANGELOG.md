@@ -2,6 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.1.29 - 2026-12-17
+
+### Release notes
+
+- Updated FIPS (`0.4.135`), FIPS TCP (`0.2.69`), file transfer (`0.1.20`), and
+  Nostr Pubsub (`fips 0.7.6`) with direct WebRTC route upgrade fixes,
+  1-second maintenance forwarding stall elimination, and upstream protocol
+  compatibility backports.
+- Eliminated periodic daemon disk I/O stalls by offloading state persistence
+  and outbox scans onto a coalesced background worker and routing Linux
+  volatile instance state to `/run/nvpn-<instance>`.
+- Adopted unified Haps release discovery and automatic Haps-managed update
+  delegation (`hashtree-updater 0.3.15`), and updated `nostr-social-graph` to
+  `0.2.7`.
+- Hardened Windows `ProgramData` service configuration, lock, and secret
+  ACLs, skipped hidden macOS window redraws while keeping the tray live,
+  fixed mobile WebRTC/0-relay STUN leaks and idle outbox polling, and exposed
+  the StartOS peer UDP port for direct FIPS connections.
+
 ## 4.1.28 - 2026-12-08
 
 ### Release notes
