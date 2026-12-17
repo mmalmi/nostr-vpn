@@ -314,22 +314,23 @@ pub(crate) fn windows_service_install_config_path(
             &target_config,
         )?;
         if !target_config.exists() {
-            let bytes = nostr_vpn_core::windows_file_security::read_verified_file_bytes(
-                &legacy_config,
-            )
-            .with_context(|| {
-                format!(
-                    "failed to read legacy Windows config {}",
-                    legacy_config.display()
-                )
-            })?;
-            write_private_file_preserving_user_owner(&target_config, &bytes).with_context(|| {
-                format!(
-                    "failed to migrate Windows config {} to {}",
-                    legacy_config.display(),
-                    target_config.display()
-                )
-            })?;
+            let bytes =
+                nostr_vpn_core::windows_file_security::read_verified_file_bytes(&legacy_config)
+                    .with_context(|| {
+                        format!(
+                            "failed to read legacy Windows config {}",
+                            legacy_config.display()
+                        )
+                    })?;
+            write_private_file_preserving_user_owner(&target_config, &bytes).with_context(
+                || {
+                    format!(
+                        "failed to migrate Windows config {} to {}",
+                        legacy_config.display(),
+                        target_config.display()
+                    )
+                },
+            )?;
         }
     }
 

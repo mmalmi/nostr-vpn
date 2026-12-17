@@ -87,7 +87,11 @@ fn apply_dacl_sddl(path: &Path, is_dir: bool, protected: bool, sddl: &str) {
         .read(true)
         .access_mode(READ_CONTROL | WRITE_DAC)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-        .custom_flags(if is_dir { FILE_FLAG_BACKUP_SEMANTICS } else { 0 })
+        .custom_flags(if is_dir {
+            FILE_FLAG_BACKUP_SEMANTICS
+        } else {
+            0
+        })
         .open(path)
         .expect("open path for test DACL");
     let encoded: Vec<u16> = sddl.encode_utf16().chain(Some(0)).collect();
@@ -158,7 +162,9 @@ fn fresh_machine_config_creates_strict_admin_directory_and_protects_sidecars() {
 
     let mut config = AppConfig::generated();
     config.node_name = "fresh-admin-node".to_string();
-    config.save(&config_path).expect("save protected machine config");
+    config
+        .save(&config_path)
+        .expect("save protected machine config");
 
     verify_windows_service_config_for_reload(&config_path)
         .expect("reload check must accept protected machine config");
@@ -201,7 +207,9 @@ fn refuses_pre_planted_directory_with_non_admin_write_acl_without_touching_confi
     let error = ensure_windows_service_config_path_safe(&config_path)
         .expect_err("must refuse pre-planted non-admin writable directory");
     assert!(
-        error.to_string().contains("refusing untrusted Windows service"),
+        error
+            .to_string()
+            .contains("refusing untrusted Windows service"),
         "unexpected error: {error:#}"
     );
     assert!(

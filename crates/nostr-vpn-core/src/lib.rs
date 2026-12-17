@@ -22,7 +22,6 @@ pub mod join_requests;
 pub mod join_roster_persistence;
 #[cfg(target_os = "macos")]
 pub mod macos_file_io;
-pub mod windows_file_security;
 pub mod magic_dns;
 mod network_roster;
 mod network_routes;
@@ -46,6 +45,7 @@ pub mod signed_rosters;
 #[cfg(feature = "updater")]
 pub mod updater;
 pub mod wg_upstream;
+pub mod windows_file_security;
 
 pub use config::DEFAULT_RELAYS;
 

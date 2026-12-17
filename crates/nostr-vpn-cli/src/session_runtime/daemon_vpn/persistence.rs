@@ -297,8 +297,7 @@ async fn build_persist_job(
     let fips_cleanup = FipsNetworkCleanupSnapshot::capture(context.fips_tunnel_runtime.as_ref());
     let fips_peer_statuses = current_fips_peer_statuses!(context.fips_tunnel_runtime);
     let fips_relay_statuses = current_fips_relay_statuses!(context.fips_tunnel_runtime).await;
-    let fips_endpoint_peers =
-        current_fips_endpoint_peer_states!(context.endpoint_peer_signature);
+    let fips_endpoint_peers = current_fips_endpoint_peer_states!(context.endpoint_peer_signature);
     let advertised_routes_by_participant =
         current_fips_advertised_routes!(context.fips_tunnel_runtime, context.app);
     let network = context
@@ -469,7 +468,11 @@ mod tests {
         }
     }
 
-    fn test_job(config_path: &Path, status: &str, force_cleanup_sync: bool) -> OwnedDaemonStatePersistJob {
+    fn test_job(
+        config_path: &Path,
+        status: &str,
+        force_cleanup_sync: bool,
+    ) -> OwnedDaemonStatePersistJob {
         OwnedDaemonStatePersistJob {
             state_file: config_path.with_file_name("daemon.state.json"),
             config_path: config_path.to_path_buf(),
@@ -606,8 +609,10 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        let temp_cleanup =
-            std::env::temp_dir().join(format!("nvpn-cleanup-gen-bump-{}-{nonce}", std::process::id()));
+        let temp_cleanup = std::env::temp_dir().join(format!(
+            "nvpn-cleanup-gen-bump-{}-{nonce}",
+            std::process::id()
+        ));
         let _ = remove_runtime_file_if_exists(&temp_cleanup);
         let rx6 = persister
             .enqueue_daemon_state(test_job(&config_path, "tick-6-after-mutation", false), true)
@@ -643,8 +648,7 @@ mod tests {
 
         let local = fips_core::Identity::generate().npub();
         let scope = nostr_vpn_core::recent_peers::recent_peers_scope("persister-test");
-        let peers =
-            nostr_vpn_core::recent_peers::RecentPeerEndpoints::new(&local, &scope).unwrap();
+        let peers = nostr_vpn_core::recent_peers::RecentPeerEndpoints::new(&local, &scope).unwrap();
 
         persister.schedule_recent_peers(PathBuf::from("/tmp/recent-1.json"), peers.clone());
         started_rx
@@ -652,7 +656,10 @@ mod tests {
             .expect("first recent-peers write started");
 
         let before = Instant::now();
-        persister.schedule_recent_peers(PathBuf::from("/tmp/recent-2-superseded.json"), peers.clone());
+        persister.schedule_recent_peers(
+            PathBuf::from("/tmp/recent-2-superseded.json"),
+            peers.clone(),
+        );
         persister.schedule_recent_peers(PathBuf::from("/tmp/recent-3-latest.json"), peers);
         assert!(before.elapsed() < Duration::from_millis(50));
 
@@ -660,7 +667,11 @@ mod tests {
         // Wait via an explicit daemon state barrier so recent-3 completes before shutdown.
         let barrier = persister
             .enqueue_daemon_state(
-                test_job(Path::new("/tmp/nvpn-recent-barrier/config.toml"), "barrier", false),
+                test_job(
+                    Path::new("/tmp/nvpn-recent-barrier/config.toml"),
+                    "barrier",
+                    false,
+                ),
                 true,
             )
             .unwrap();
