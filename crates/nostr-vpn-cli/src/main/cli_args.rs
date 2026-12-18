@@ -79,6 +79,16 @@ enum Command {
     /// `nvpn status` cannot observe this session. For status and health checks,
     /// use `nvpn start --daemon --connect` instead.
     Connect(ConnectArgs),
+    /// Run a foreground SOCKS5 and HTTP CONNECT proxy without a system tunnel.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    Userspace {
+        /// Existing profile with an approved mesh identity.
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Loopback listener. Any local process can use the proxy.
+        #[arg(long, default_value = "127.0.0.1:1055")]
+        listen: std::net::SocketAddr,
+    },
     /// Connect for device approval and show this device's join-request link and QR.
     #[command(name = "join-request")]
     JoinRequest(JoinRequestArgs),

@@ -2,10 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
-## 4.1.29 - 2026-12-17
+## 4.1.29 - 2026-12-18
 
 ### Release notes
 
+- Added `nvpn userspace` on Linux, macOS, and Windows. An approved profile can
+  now reach mesh services over a local SOCKS5 or HTTP CONNECT proxy without
+  administrator privileges or system network changes.
 - Updated FIPS (`0.4.135`), FIPS TCP (`0.2.69`), file transfer (`0.1.20`), and
   Nostr Pubsub (`fips 0.7.6`) with direct WebRTC route upgrade fixes,
   1-second maintenance forwarding stall elimination, and upstream protocol

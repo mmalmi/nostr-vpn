@@ -21,7 +21,10 @@ permissions, `/dev/net/tun`, and `iproute2`. Containers need `NET_ADMIN` and an
 explicitly supplied TUN device. macOS and Windows require their platform's
 elevated networking/service setup. A hosted agent's terminal does not imply it
 has these privileges. Use an authorized host when its cloud environment cannot
-create a tunnel; a plugin cannot grant those permissions.
+create a tunnel. If you already have an approved profile, the
+[userspace proxy](../README.md#userspace-proxy) gives proxy-aware applications
+TCP access without those privileges. Run it on a trusted host because other
+local processes can use the listener.
 
 This walkthrough creates a private mesh. Paid exits are a separate, experimental
 feature that needs funds and provider selection; they are not needed here.

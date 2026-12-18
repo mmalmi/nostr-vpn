@@ -280,6 +280,8 @@ include!("fips_private_mesh/mesh_bind.rs");
 #[cfg(feature = "paid-exit")]
 #[path = "fips_private_mesh/credit.rs"]
 pub(crate) mod credit;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub(crate) mod userspace;
 include!("fips_private_mesh/macos_bypass_reconcile.rs");
 include!("fips_private_mesh/macos_wg_runtime.rs");
 include!("fips_private_mesh/tunnel_runtime_unix_core.rs");

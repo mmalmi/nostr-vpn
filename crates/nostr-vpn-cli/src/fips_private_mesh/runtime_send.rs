@@ -84,7 +84,7 @@ impl FipsPrivateMeshRuntime {
         })
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn blocking_send_tunnel_packet_batch_owned_with_capacity(
         &self,
         packets: Vec<FipsEndpointData>,

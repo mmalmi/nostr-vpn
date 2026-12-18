@@ -102,6 +102,10 @@ async fn run_command(command: Command) -> Result<()> {
         Command::Connect(args) => {
             connect_vpn(args).await?;
         }
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        Command::Userspace { config, listen } => {
+            fips_private_mesh::userspace::run(config.unwrap_or_else(default_config_path), listen).await?;
+        }
         Command::JoinRequest(args) => {
             pairing_qr::run_join_request(args).await?;
         }

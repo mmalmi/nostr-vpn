@@ -78,6 +78,32 @@ On Windows, run `nvpn service install` from an elevated shell and check it with
 
 Linux update checks select packages for your distribution and architecture. Automatic downloads stay in the background and are remembered across app restarts. Choose **Show download** to open the folder and install the package; the app never opens an installer or browser automatically.
 
+## Userspace proxy
+
+On Linux, macOS, or Windows, use an approved, user-readable profile to reach
+mesh services without administrator privileges, a TUN device, or changes to
+host routes and DNS. Run the proxy in the foreground on a trusted host.
+Any local process can use the listener without authentication.
+
+```bash
+nvpn userspace --config "$CONFIG" --listen 127.0.0.1:1055
+```
+
+In another terminal, substitute a peer's MagicDNS name or mesh IPv4 address
+and service port. Both protocols use the same loopback port.
+
+```bash
+curl --proxy socks5h://127.0.0.1:1055 http://peer:8080/
+curl --proxy http://127.0.0.1:1055 --proxytunnel http://peer:8080/
+```
+
+Only applications configured to use the proxy send traffic through it.
+`socks5h` passes names to nvpn for lookup in the profile's MagicDNS records.
+Unknown names and destinations without a mesh route fail locally. A configured
+private peer exit can carry other IPv4 destinations. The proxy supports TCP
+CONNECT only. UDP, IPv6, public DNS, paid exits, and WireGuard upstreams are
+unavailable in this mode. Stop with Ctrl+C and restart after profile changes.
+
 ## Containers and headless nodes
 
 Use a Linux CLI archive matching the container architecture. Persist the config
@@ -85,7 +111,7 @@ directory, including its key sidecars, and pass the same `--config` path to ever
 command. The [Umbrel image and Compose files](umbrel) provide an existing packaged
 daemon and web interface; `Dockerfile.e2e` is a source-built test fixture.
 
-- Run with root, `/dev/net/tun`, `NET_ADMIN`, and `iproute2`. Include `nftables`
+- For a system tunnel, run with root, `/dev/net/tun`, `NET_ADMIN`, and `iproute2`. Include `nftables`
   for exit protection and `iptables` for exit forwarding and legacy-rule cleanup.
   Version 4.1.18 also requires `iptables` for plain mesh startup. Current source
   skips the optional legacy sweep with a warning if the tool is missing; cleanup

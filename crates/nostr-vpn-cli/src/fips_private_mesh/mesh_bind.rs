@@ -1,6 +1,24 @@
 async fn bind_fips_private_mesh(
     config: &FipsPrivateTunnelConfig,
 ) -> Result<Arc<FipsPrivateMeshRuntime>> {
+    let runtime = bind_mesh_endpoint(config).await?;
+    #[cfg(feature = "paid-exit")]
+    if let Err(error) = credit::bind(
+        &runtime,
+        &config.paid_route_wallet_data_dir,
+        &config.identity_nsec,
+        &config.network_id,
+    )
+    .await
+    {
+        tracing::warn!("peer credit unavailable for this tunnel: {error}");
+    }
+    Ok(runtime)
+}
+
+async fn bind_mesh_endpoint(
+    config: &FipsPrivateTunnelConfig,
+) -> Result<Arc<FipsPrivateMeshRuntime>> {
     let scope = config
         .ethernet_underlay
         .is_none()
@@ -64,16 +82,5 @@ async fn bind_fips_private_mesh(
         )
         .await?,
     );
-    #[cfg(feature = "paid-exit")]
-    if let Err(error) = credit::bind(
-        &runtime,
-        &config.paid_route_wallet_data_dir,
-        &config.identity_nsec,
-        &config.network_id,
-    )
-    .await
-    {
-        tracing::warn!("peer credit unavailable for this tunnel: {error}");
-    }
     Ok(runtime)
 }
