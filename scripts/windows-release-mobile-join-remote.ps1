@@ -133,9 +133,14 @@ function Normalize-ComparableWindowsPath {
 }
 
 function Test-OwnedServiceConfig {
-  param([string]$CommandLine, [string]$ExpectedConfig)
-  $match = [regex]::Match($CommandLine, '^"[^"]+" daemon --service --config "(?<config>[^"]+)" --iface "[^"]+" --mesh-refresh-interval-secs [1-9][0-9]*\s*$')
+  param([string]$CommandLine, [string]$ExpectedConfig, [ref]$Binary)
+  # The service manager can leave tokens without spaces unquoted.
+  $match = [regex]::Match(
+    $CommandLine,
+    '^(?:"(?<binary>[^"]+)"|(?<binary>[^\s"]+)) daemon --service --config "(?<config>[^"]+)" --iface (?:"[^"]+"|[^\s"]+) --mesh-refresh-interval-secs [1-9][0-9]*\s*$'
+  )
   if (!$match.Success) { return $false }
+  $Binary.Value = $match.Groups['binary'].Value
   return [string]::Equals(
     (Normalize-ComparableWindowsPath $match.Groups['config'].Value),
     (Normalize-ComparableWindowsPath $ExpectedConfig),
@@ -359,19 +364,14 @@ switch ($Mode) {
       -Filter "Name='$ServiceName'" -ErrorAction SilentlyContinue
     if ($Service) {
       $Config = Resolve-CanonicalConfig
-      $Command = [regex]::Match(
-        [string]$Service.PathName,
-        '^"(?<binary>[^"]+)"(?<arguments> .*)$'
-      )
-      if (
-        !$Command.Success -or
-        !(Test-OwnedServiceConfig ([string]$Service.PathName) $Config)
-      ) {
+      $ServiceExecutable = ""
+      if (!(Test-OwnedServiceConfig ([string]$Service.PathName) $Config ([ref]$ServiceExecutable))) {
         throw "refusing to remove a Windows service outside this candidate profile"
       }
-      $ServiceExecutable = $Command.Groups['binary'].Value
       if (
+        (Normalize-ComparableWindowsPath $ServiceExecutable) -ine (Normalize-ComparableWindowsPath $CliExe) -or
         !(Test-Path -LiteralPath $ServiceExecutable -PathType Leaf) -or
+        (Get-Sha256 $ServiceExecutable) -ne $VerifiedCliSha256 -or
         (Get-Sha256 $ServiceExecutable) -ne (Get-Sha256 $CliExe)
       ) {
         throw "refusing to remove a Windows service outside this candidate artifact"
