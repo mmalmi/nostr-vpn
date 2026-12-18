@@ -63,6 +63,25 @@ mod started_runtime_journal_tests {
 mod windows_network_cleanup_journal_tests {
     use super::*;
 
+    #[test]
+    fn profile_journal_survives_replacement_and_rejects_linked_input() {
+        let dir = std::env::temp_dir().join(format!("nvpn-profile-{}", rand::random::<u128>()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("daemon.cleanup.json");
+        let state = DaemonNetworkCleanupState::default();
+        for _ in 0..2 {
+            write_daemon_network_cleanup_state(&path, &state).unwrap();
+            let restored = read_daemon_network_cleanup_state(&path).unwrap().unwrap();
+            assert_eq!(
+                serde_json::to_value(restored).unwrap(),
+                serde_json::to_value(&state).unwrap()
+            );
+        }
+        fs::hard_link(&path, dir.join("linked")).unwrap();
+        assert!(read_daemon_network_cleanup_state(&path).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     fn native_cleanup(
         owner_token: &str,
         service_owned: bool,

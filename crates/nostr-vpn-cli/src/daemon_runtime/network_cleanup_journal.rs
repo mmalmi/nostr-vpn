@@ -17,7 +17,29 @@ pub(crate) fn read_daemon_network_cleanup_state(
             .with_context(|| format!("failed to read daemon cleanup file {}", path.display()))?;
         raw
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let raw = {
+        use std::io::Read as _;
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let parent = path.parent().context("missing Windows cleanup directory")?;
+        let _guards = nostr_vpn_core::windows_file_security::lock_existing_directories(parent)?;
+        // Keep the file and its ancestors pinned through ACL validation and
+        // the read, even when the profile's owner can replace directory entries.
+        let mut file = runtime_open_options_no_follow()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)?;
+        set_daemon_cleanup_file_permissions(path)?;
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw)?;
+        raw
+    };
+    #[cfg(target_os = "macos")]
     let raw = {
         if !path.exists() {
             return Ok(None);
@@ -37,9 +59,8 @@ pub(crate) fn read_daemon_network_cleanup_state(
                 && !trimmed.is_empty()
                 && let Ok(parsed) = serde_json::from_slice::<DaemonNetworkCleanupState>(trimmed)
             {
-                // Linux reads through a validated handle in a user-controlled
-                // parent. Do not reopen that pathname just to remove padding.
-                #[cfg(not(target_os = "linux"))]
+                // Do not reopen a validated user-controlled path to remove padding.
+                #[cfg(target_os = "macos")]
                 if let Err(error) = write_private_runtime_file_atomically(path, trimmed) {
                     eprintln!(
                         "daemon: parsed padded cleanup file {} but failed to rewrite clean copy: {}",

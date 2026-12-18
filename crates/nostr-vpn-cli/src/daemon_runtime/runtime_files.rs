@@ -44,6 +44,16 @@ fn write_runtime_file_atomically_with_mode(
     let parent = path
         .parent()
         .ok_or_else(|| anyhow!("runtime file has no parent: {}", path.display()))?;
+    // The service also journals alongside per-user profiles. Their inherited
+    // ACLs are unsafe for cleanup secrets and fail the service's reload check.
+    #[cfg(windows)]
+    let protected_journal = if durable && unix_mode == 0o600 {
+        use nostr_vpn_core::windows_file_security as security;
+        let (guards, machine) = security::prepare_private_write_target(path)?;
+        (machine || security::is_local_system_process()?).then_some(guards)
+    } else {
+        None
+    };
     let file_name = path
         .file_name()
         .and_then(|value| value.to_str())
@@ -64,8 +74,17 @@ fn write_runtime_file_atomically_with_mode(
         {
             options.mode(unix_mode);
         }
-        #[cfg(not(unix))]
-        let _ = unix_mode;
+        #[cfg(windows)]
+        if protected_journal.is_some() {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE};
+            use windows_sys::Win32::Storage::FileSystem::{WRITE_DAC, WRITE_OWNER};
+
+            // Deny other opens until the new handle has a private ACL.
+            options
+                .share_mode(0)
+                .access_mode(GENERIC_READ | GENERIC_WRITE | WRITE_DAC | WRITE_OWNER);
+        }
         match options.open(&candidate) {
             Ok(file) => {
                 temp_file = Some(file);
@@ -87,6 +106,15 @@ fn write_runtime_file_atomically_with_mode(
         )
     })?;
     let mut file = temp_file.expect("temp file set with temp path");
+    #[cfg(windows)]
+    if protected_journal.is_some()
+        && let Err(error) =
+            nostr_vpn_core::windows_file_security::finalize_protected_temp_file(&file, &temp_path)
+    {
+        drop(file);
+        let _ = fs::remove_file(&temp_path);
+        return Err(error).context("protect Windows cleanup intent before writing");
+    }
     if let Err(error) = file.write_all(contents) {
         let _ = fs::remove_file(&temp_path);
         return Err(error)
