@@ -429,26 +429,6 @@ pub(crate) fn wait_for_running_daemon_control_ready(
     wait_for_daemon_control_ready(config_path, pid, daemon_control_startup_ready_timeout())
 }
 
-#[cfg(test)]
-pub(crate) fn daemon_control_vpn_transition_timeout(request: DaemonControlRequest) -> Duration {
-    if matches!(
-        request,
-        DaemonControlRequest::Pause | DaemonControlRequest::Resume
-    ) {
-        #[cfg(target_os = "macos")]
-        {
-            return Duration::from_secs(30);
-        }
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            return Duration::from_secs(2);
-        }
-    }
-
-    Duration::ZERO
-}
-
 fn control_daemon(args: ControlArgs, request: DaemonControlRequest) -> Result<()> {
     let config_path = args.config.unwrap_or_else(default_config_path);
     let status = daemon_status(&config_path)?;

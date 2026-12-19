@@ -1,6 +1,6 @@
 #[cfg(target_os = "macos")]
 use crate::macos_file_io as fs;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use fs::OpenOptions;
 use std::collections::{HashMap, HashSet};
 #[cfg(not(target_os = "macos"))]
@@ -9,7 +9,7 @@ use std::fs;
 use std::io::Write;
 use std::net::IpAddr;
 #[cfg(all(unix, not(target_os = "macos")))]
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};

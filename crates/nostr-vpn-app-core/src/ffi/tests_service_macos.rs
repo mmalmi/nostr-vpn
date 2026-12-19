@@ -354,3 +354,97 @@ exit 0
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_service_install_waits_for_transient_startup_transition() {
+        use std::os::unix::fs::PermissionsExt;
+
+        #[derive(Debug)]
+        struct NoopPrivilegedRunner;
+
+        impl PrivilegedCommandRunner for NoopPrivilegedRunner {
+            fn run(&self, _executable: String, _args: Vec<String>) -> PrivilegedCommandOutput {
+                PrivilegedCommandOutput {
+                    success: true,
+                    cancelled: false,
+                    stdout: Vec::new(),
+                    stderr: Vec::new(),
+                }
+            }
+        }
+
+        let dir = unique_service_test_dir("nvpn-app-core-install-transition");
+        let counter_path = dir.join("status-count.txt");
+        let script_path = dir.join("nvpn");
+        let counter_literal = counter_path
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let script = format!(
+            r#"#!/bin/sh
+COUNTER="{counter_literal}"
+if [ "$1" = "service" ] && [ "$2" = "status" ]; then
+  count=0
+  if [ -f "$COUNTER" ]; then
+    count=$(cat "$COUNTER")
+  fi
+  count=$((count + 1))
+  printf '%s' "$count" > "$COUNTER"
+  if [ "$count" -lt 3 ]; then
+    cat <<'JSON'
+{{"supported":true,"installed":true,"disabled":false,"loaded":true,"running":false,"pid":null,"label":"fi.siriusbusiness.nvpn.test","binary_version":"4.1.27"}}
+JSON
+  else
+    cat <<'JSON'
+{{"supported":true,"installed":true,"disabled":false,"loaded":true,"running":true,"pid":456,"label":"fi.siriusbusiness.nvpn.test","binary_version":"4.1.27"}}
+JSON
+  fi
+  exit 0
+fi
+if [ "$1" = "status" ]; then
+  cat <<'JSON'
+{{"daemon":{{"running":true,"state":{{"updated_at":1,"binary_version":"4.1.27","local_endpoint":"","advertised_endpoint":"","listen_port":0,"vpn_enabled":false,"vpn_active":false,"vpn_status":"Paused","expected_peer_count":0,"connected_peer_count":0,"mesh_ready":false,"peers":[]}}}}}}
+JSON
+  exit 0
+fi
+exit 0
+"#
+        );
+        fs::write(&script_path, script).expect("write fake nvpn");
+        let mut permissions = fs::metadata(&script_path)
+            .expect("fake nvpn metadata")
+            .permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script_path, permissions).expect("make fake nvpn executable");
+
+        let error = anyhow!("boom");
+        let mut runtime = NativeAppRuntime::from_startup_error(&error);
+        runtime.startup_error = None;
+        runtime.last_error.clear();
+        runtime.config_path = dir.join("config.toml");
+        create_test_network(&mut runtime, "Home");
+        runtime
+            .config
+            .save(&runtime.config_path)
+            .expect("save test config");
+        runtime.nvpn_bin = Some(script_path);
+        runtime.expected_service_binary_version = "4.1.27".into();
+        runtime.privileged_command_runner =
+            Some(PrivilegedCommandRunnerHandle(Arc::new(NoopPrivilegedRunner)));
+
+        runtime.dispatch(NativeAppAction::InstallSystemService);
+
+        assert!(runtime.last_error.is_empty(), "{}", runtime.last_error);
+        assert!(runtime.service_installed);
+        assert!(runtime.service_running);
+        assert_eq!(runtime.service_binary_version, "4.1.27");
+        assert_eq!(
+            fs::read_to_string(&counter_path)
+                .expect("read status poll count")
+                .trim(),
+            "3"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }

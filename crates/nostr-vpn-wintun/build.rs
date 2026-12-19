@@ -17,7 +17,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_HOME");
     println!("cargo:rerun-if-env-changed=HOME");
     println!("cargo:rerun-if-env-changed=USERPROFILE");
-    let bytes = verified_wintun_dll().unwrap_or_else(|error| panic!("{error}"));
+    let (bytes, expected_hash) = verified_wintun_dll().unwrap_or_else(|error| panic!("{error}"));
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
     let profile = env::var("PROFILE").expect("PROFILE");
@@ -36,9 +36,10 @@ fn main() {
         "cargo:rustc-env=NOSTR_VPN_WINTUN_DLL_SOURCE={}",
         target_dll.display()
     );
+    println!("cargo:rustc-env=NOSTR_VPN_WINTUN_DLL_SHA256={expected_hash}");
 }
 
-fn verified_wintun_dll() -> Result<Vec<u8>, String> {
+fn verified_wintun_dll() -> Result<(Vec<u8>, &'static str), String> {
     let (arch_dir, expected_hash) = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("x86") => (
             "x86",
@@ -97,7 +98,7 @@ fn verified_wintun_dll() -> Result<Vec<u8>, String> {
         // Every matching package must verify; a stale second copy is an error.
         verified = Some(bytes);
     }
-    verified.ok_or_else(|| {
+    verified.map(|bytes| (bytes, expected_hash)).ok_or_else(|| {
         format!(
             "pinned {WINTUN_PACKAGE}/wintun/bin/{arch_dir}/wintun.dll not found under {}",
             registry_src.display()

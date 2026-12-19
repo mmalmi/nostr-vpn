@@ -53,28 +53,32 @@ fn spawn_windows_fips_tun_read_thread(
             {
                 let _t =
                     crate::pipeline_profile::Timer::start(crate::pipeline_profile::Stage::TunRead);
-                let payload = packet.bytes().to_vec();
+                let raw = packet.bytes();
+                let mut payload = mesh.endpoint().alloc_send_buffer(raw.len());
+                payload.extend_from_slice(raw);
                 drop(packet);
                 batch_bytes = batch_bytes.saturating_add(payload.len());
                 if packet_debug {
                     eprintln!(
                         "fips: Windows Wintun read {} bytes {}",
                         payload.len(),
-                        describe_ip_packet(&payload)
+                        describe_ip_packet(payload.as_slice())
                     );
                 }
                 batch.push(payload);
                 while batch.len() < WINDOWS_FIPS_TUN_READ_BURST {
                     match session.try_receive() {
                         Ok(Some(packet)) => {
-                            let payload = packet.bytes().to_vec();
+                            let raw = packet.bytes();
+                            let mut payload = mesh.endpoint().alloc_send_buffer(raw.len());
+                            payload.extend_from_slice(raw);
                             drop(packet);
                             batch_bytes = batch_bytes.saturating_add(payload.len());
                             if packet_debug {
                                 eprintln!(
                                     "fips: Windows Wintun read {} bytes {}",
                                     payload.len(),
-                                    describe_ip_packet(&payload)
+                                    describe_ip_packet(payload.as_slice())
                                 );
                             }
                             batch.push(payload);

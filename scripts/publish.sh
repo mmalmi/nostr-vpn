@@ -22,6 +22,17 @@ PLAN_ONLY=0
 PREFLIGHT_ONLY=0
 WAIT_TIME="${CARGO_PUBLISH_WAIT_SECS:-30}"
 FAILED_CRATES=()
+TEMP_PATHS=()
+
+cleanup_temp_paths() {
+    local path
+    for path in "${TEMP_PATHS[@]:-}"; do
+        if [[ -n "$path" && -e "$path" ]]; then
+            rm -rf "$path"
+        fi
+    done
+}
+trap cleanup_temp_paths EXIT
 
 for arg in "$@"; do
     case "$arg" in
@@ -43,7 +54,7 @@ for arg in "$@"; do
     esac
 done
 
-DEPENDENCY_CRATES=("nvpn-cdk-spilman" "nvpn-cashu-service")
+DEPENDENCY_CRATES=("nvpn-cdk-spilman" "nvpn-cashu-service" "peer-payments")
 
 TIER_1_CRATES=(
     "nostr-vpn-core"
@@ -163,6 +174,62 @@ output.chmod(0o600)
 PY
 }
 
+reuse_exact_preflight_package_receipts() {
+    verify_exact_release_source
+    cargo metadata --locked --no-deps --format-version 1 \
+        | python3 -c '
+import hashlib
+import json
+import pathlib
+import sys
+
+receipt_dir = pathlib.Path(sys.argv[1])
+expected_commit = sys.argv[2]
+expected_tree = sys.argv[3]
+expected_tag = sys.argv[4]
+crates = sys.argv[5:]
+
+metadata = json.load(sys.stdin)
+target_dir = pathlib.Path(metadata["target_directory"])
+versions = {pkg["name"]: pkg["version"] for pkg in metadata["packages"]}
+
+if not crates:
+    raise SystemExit(1)
+
+for crate in crates:
+    receipt_path = receipt_dir / f"{crate}.json"
+    if not receipt_path.is_file() or receipt_path.is_symlink():
+        raise SystemExit(1)
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    if (
+        receipt.get("schema") != 1
+        or receipt.get("kind") != "nvpn-cargo-package-publication-v1"
+        or receipt.get("crate") != crate
+        or receipt.get("appGitSha") != expected_commit
+        or receipt.get("appGitTree") != expected_tree
+        or receipt.get("releaseTag") != expected_tag
+    ):
+        raise SystemExit(1)
+    version = versions.get(crate)
+    if not version:
+        raise SystemExit(1)
+    package_path = target_dir / "package" / f"{crate}-{version}.crate"
+    if not package_path.is_file() or package_path.is_symlink():
+        raise SystemExit(1)
+    payload = package_path.read_bytes()
+    if (
+        len(payload) != receipt.get("packageSize")
+        or hashlib.sha256(payload).hexdigest() != receipt.get("packageSha256")
+    ):
+        raise SystemExit(1)
+' \
+            "$PACKAGE_RECEIPT_DIR" \
+            "$EXPECTED_COMMIT" \
+            "$EXPECTED_TREE" \
+            "$EXPECTED_TAG" \
+            "${ALL_CRATES[@]}"
+}
+
 verify_published_crate() {
     local crate="$1"
     local version expected downloaded actual
@@ -187,6 +254,7 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["packageSha256"])
 ' "$PACKAGE_RECEIPT_DIR/${crate}.json"
     )"
     downloaded="$(mktemp "${TMPDIR:-/tmp}/nvpn-crate.XXXXXX")"
+    TEMP_PATHS+=("$downloaded")
     for _ in {1..20}; do
         if curl -fsSL \
             "https://static.crates.io/crates/${crate}/${crate}-${version}.crate" \
@@ -210,20 +278,28 @@ print(json.load(open(sys.argv[1], encoding="utf-8"))["packageSha256"])
 }
 
 preflight_crates_io_credentials() {
-    local crate
+    local crate pids=() crates=() status=0 i
 
     # crates.io no longer exposes an API-token identity lookup. Cargo's
     # read-only owner query is the supported way to resolve the configured
     # credential provider without uploading. The owners response is public, so
     # the first cargo publish remains the server-side permission check. Query
-    # every crate in the plan before packaging.
+    # every crate in the plan in parallel before packaging.
     for crate in "${ALL_CRATES[@]}"; do
-        if ! cargo owner --list --registry crates-io "$crate" >/dev/null; then
-            echo "Cargo could not resolve crates.io credentials for ${crate}." >&2
-            return 1
-        fi
-        echo "[ok] Cargo credential provider is ready for ${crate}"
+        cargo owner --list --registry crates-io "$crate" >/dev/null &
+        pids+=("$!")
+        crates+=("$crate")
     done
+    for i in "${!pids[@]}"; do
+        crate="${crates[$i]}"
+        if ! wait "${pids[$i]}"; then
+            echo "Cargo could not resolve crates.io credentials for ${crate}." >&2
+            status=1
+        else
+            echo "[ok] Cargo credential provider is ready for ${crate}"
+        fi
+    done
+    return "$status"
 }
 
 publish_crate() {
@@ -257,41 +333,67 @@ publish_crate() {
 
 prepare_payment_dependencies() {
     local crate version manifest package_dir archive code files pending=()
-    for crate in ${DEPENDENCY_CRATES[@]+"${DEPENDENCY_CRATES[@]}"}; do
-        # Keep unchanged dependency versions on crates.io. Repackaging them at
-        # every app commit changes Cargo's VCS metadata and archive checksum.
-        read -r version manifest < <(
-            cargo metadata --locked --no-deps --format-version 1 | python3 -c '
-import json,sys
-p = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == sys.argv[1])
-print(p["version"], p["manifest_path"])
-' "$crate"
-        )
-        package_dir="$(dirname "$manifest")"
-        archive="$(mktemp "${TMPDIR:-/tmp}/nvpn-dependency.XXXXXX")"
-        if ! code="$(curl -sSL --connect-timeout 15 --max-time 60 -w '%{http_code}' \
-            "https://static.crates.io/crates/${crate}/${crate}-${version}.crate" -o "$archive")"; then
-            rm -f "$archive"
+    local metadata tmp_dir i pids=() crates=() versions=() manifests=()
+    if [[ ${#DEPENDENCY_CRATES[@]} -eq 0 ]]; then
+        ALL_CRATES=("${TIER_1_CRATES[@]}" "${TIER_2_CRATES[@]}")
+        return 0
+    fi
+    metadata="$(cargo metadata --locked --no-deps --format-version 1)"
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-dependencies.XXXXXX")"
+    TEMP_PATHS+=("$tmp_dir")
+    while IFS=$'\t' read -r crate version manifest; do
+        crates+=("$crate")
+        versions+=("$version")
+        manifests+=("$manifest")
+        (
+            code="$(curl -sSL --connect-timeout 15 --max-time 60 -w '%{http_code}' \
+                "https://static.crates.io/crates/${crate}/${crate}-${version}.crate" \
+                -o "$tmp_dir/${crate}.crate")"
+            printf '%s\n' "$code" >"$tmp_dir/${crate}.code"
+        ) &
+        pids+=("$!")
+    done < <(
+        printf '%s' "$metadata" | python3 -c '
+import json, sys
+pkgs = {p["name"]: p for p in json.load(sys.stdin)["packages"]}
+for name in sys.argv[1:]:
+    p = pkgs[name]
+    print(name, p["version"], p["manifest_path"], sep="\t")
+' "${DEPENDENCY_CRATES[@]}"
+    )
+    for i in "${!pids[@]}"; do
+        if ! wait "${pids[$i]}"; then
+            rm -rf "$tmp_dir"
             return 1
         fi
+    done
+    for i in "${!crates[@]}"; do
+        crate="${crates[$i]}"
+        version="${versions[$i]}"
+        manifest="${manifests[$i]}"
+        package_dir="$(dirname "$manifest")"
+        archive="$tmp_dir/${crate}.crate"
+        code="$(cat "$tmp_dir/${crate}.code")"
+        # Keep unchanged dependency versions on crates.io. Repackaging them at
+        # every app commit changes Cargo's VCS metadata and archive checksum.
         case "$code" in
             200)
                 if ! files="$(cargo package --locked -p "$crate" --list)" \
                     || ! python3 "$SCRIPT_DIR/verify-cargo-registry-dependency.py" \
                         "$crate" "$version" "$package_dir" "$archive" <<<"$files"; then
-                    rm -f "$archive"
+                    rm -rf "$tmp_dir"
                     return 1
                 fi
                 ;;
             403|404) pending+=("$crate") ;;
             *)
-                rm -f "$archive"
+                rm -rf "$tmp_dir"
                 echo "Cannot check registry dependency ${crate}: HTTP ${code}" >&2
                 return 1
                 ;;
         esac
-        rm -f "$archive"
     done
+    rm -rf "$tmp_dir"
     DEPENDENCY_CRATES=(${pending[@]+"${pending[@]}"})
     # Selected new workspace packages are verified together. Unchanged
     # dependencies resolve from their actual registry archives and checksums.
@@ -310,13 +412,61 @@ verify_cargo_packages() {
     cargo package --locked "${package_args[@]}"
 }
 
+wait_for_crates_io_index() {
+    local metadata deadline now all_ready crate version url
+    metadata="$(cargo metadata --locked --no-deps --format-version 1)"
+    deadline="$(( $(date +%s) + WAIT_TIME ))"
+    echo ""
+    echo "Waiting up to ${WAIT_TIME}s for crates.io sparse index visibility..."
+    while :; do
+        all_ready=1
+        while IFS=$'\t' read -r crate version url; do
+            if ! curl -fsSL --connect-timeout 5 --max-time 10 "$url" 2>/dev/null \
+                | grep -Fq "\"vers\":\"${version}\""
+            then
+                all_ready=0
+                break
+            fi
+        done < <(
+            printf '%s' "$metadata" | python3 -c '
+import json, sys
+pkgs = {p["name"]: p["version"] for p in json.load(sys.stdin)["packages"]}
+for name in sys.argv[1:]:
+    low = name.lower()
+    if len(low) == 1:
+        rel = f"1/{low}"
+    elif len(low) == 2:
+        rel = f"2/{low}"
+    elif len(low) == 3:
+        rel = f"3/{low[0]}/{low}"
+    else:
+        rel = f"{low[:2]}/{low[2:4]}/{low}"
+    print(f"{name}\t{pkgs[name]}\thttps://index.crates.io/{rel}")
+' "$@"
+        )
+        if [[ "$all_ready" -eq 1 ]]; then
+            sleep 2
+            echo "[ok] crates.io sparse index updated for: $*"
+            return 0
+        fi
+        now="$(date +%s)"
+        if (( now >= deadline )); then
+            echo "Proceeding after ${WAIT_TIME}s sparse-index wait for: $*"
+            return 0
+        fi
+        sleep 2
+    done
+}
+
 publish_tier() {
     local tier_name="$1"
-    shift
+    local wait_after="${2:-1}"
+    shift 2
 
     local crates=("$@")
     local log_dir
     log_dir="$(mktemp -d "${TMPDIR:-/tmp}/nostr-vpn-publish.XXXXXX")"
+    TEMP_PATHS+=("$log_dir")
     local pids=()
     local crate
 
@@ -346,10 +496,8 @@ publish_tier() {
 
     rm -rf "$log_dir"
 
-    if [[ "$status" -eq 0 && "$published" -eq 1 && -z "$DRY_RUN" ]]; then
-        echo ""
-        echo "Waiting ${WAIT_TIME}s for crates.io to index this tier..."
-        sleep "$WAIT_TIME"
+    if [[ "$status" -eq 0 && "$published" -eq 1 && "$wait_after" -eq 1 && -z "$DRY_RUN" ]]; then
+        wait_for_crates_io_index "${crates[@]}"
     fi
 
     return 0
@@ -386,12 +534,18 @@ if [[ "$PREFLIGHT_ONLY" -eq 1 ]]; then
     preflight_crates_io_credentials
 fi
 
-verify_cargo_packages
-if [[ -z "$DRY_RUN" ]]; then
-    verify_exact_release_source
-    for crate in "${ALL_CRATES[@]}"; do
-        bind_package_digest "$crate"
-    done
+if [[ "$PREFLIGHT_ONLY" -eq 0 && -z "$DRY_RUN" ]] \
+    && reuse_exact_preflight_package_receipts
+then
+    echo "[ok] Reusing exact verified Cargo package receipts from preflight."
+else
+    verify_cargo_packages
+    if [[ -z "$DRY_RUN" ]]; then
+        verify_exact_release_source
+        for crate in "${ALL_CRATES[@]}"; do
+            bind_package_digest "$crate"
+        done
+    fi
 fi
 if [[ "$PREFLIGHT_ONLY" -eq 1 || -n "$DRY_RUN" ]]; then
     echo "[ok] Every distributable Cargo package built successfully."
@@ -399,13 +553,27 @@ if [[ "$PREFLIGHT_ONLY" -eq 1 || -n "$DRY_RUN" ]]; then
 fi
 
 # The maintained payment dependencies must exist before the application crates.
+# nvpn-cdk-spilman and peer-payments have no dependency on each other, while
+# nvpn-cashu-service depends on nvpn-cdk-spilman.
+dep_tier_1=()
+dep_tier_2=()
 for crate in ${DEPENDENCY_CRATES[@]+"${DEPENDENCY_CRATES[@]}"}; do
-    publish_tier "Dependency" "$crate"
+    case "$crate" in
+        nvpn-cdk-spilman|peer-payments) dep_tier_1+=("$crate") ;;
+        *) dep_tier_2+=("$crate") ;;
+    esac
+done
+if [[ ${#dep_tier_1[@]} -gt 0 ]]; then
+    publish_tier "Dependency Tier 1" 1 "${dep_tier_1[@]}"
+    [[ ${#FAILED_CRATES[@]} -eq 0 ]] || exit 1
+fi
+for crate in ${dep_tier_2[@]+"${dep_tier_2[@]}"}; do
+    publish_tier "Dependency Tier 2" 1 "$crate"
     [[ ${#FAILED_CRATES[@]} -eq 0 ]] || exit 1
 done
-publish_tier "Tier 1" "${TIER_1_CRATES[@]}"
+publish_tier "Tier 1" 1 "${TIER_1_CRATES[@]}"
 [[ ${#FAILED_CRATES[@]} -eq 0 ]] || exit 1
-publish_tier "Tier 2" "${TIER_2_CRATES[@]}"
+publish_tier "Tier 2" 0 "${TIER_2_CRATES[@]}"
 
 if [[ ${#FAILED_CRATES[@]} -eq 0 ]]; then
     echo "[ok] All crates published successfully!"

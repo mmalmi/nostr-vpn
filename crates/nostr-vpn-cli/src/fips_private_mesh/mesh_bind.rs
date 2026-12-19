@@ -1,6 +1,24 @@
 async fn bind_fips_private_mesh(
     config: &FipsPrivateTunnelConfig,
 ) -> Result<Arc<FipsPrivateMeshRuntime>> {
+    let runtime = bind_mesh_endpoint(config).await?;
+    #[cfg(feature = "paid-exit")]
+    if let Err(error) = credit::bind(
+        &runtime,
+        &config.paid_route_wallet_data_dir,
+        &config.identity_nsec,
+        &config.network_id,
+    )
+    .await
+    {
+        tracing::warn!("peer credit unavailable for this tunnel: {error}");
+    }
+    Ok(runtime)
+}
+
+async fn bind_mesh_endpoint(
+    config: &FipsPrivateTunnelConfig,
+) -> Result<Arc<FipsPrivateMeshRuntime>> {
     let scope = config
         .ethernet_underlay
         .is_none()
@@ -17,6 +35,11 @@ async fn bind_fips_private_mesh(
         advertise_public_endpoint: config.advertise_public_endpoint,
         nostr_discovery_enabled: config.nostr_discovery_enabled,
         advertise_on_nostr: config.advertise_on_nostr,
+        nostr_relays: if config.nostr_pubsub.forwarding() {
+            config.nostr_relays.clone()
+        } else {
+            Vec::new()
+        },
         webrtc_enabled: config.webrtc_enabled,
         stun_servers: config.stun_servers.clone(),
         websocket: config.websocket.clone(),
@@ -44,7 +67,7 @@ async fn bind_fips_private_mesh(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     let local_tunnel_ips = Vec::new();
 
-    Ok(Arc::new(
+    let runtime = Arc::new(
         FipsPrivateMeshRuntime::bind_with_config_scoped(
             config.identity_nsec.clone(),
             scope,
@@ -58,5 +81,6 @@ async fn bind_fips_private_mesh(
             ),
         )
         .await?,
-    ))
+    );
+    Ok(runtime)
 }

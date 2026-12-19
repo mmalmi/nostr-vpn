@@ -66,13 +66,24 @@ impl NativeAppRuntime {
 
     fn refresh_service_after_install(&mut self) -> Result<()> {
         // The macOS authorization API confirms that the installer launched,
-        // but does not return its exit status. Check the protected helper once.
+        // but does not return its exit status. Poll briefly for launchd to
+        // finish spawning, then verify the protected helper version.
         if !cfg!(target_os = "macos") {
             return self.refresh_service_status();
         }
-        self.read_service_status(true)?;
-        if !self.service_installed || !self.service_running {
-            return Err(anyhow!("The background service did not start after installation."));
+        let deadline = Instant::now() + MACOS_SERVICE_INSTALL_VERIFY_TIMEOUT;
+        loop {
+            self.read_service_status(true)?;
+            if self.service_installed && self.service_running {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(anyhow!(
+                    "The background service did not start after installation."
+                ));
+            }
+            std::thread::sleep(remaining.min(MACOS_SERVICE_INSTALL_VERIFY_POLL_INTERVAL));
         }
         let expected = &self.expected_service_binary_version;
         let actual = &self.service_binary_version;

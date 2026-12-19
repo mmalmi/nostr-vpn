@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use cdk::wallet::{WalletRepository, WalletRepositoryBuilder};
 use crate::sqlite::WalletSqliteDatabase;
-use std::fs::{self, File};
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::{Mutex, MutexGuard};
@@ -89,7 +89,7 @@ impl CashuWalletService {
         migrate_legacy_seed: bool,
         proxy: Option<url::Url>,
     ) -> Result<Self> {
-        fs::create_dir_all(cashu_wallet_dir(data_dir))
+        crate::private_file::ensure_private_dir(&cashu_wallet_dir(data_dir))
             .context("failed to create the Cashu wallet directory")?;
         let writer_lock = acquire_wallet_writer_lock(data_dir)?;
         anyhow::ensure!(
@@ -97,11 +97,15 @@ impl CashuWalletService {
             "A wallet restore is pending; resume it with the same encrypted backup"
         );
         let resolved = resolve_wallet_seed(data_dir, seed_store, migrate_legacy_seed)?;
+        let db_path = cashu_wallet_db_path(data_dir);
+        crate::private_file::prepare_private_sqlite_file(&db_path)
+            .context("failed to secure Cashu wallet database permissions")?;
         let localstore = Arc::new(
-            WalletSqliteDatabase::new(cashu_wallet_db_path(data_dir))
+            WalletSqliteDatabase::new(db_path.clone())
                 .await
                 .context("failed to open Cashu wallet database")?,
         );
+        crate::private_file::tighten_private_sqlite_sidecars(&db_path);
         #[cfg(feature = "spilman-wallet-http")]
         let http_client = match proxy.as_ref() {
             Some(proxy) => reqwest::Client::builder()

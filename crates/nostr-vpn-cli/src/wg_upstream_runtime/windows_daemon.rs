@@ -391,11 +391,6 @@ fn resolve_windows_wireguard_tools() -> Result<WindowsWireGuardTools> {
 #[cfg(target_os = "windows")]
 fn resolve_windows_wireguard_tool(name: &str) -> Result<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent()
-    {
-        candidates.push(dir.join(name));
-    }
     if let Some(program_files) = std::env::var_os("ProgramFiles") {
         candidates.push(PathBuf::from(program_files).join("WireGuard").join(name));
     }
@@ -407,6 +402,11 @@ fn resolve_windows_wireguard_tool(name: &str) -> Result<PathBuf> {
         );
     }
     candidates.push(PathBuf::from(r"C:\Program Files\WireGuard").join(name));
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join(name));
+    }
 
     for candidate in candidates {
         if candidate.is_file() {
@@ -414,20 +414,7 @@ fn resolve_windows_wireguard_tool(name: &str) -> Result<PathBuf> {
         }
     }
 
-    let output = ProcessCommand::new("where")
-        .arg(name)
-        .bounded_output(&format!("search PATH for {name}"))?;
-    if output.status.success() {
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Some(path) = stdout.lines().map(str::trim).find(|line| !line.is_empty()) {
-            let path = PathBuf::from(path);
-            if path.is_file() {
-                return Ok(path);
-            }
-        }
-    }
-
-    Err(anyhow!("{name} not found"))
+    Err(anyhow!("{name} not found in trusted WireGuard directories"))
 }
 
 #[cfg(any(test, target_os = "windows"))]
@@ -846,7 +833,17 @@ fn ensure_windows_native_wireguard_service_absent(
 
 #[cfg(target_os = "windows")]
 fn windows_powershell_literal(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('\'');
+    for ch in value.chars() {
+        // PowerShell treats ASCII and Unicode curly single quotes as string delimiters.
+        if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            escaped.push(ch);
+        }
+        escaped.push(ch);
+    }
+    escaped.push('\'');
+    escaped
 }
 
 #[cfg(target_os = "windows")]

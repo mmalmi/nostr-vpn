@@ -46,11 +46,12 @@ impl FipsPrivateMeshRuntime {
             .await
             .context("failed to bind embedded FIPS endpoint")?);
         let peer_identities = peer_identity_map(&peers);
-        let mesh = FipsMeshRuntime::with_local_routes_and_paid_route_admissions(
+        let mut mesh = FipsMeshRuntime::with_local_routes_and_paid_route_admissions(
             peers,
             local_allowed_ips,
             paid_route_admissions,
         );
+        mesh.set_local_host_ips(local_host_interface_ips());
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let local_tunnel_ips = local_tunnel_ips.into_iter().collect();
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -66,6 +67,10 @@ impl FipsPrivateMeshRuntime {
             local_tunnel_ips,
             mesh: ArcSwap::from_pointee(mesh),
             mesh_generation: AtomicU64::new(0),
+            #[cfg(feature = "paid-exit")]
+            credit: Default::default(),
+            #[cfg(feature = "paid-exit")]
+            credit_policy: Default::default(),
             peer_activity: ArcSwap::from_pointee(peer_activity),
             peer_identities: ArcSwap::from_pointee(peer_identities),
             presence: RwLock::new(HashMap::new()),
@@ -73,16 +78,16 @@ impl FipsPrivateMeshRuntime {
             other_link_status: RwLock::new(HashMap::new()),
             peer_capabilities: RwLock::new(HashMap::new()),
             #[cfg(feature = "paid-exit")]
-            paid_route_accounting: Mutex::new(FipsPaidRouteAccounting::default()),
+            paid_route_accounting: FipsPaidRouteAccountingCell::default(),
             #[cfg(feature = "paid-exit")]
             candidate_probe: Default::default(),
         })
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn blocking_send_tunnel_packet_batch_owned_with_capacity(
         &self,
-        packets: Vec<Vec<u8>>,
+        packets: Vec<FipsEndpointData>,
         turn_capacity: usize,
         runs: &mut Vec<FipsEndpointIdentitySendRun>,
     ) -> Result<usize> {
@@ -96,6 +101,7 @@ impl FipsPrivateMeshRuntime {
         #[cfg(feature = "paid-exit")]
         let probe = self.candidate_probe.load();
         let mut routed_packets = 0usize;
+        let mut cached_destination_peer: Option<(IpAddr, RoutedFipsPeer<'_>)> = None;
 
         runs.clear();
         {
@@ -107,24 +113,38 @@ impl FipsPrivateMeshRuntime {
                     routed_packets += 1;
                     continue;
                 }
-                let Some(outgoing) = mesh.route_outbound_packet_owned_with_peer(packet) else {
+                let Some((_, destination)) = packet_endpoints(&packet) else {
                     continue;
                 };
+                let peer = if let Some((cached_dest, peer)) = cached_destination_peer.as_ref()
+                    && *cached_dest == destination
+                {
+                    *peer
+                } else {
+                    let Some(peer) = mesh.route_outbound_destination_peer(destination) else {
+                        continue;
+                    };
+                    cached_destination_peer = Some((destination, peer));
+                    peer
+                };
+                if peer.via_default_route {
+                    mesh.note_cached_exit_outbound(*peer.endpoint_node_addr, &packet);
+                }
                 routed_packets += 1;
-                let participant_key = outgoing.participant_pubkey_bytes.copied();
+                let participant_key = peer.participant_pubkey_bytes.copied();
                 #[cfg(feature = "paid-exit")]
                 self.note_paid_route_outbound_packet(
-                    Some(outgoing.participant_pubkey),
-                    outgoing.participant_pubkey_bytes,
-                    &outgoing.bytes,
+                    Some(peer.participant_pubkey),
+                    peer.participant_pubkey_bytes,
+                    &packet,
                 )?;
                 Self::push_endpoint_send_run(
                     runs,
                     &peer_identities,
-                    outgoing.participant_pubkey,
+                    peer.participant_pubkey,
                     participant_key,
-                    outgoing.endpoint_node_addr,
-                    outgoing.bytes,
+                    peer.endpoint_node_addr,
+                    packet,
                 );
             }
         }
@@ -206,9 +226,14 @@ impl FipsPrivateMeshRuntime {
                         destination,
                         packet.bytes,
                     ),
-                    None => mesh
-                        .route_outbound_packet_owned_with_peer(packet.bytes)
-                        .map(RoutedTunPipelinePacket::from),
+                    None => packet_endpoints(packet.bytes.as_slice()).and_then(|(_, destination)| {
+                        cached_tun_destination_route(
+                            &mesh,
+                            &mut cached_destination_peer,
+                            destination,
+                            packet.bytes,
+                        )
+                    }),
                 };
                 let Some(routed) = routed else {
                     if let Some(description) = debug_description {
@@ -260,7 +285,7 @@ impl FipsPrivateMeshRuntime {
         participant_pubkey: &str,
         participant_key: Option<ParticipantPubkeyBytes>,
         endpoint_node_addr: &[u8; 16],
-        payload: Vec<u8>,
+        payload: FipsEndpointData,
     ) {
         if let Some(run) = runs.last_mut()
             && run.matches_endpoint(endpoint_node_addr, participant_key, participant_pubkey)
@@ -302,7 +327,7 @@ impl FipsPrivateMeshRuntime {
         for run in runs {
             let packet_count = run.payloads.len();
             self.endpoint
-                .blocking_send_batch_to_peer(run.identity, run.payloads)
+                .blocking_send_data_batch_to_peer(run.identity, run.payloads)
                 .with_context(|| {
                     format!(
                         "failed to send {packet_count} private packets over FIPS endpoint data"
@@ -325,21 +350,7 @@ struct RoutedTunPipelinePacket<'a> {
     participant_pubkey: &'a str,
     participant_pubkey_bytes: Option<ParticipantPubkeyBytes>,
     endpoint_node_addr: [u8; 16],
-    bytes: Vec<u8>,
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-impl<'a> From<nostr_vpn_core::fips_mesh::RoutedFipsPacket<'a>>
-    for RoutedTunPipelinePacket<'a>
-{
-    fn from(value: nostr_vpn_core::fips_mesh::RoutedFipsPacket<'a>) -> Self {
-        Self {
-            participant_pubkey: value.participant_pubkey,
-            participant_pubkey_bytes: value.participant_pubkey_bytes.copied(),
-            endpoint_node_addr: *value.endpoint_node_addr,
-            bytes: value.bytes,
-        }
-    }
+    bytes: FipsEndpointData,
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -347,7 +358,7 @@ fn cached_tun_destination_route<'a>(
     mesh: &'a FipsMeshRuntime,
     cached: &mut Option<(IpAddr, RoutedFipsPeer<'a>)>,
     destination: IpAddr,
-    bytes: Vec<u8>,
+    bytes: FipsEndpointData,
 ) -> Option<RoutedTunPipelinePacket<'a>> {
     let peer = if let Some((cached_destination, peer)) = cached.as_ref()
         && *cached_destination == destination

@@ -35,9 +35,32 @@ impl IosPacketFlowCallbacks {
         })
     }
 
-    fn write(&self, packets: &[Vec<u8>]) -> bool {
-        let packet_pointers = packets.iter().map(Vec::as_ptr).collect::<Vec<_>>();
-        let packet_lengths = packets.iter().map(Vec::len).collect::<Vec<_>>();
+    fn write(&self, packets: &[MobileInboundPacket]) -> bool {
+        if packets.len() <= MOBILE_FIPS_RECV_BATCH {
+            let mut packet_pointers = [std::ptr::null::<u8>(); MOBILE_FIPS_RECV_BATCH];
+            let mut packet_lengths = [0usize; MOBILE_FIPS_RECV_BATCH];
+            for (index, packet) in packets.iter().enumerate() {
+                let slice = packet.as_slice();
+                packet_pointers[index] = slice.as_ptr();
+                packet_lengths[index] = slice.len();
+            }
+            return unsafe {
+                (self.write)(
+                    self.context as *mut std::ffi::c_void,
+                    packet_pointers.as_ptr(),
+                    packet_lengths.as_ptr(),
+                    packets.len(),
+                )
+            };
+        }
+        let packet_pointers: Vec<*const u8> = packets
+            .iter()
+            .map(|packet| packet.as_slice().as_ptr())
+            .collect();
+        let packet_lengths: Vec<usize> = packets
+            .iter()
+            .map(|packet| packet.as_slice().len())
+            .collect();
         unsafe {
             (self.write)(
                 self.context as *mut std::ffi::c_void,
@@ -72,7 +95,7 @@ pub(crate) struct IosPacketFlowRuntime {
 impl IosPacketFlowRuntime {
     fn start(
         runtime: &Runtime,
-        inbound_rx: tokio_mpsc::Receiver<Vec<Vec<u8>>>,
+        inbound_rx: tokio_mpsc::Receiver<Vec<MobileInboundPacket>>,
         callbacks: IosPacketFlowCallbacks,
         counters: Arc<MobileTunAtomicCounters>,
     ) -> Self {
@@ -97,32 +120,36 @@ impl Drop for IosPacketFlowRuntime {
 }
 
 async fn run_ios_packet_flow_writer(
-    mut inbound_rx: tokio_mpsc::Receiver<Vec<Vec<u8>>>,
+    mut inbound_rx: tokio_mpsc::Receiver<Vec<MobileInboundPacket>>,
     callbacks: IosPacketFlowCallbacks,
     counters: Arc<MobileTunAtomicCounters>,
 ) {
-    while let Some(packets) = inbound_rx.recv().await {
-        let mut valid_packets = Vec::with_capacity(packets.len());
-        for packet in packets {
-            if ios_packet_flow_packet_is_valid(&packet) {
-                valid_packets.push(packet);
-            } else {
-                counters.note_drop();
+    let mut coalesced = Vec::with_capacity(MOBILE_FIPS_RECV_BATCH);
+    while let Some(first) = inbound_rx.recv().await {
+        coalesced.clear();
+        coalesced.extend(first);
+        while coalesced.len() < MOBILE_FIPS_RECV_BATCH {
+            match inbound_rx.try_recv() {
+                Ok(more) => coalesced.extend(more),
+                Err(_) => break,
             }
         }
-        if valid_packets.is_empty() {
+        let before = coalesced.len();
+        coalesced.retain(|packet| ios_packet_flow_packet_is_valid(packet.as_slice()));
+        let invalid = before - coalesced.len();
+        if invalid > 0 {
+            counters.note_drop_batch(invalid);
+        }
+        if coalesced.is_empty() {
             continue;
         }
-        if !callbacks.write(&valid_packets) {
-            for _ in &valid_packets {
-                counters.note_drop();
-            }
+        if !callbacks.write(&coalesced) {
+            counters.note_drop_batch(coalesced.len());
             callbacks.fail("NEPacketTunnelFlow rejected an inbound packet batch");
             return;
         }
-        for packet in &valid_packets {
-            counters.note_write(packet.len());
-        }
+        let total_bytes: usize = coalesced.iter().map(|packet| packet.len()).sum();
+        counters.note_write_batch(coalesced.len(), total_bytes);
     }
     callbacks.fail("mobile tunnel inbound packet channel stopped");
 }
@@ -134,7 +161,8 @@ fn ios_packet_flow_packet_is_valid(packet: &[u8]) -> bool {
 }
 
 fn send_ios_packet_flow_batch(
-    outbound_tx: &tokio_mpsc::Sender<Vec<Vec<u8>>>,
+    endpoint: Option<&FipsEndpoint>,
+    outbound_tx: &tokio_mpsc::Sender<Vec<FipsEndpointData>>,
     counters: &MobileTunAtomicCounters,
     bytes: &[u8],
     lengths: &[usize],
@@ -166,7 +194,15 @@ fn send_ios_packet_flow_batch(
         if !ios_packet_flow_packet_is_valid(packet) {
             return Err(anyhow!("iOS packet flow returned an invalid IP packet"));
         }
-        packets.push(packet.to_vec());
+        let data = match endpoint {
+            Some(endpoint) => {
+                let mut data = endpoint.alloc_send_buffer(length);
+                data.extend_from_slice(packet);
+                data
+            }
+            None => FipsEndpointData::new(packet.to_vec()),
+        };
+        packets.push(data);
         offset = end;
     }
     if offset != bytes.len() {
@@ -175,11 +211,8 @@ fn send_ios_packet_flow_batch(
         ));
     }
 
-    let packet_lengths = packets.iter().map(Vec::len).collect::<Vec<_>>();
     if let Err(error) = outbound_tx.try_send(packets) {
-        for _ in &packet_lengths {
-            counters.note_drop();
-        }
+        counters.note_drop_batch(lengths.len());
         return match error {
             tokio_mpsc::error::TrySendError::Full(_) => {
                 // NEPacketTunnelFlow can deliver a startup burst faster than
@@ -192,9 +225,7 @@ fn send_ios_packet_flow_batch(
             }
         };
     }
-    for length in packet_lengths {
-        counters.note_read(length);
-    }
+    counters.note_read_batch(lengths.len(), bytes.len());
     Ok(())
 }
 
@@ -323,7 +354,7 @@ mod ios_packet_flow_tests {
         let ipv6 = vec![0x60, 0, 0, 0];
 
         inbound_tx
-            .blocking_send(vec![ipv4.clone(), ipv6.clone()])
+            .blocking_send(vec![ipv4.clone().into(), ipv6.clone().into()])
             .unwrap();
         write_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(state.writes.lock().unwrap().as_slice(), &[vec![ipv4, ipv6]]);
@@ -356,7 +387,10 @@ mod ios_packet_flow_tests {
         );
 
         inbound_tx
-            .blocking_send(vec![vec![0x45, 0, 0, 20], vec![0x60, 0, 0, 0]])
+            .blocking_send(vec![
+                vec![0x45, 0, 0, 20].into(),
+                vec![0x60, 0, 0, 0].into(),
+            ])
             .unwrap();
         failure_rx.recv_timeout(Duration::from_secs(1)).unwrap();
         runtime.block_on(flow.shutdown());
@@ -383,7 +417,7 @@ mod ios_packet_flow_tests {
             counters,
         );
         inbound_tx
-            .blocking_send(vec![vec![0x45, 0, 0, 20]])
+            .blocking_send(vec![vec![0x45, 0, 0, 20].into()])
             .unwrap();
         entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
 
@@ -404,31 +438,45 @@ mod ios_packet_flow_tests {
         let runtime = test_runtime();
         let counters = Arc::new(MobileTunAtomicCounters::default());
         let (outbound_tx, mut outbound_rx) = tokio_mpsc::channel(1);
-        send_ios_packet_flow_batch(&outbound_tx, &counters, &[0x45, 0, 0, 20], &[4]).unwrap();
+        send_ios_packet_flow_batch(None, &outbound_tx, &counters, &[0x45, 0, 0, 20], &[4])
+            .unwrap();
 
         let started_at = std::time::Instant::now();
-        send_ios_packet_flow_batch(&outbound_tx, &counters, &[0x60, 0, 0, 0], &[4]).unwrap();
+        send_ios_packet_flow_batch(None, &outbound_tx, &counters, &[0x60, 0, 0, 0], &[4])
+            .unwrap();
         assert!(started_at.elapsed() < Duration::from_millis(250));
 
         assert_eq!(
-            runtime.block_on(outbound_rx.recv()).unwrap(),
+            runtime
+                .block_on(outbound_rx.recv())
+                .unwrap()
+                .into_iter()
+                .map(FipsEndpointData::into_vec)
+                .collect::<Vec<_>>(),
             vec![vec![0x45, 0, 0, 20]]
         );
         assert_eq!(counters.snapshot().packets_read, 1);
         assert_eq!(counters.snapshot().packets_dropped, 1);
 
         // Once the consumer catches up, the same live bridge accepts traffic.
-        send_ios_packet_flow_batch(&outbound_tx, &counters, &[0x60, 0, 0, 0], &[4]).unwrap();
+        send_ios_packet_flow_batch(None, &outbound_tx, &counters, &[0x60, 0, 0, 0], &[4])
+            .unwrap();
         assert_eq!(
-            runtime.block_on(outbound_rx.recv()).unwrap(),
+            runtime
+                .block_on(outbound_rx.recv())
+                .unwrap()
+                .into_iter()
+                .map(FipsEndpointData::into_vec)
+                .collect::<Vec<_>>(),
             vec![vec![0x60, 0, 0, 0]]
         );
         assert_eq!(counters.snapshot().packets_read, 2);
 
         // Actual shutdown remains a failure so the provider cancels its flow.
         drop(outbound_rx);
-        let error = send_ios_packet_flow_batch(&outbound_tx, &counters, &[0x45, 0, 0, 20], &[4])
-            .unwrap_err();
+        let error =
+            send_ios_packet_flow_batch(None, &outbound_tx, &counters, &[0x45, 0, 0, 20], &[4])
+                .unwrap_err();
         assert!(error.to_string().contains("channel stopped"));
         assert_eq!(counters.snapshot().packets_dropped, 2);
     }
@@ -438,7 +486,8 @@ mod ios_packet_flow_tests {
         let counters = MobileTunAtomicCounters::default();
         let (outbound_tx, mut outbound_rx) = tokio_mpsc::channel(1);
         assert!(
-            send_ios_packet_flow_batch(&outbound_tx, &counters, &[0x45, 0, 0, 20], &[5],).is_err()
+            send_ios_packet_flow_batch(None, &outbound_tx, &counters, &[0x45, 0, 0, 20], &[5])
+                .is_err()
         );
         assert!(outbound_rx.try_recv().is_err());
         assert_eq!(counters.snapshot(), MobileTunCounters::default());

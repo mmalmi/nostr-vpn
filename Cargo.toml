@@ -9,8 +9,9 @@ members = [
   "crates/nostr-vpn-wintun",
   "vendor/cashu-service",
   "vendor/cdk-spilman",
+  "vendor/peer-payments",
 ]
-exclude = ["linux", "vendor/peer-payments", "vendor/cashu-credit"]
+exclude = ["linux", "vendor/cashu-credit"]
 default-members = [
   "crates/nostr-vpn-app-core",
   "crates/nostr-vpn-app-core/uniffi-bindgen",
@@ -23,33 +24,33 @@ default-members = [
 resolver = "2"
 
 [workspace.package]
-version = "4.1.23"
+version = "4.1.29"
 edition = "2024"
 license = "MIT"
 authors = ["Nostr VPN contributors"]
 repository = "https://github.com/mmalmi/nostr-vpn"
 
 [workspace.dependencies]
-peer-payments = { version = "=0.1.0", path = "vendor/peer-payments" }
+peer-payments = { version = "=0.1.1", path = "vendor/peer-payments" }
 anyhow = "1"
 arc-swap = "1"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
 boringtun = "0.7"
-cashu-service = { package = "nvpn-cashu-service", version = "=0.4.13", path = "vendor/cashu-service", default-features = false }
+cashu-service = { package = "nvpn-cashu-service", version = "=0.4.14", path = "vendor/cashu-service", default-features = false }
 cashu = { version = "=0.18.0", default-features = false }
-cdk-spilman = { package = "nvpn-cdk-spilman", version = "=0.17.9", path = "vendor/cdk-spilman" }
+cdk-spilman = { package = "nvpn-cdk-spilman", version = "=0.17.10", path = "vendor/cdk-spilman" }
 clap = { version = "4.5", features = ["derive", "env"] }
 dirs = "6"
-nvpn-fips-endpoint = { version = "=0.4.123" }
-nvpn-fips-core = { version = "=0.4.123", features = ["webrtc-transport"] }
-nvpn-fips-tcp = { version = "=0.2.6" }
-nvpn-fips-tcp-endpoint = { version = "=0.2.57" }
-nvpn-fips-file-transfer = { version = "=0.1.9-core123.1" }
+nvpn-fips-endpoint = { version = "=0.4.135" }
+nvpn-fips-core = { version = "=0.4.135", features = ["webrtc-transport"] }
+nvpn-fips-tcp = { version = "=0.2.7" }
+nvpn-fips-tcp-endpoint = { version = "=0.2.69" }
+nvpn-fips-file-transfer = { version = "=0.1.20" }
 flume = "0.11"
 futures = "0.3"
-hashtree-updater = "0.3.0"
+hashtree-updater = "0.3.15"
 hex = "0.4"
 hickory-proto = "0.26.3"
 hostname = "0.4"
@@ -64,22 +65,21 @@ sha2 = "0.10"
 socket2 = "0.6"
 thiserror = "2"
 tokio = { version = "1.53.3", features = ["full"] }
-tokio-tungstenite = "0.28"
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uniffi = "0.29"
 uuid = { version = "1", features = ["v4", "serde"] }
 nostr-sdk = { version = "0.44", default-features = false, features = ["nip44"] }
-nostr-pubsub = "0.1.22"
-nostr-pubsub-fips = "=0.6.5"
-nostr-pubsub-relay = "0.1.14"
-nostr-pubsub-social-graph = "0.3.1"
-nostr-social-graph = "0.2.1"
+nostr-pubsub = "=0.1.26"
+nostr-pubsub-fips = "=0.7.6"
+nostr-pubsub-relay = "0.1.17"
+nostr-pubsub-social-graph = "=0.3.5"
+nostr-social-graph = "=0.2.7"
 nostr-social-memory = "0.2.1"
 nostr-identity = "0.4.0"
-nostr-vpn-core = { version = "=4.1.23", path = "crates/nostr-vpn-core", default-features = false }
-nostr-vpn-wintun = { version = "=4.1.23", path = "crates/nostr-vpn-wintun" }
+nostr-vpn-core = { version = "=4.1.29", path = "crates/nostr-vpn-core", default-features = false }
+nostr-vpn-wintun = { version = "=4.1.29", path = "crates/nostr-vpn-wintun" }
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
@@ -90,3 +90,108 @@ missing_panics_doc = "allow"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package.aes]
+opt-level = 2
+
+[profile.dev.package.aes-gcm]
+opt-level = 2
+
+[profile.dev.package.bitcoin]
+opt-level = 2
+
+[profile.dev.package.blake2]
+opt-level = 2
+
+[profile.dev.package.boringtun]
+opt-level = 2
+
+[profile.dev.package.cashu]
+opt-level = 2
+
+[profile.dev.package.chacha20]
+opt-level = 2
+
+[profile.dev.package.chacha20poly1305]
+opt-level = 2
+
+[profile.dev.package.curve25519-dalek]
+opt-level = 2
+
+[profile.dev.package.poly1305]
+opt-level = 2
+
+[profile.dev.package.ring]
+opt-level = 2
+
+[profile.dev.package.scrypt]
+opt-level = 2
+
+[profile.dev.package.secp256k1]
+opt-level = 2
+
+[profile.dev.package.secp256k1-sys]
+opt-level = 2
+
+[profile.dev.package.sha2]
+opt-level = 2
+
+[profile.dev.package.x25519-dalek]
+opt-level = 2
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+
+[profile.release.build-override]
+strip = "none"
+
+[profile.release.package.aes]
+opt-level = 3
+
+[profile.release.package.aes-gcm]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3
+
+[profile.release.package.boringtun]
+opt-level = 3
+
+[profile.release.package.chacha20]
+opt-level = 3
+
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+
+[profile.release.package.curve25519-dalek]
+opt-level = 3
+
+[profile.release.package.nvpn-fips-core]
+opt-level = 3
+
+[profile.release.package.nvpn-fips-endpoint]
+opt-level = 3
+
+[profile.release.package.poly1305]
+opt-level = 3
+
+[profile.release.package.ring]
+opt-level = 3
+
+[profile.release.package.secp256k1]
+opt-level = 3
+
+[profile.release.package.secp256k1-sys]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.x25519-dalek]
+opt-level = 3

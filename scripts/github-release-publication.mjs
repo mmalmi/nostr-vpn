@@ -62,14 +62,20 @@ export function inspectReleaseTagRefs({
   tag,
   commit,
   requirePublished = false,
+  includeGithub = true,
   runCommand = spawnSync,
 }) {
   const reference = `refs/tags/${tag}`
   const refs = {}
-  for (const [remote, key] of [
-    ['github', 'githubTag'],
-    ['origin', 'htreeTag'],
-  ]) {
+  const targets = includeGithub
+    ? [
+      ['github', 'githubTag'],
+      ['origin', 'htreeTag'],
+    ]
+    : [
+      ['origin', 'htreeTag'],
+    ]
+  for (const [remote, key] of targets) {
     const result = runCommand(
       'git',
       ['ls-remote', '--exit-code', remote, reference],
@@ -324,7 +330,12 @@ function repairExactRelease({
 
   // A missing digest in GitHub's metadata is not proof of exact bytes. Download
   // and hash every already-present asset before making any repair mutation.
-  if (plan.present.length > 0) {
+  // When no repair mutation is required, the caller immediately runs full
+  // remote asset verification, so avoid downloading every asset twice.
+  if (
+    plan.present.length > 0
+    && (plan.missing.length > 0 || plan.metadataNeedsEdit)
+  ) {
     verifyRemoteAssets({
       repoRoot,
       repository,

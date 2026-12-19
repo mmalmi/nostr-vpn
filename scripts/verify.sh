@@ -23,15 +23,36 @@ health Preflight the full matrix without running tests.
 EOF
 }
 
-run_fast() {
+run_fast_lightweight() {
   python3 scripts/test-native-lab.py
   node scripts/sync-versions.mjs --check
   cargo fmt --check -p nvpn -p nostr-vpn-app-core -p nostr-vpn-core -p nostr-vpn-sim -p nostr-vpn-web -p nostr-vpn-wintun -p nostr-vpn-uniffi-bindgen
-  cargo clippy --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --all-targets --no-deps -- -D warnings
-  # mobile-test-kit runs all app-core tests below, including app-state.
-  scripts/test-dataplane-safety-fast.sh nvpn
-  scripts/mobile-test-kit.sh rust
   scripts/test-mobile-platform-tools.sh
+}
+
+run_fast() {
+  # Overlap cheap non-building checks with clippy, then run nvpn once
+  # (covering dataplane-safety + platform_routing) followed by app-core.
+  # shellcheck source=scripts/lib-release-gate-parallel.sh
+  source "$ROOT/scripts/lib-release-gate-parallel.sh"
+  local log_dir lanes=() status=0
+  log_dir="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-verify-fast.XXXXXX")"
+  trap 'release_gate_parallel_cancel_all; rm -rf "$log_dir"' RETURN
+  release_gate_parallel_init "$log_dir"
+
+  release_gate_parallel_start "Format, versions, and tool contracts" run_fast_lightweight
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  release_gate_parallel_start "Clippy workspace lint" \
+    cargo clippy --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --all-targets --no-deps -- -D warnings
+  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+
+  release_gate_parallel_wait_group "${lanes[@]}" || status="$?"
+  trap - RETURN
+  rm -rf "$log_dir"
+  ((status == 0)) || return "$status"
+
+  scripts/test-dataplane-safety-fast.sh nvpn
+  cargo test --locked -p nostr-vpn-app-core
 }
 
 build_health_args() {
@@ -74,7 +95,10 @@ case "${1:-}" in
     ;;
   full)
     if [[ "${NVPN_VERIFY_SKIP_FAST:-0}" != "1" ]]; then
-      run_fast
+      # release-gate.sh runs fmt, clippy, and the full Rust workspace suite;
+      # run only the non-overlapping local tooling checks beforehand.
+      python3 scripts/test-native-lab.py
+      scripts/test-mobile-platform-tools.sh
     fi
     run_full
     ;;

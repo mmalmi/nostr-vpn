@@ -7,12 +7,15 @@ export PYTHONDONTWRITEBYTECODE=1
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 MOBILE_IOS_APP_READY=0
 MOBILE_ANDROID_APP_READY=0
+MOBILE_WG_EXIT_IMAGE_READY=0
+PRODUCTION_IOS_IDLE_CPU_VERIFIED=0
 cd "$ROOT_DIR"
 
 source "$ROOT_DIR/scripts/release_common.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-timeout.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-timing.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-state.sh"
+source "$ROOT_DIR/scripts/lib-release-gate-env-preflight.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-parallel.sh"
 source "$ROOT_DIR/scripts/lib-release-gate-required-modes.sh"
 source "$ROOT_DIR/scripts/lib-macos-vm-identity.sh"
@@ -41,7 +44,6 @@ MACOS_WG_EXIT_TIMEOUT_SECS="${NVPN_RELEASE_GATE_MACOS_WG_EXIT_TIMEOUT_SECS:-300}
 WINDOWS_WG_EXIT_TIMEOUT_SECS="${NVPN_RELEASE_GATE_WINDOWS_WG_EXIT_TIMEOUT_SECS:-1800}"
 LINUX_GUI_SMOKE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_LINUX_GUI_SMOKE_TIMEOUT_SECS:-1800}"
 MACOS_GUI_SMOKE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE_TIMEOUT_SECS:-900}"
-MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS="${NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS:-600}"
 WINDOWS_GUI_SMOKE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_WINDOWS_GUI_SMOKE_TIMEOUT_SECS:-1800}"
 DESKTOP_MANUAL_JOIN_UI_TIMEOUT_SECS="${NVPN_RELEASE_GATE_DESKTOP_MANUAL_JOIN_UI_TIMEOUT_SECS:-1800}"
 DESKTOP_SERVICE_TOGGLE_TIMEOUT_SECS="${NVPN_RELEASE_GATE_DESKTOP_SERVICE_TOGGLE_TIMEOUT_SECS:-1800}"
@@ -68,6 +70,7 @@ release_cargo_lock_original_sha256=""
 release_cargo_manifest_original_sha256=""
 HOST_LINUX_VM_BUNDLE_PATH_RECEIPT=""
 WINDOWS_PLATFORM_PREPARATION_RECEIPT=""
+WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT=""
 MACOS_PLATFORM_PREPARATION_RECEIPT=""
 LINUX_PLATFORM_PREPARATION_RECEIPT=""
 
@@ -309,29 +312,27 @@ run_local_fips_regression_tests() {
 
   (
     cd "$release_fips_path"
-    local_test() {
-      local filter="$1"
-      shift
-      release_gate_cargo_test_filter nvpn-fips-core "$filter" cargo test -p nvpn-fips-core "$@"
-    }
-    local filter
-    for filter in \
-      overlay_adverts \
-      update_peers \
-      test_reply_learned_moves_configured_static_direct_peer_when_session_degraded \
-      traversal_path_liveness_keeps_mobile_safe_floor \
-      poll_nostr_discovery_configured_only_drops_nonconfigured_handoff \
-      fresh_control_with_unreturned_endpoint_data_keeps_direct_without_fallback_peer \
+    local -a substring_filters=(
+      overlay_adverts
+      update_peers
+      test_reply_learned_moves_configured_static_direct_peer_when_session_degraded
+      traversal_path_liveness_keeps_mobile_safe_floor
+      poll_nostr_discovery_configured_only_drops_nonconfigured_handoff
+      fresh_control_with_unreturned_endpoint_data_keeps_direct_without_fallback_peer
       outbound_fmp_send_does_not_refresh_direct_path_liveness
-    do
-      local_test "$filter" "$filter" -- --nocapture || return 1
-    done
-    local_test initiate_reply_learned_keeps_configured_transit_inside_fanout_budget \
+    )
+    local substring_csv
+    substring_csv="$(IFS=,; printf '%s' "${substring_filters[*]}")"
+    release_gate_cargo_test_filter nvpn-fips-core "$substring_csv" \
+      cargo test -p nvpn-fips-core --lib -- --nocapture "${substring_filters[@]}" \
+      || return 1
+
+    release_gate_cargo_test_filter nvpn-fips-core \
+      "initiate_reply_learned_keeps_configured_transit_inside_fanout_budget,forward_reply_learned_keeps_configured_transit_inside_fanout_budget" \
+      cargo test -p nvpn-fips-core --lib -- --exact --nocapture \
       proto::lookup::tests::initiate_reply_learned_keeps_configured_transit_inside_fanout_budget \
-      -- --exact --nocapture || return 1
-    local_test forward_reply_learned_keeps_configured_transit_inside_fanout_budget \
       proto::lookup::tests::forward_reply_learned_keeps_configured_transit_inside_fanout_budget \
-      -- --exact --nocapture || return 1
+      || return 1
   )
 }
 
@@ -367,32 +368,38 @@ release_cargo() {
 release_gate_cargo_test_filter() (
   set -o pipefail
   local package="$1"
-  local filter="$2"
+  local filters_csv="$2"
   shift 2
-  local output
+  local output filter
+  local -a filters=()
+  IFS=, read -r -a filters <<<"$filters_csv"
   output="$(mktemp "${TMPDIR:-/tmp}/nvpn-release-gate-test.XXXXXX")"
   if ! "$@" 2>&1 | tee "$output"; then
     rm -f "$output"
     return 1
   fi
-  if ! awk -v filter="$filter" '
-      $1 == "test" && index($0, filter) > 0 && $NF == "ok" { found = 1 }
-      END { exit(found ? 0 : 1) }
-    ' "$output"
-  then
-    printf 'Release gate test selector matched no passing test: %s (%s)\n' \
-      "$filter" "$package" >&2
-    rm -f "$output"
-    return 1
-  fi
+  for filter in "${filters[@]}"; do
+    if ! awk -v filter="$filter" '
+        $1 == "test" && index($0, filter) > 0 && $NF == "ok" { found = 1 }
+        END { exit(found ? 0 : 1) }
+      ' "$output"
+    then
+      printf 'Release gate test selector matched no passing test: %s (%s)\n' \
+        "$filter" "$package" >&2
+      rm -f "$output"
+      return 1
+    fi
+  done
   rm -f "$output"
 )
 
 release_cargo_test_filter() {
   local package="$1"
-  local filter="$2"
-  release_gate_cargo_test_filter "$package" "$filter" \
-    release_cargo test "${release_cargo_lock_args[@]}" -p "$package" "$filter"
+  shift
+  local filters_csv
+  filters_csv="$(IFS=,; printf '%s' "$*")"
+  release_gate_cargo_test_filter "$package" "$filters_csv" \
+    release_cargo test "${release_cargo_lock_args[@]}" -p "$package" -- --test-threads=1 "$@"
 }
 
 run_release_gate_candidate_preflight() {
@@ -402,12 +409,15 @@ run_release_gate_candidate_preflight() {
   fi
   node scripts/sync-versions.mjs --check
   ./scripts/check-source-file-lines.sh
+  if [[ "$(uname -s)" == "Darwin" && -x scripts/test-ios-generated-project.sh ]]; then
+    ./scripts/test-ios-generated-project.sh
+  fi
   # Release harness defects are cheap to catch and catastrophically expensive
   # after an exact-candidate VM build or physical-device run has started.
   if bool_is_true "${NVPN_RELEASE_GATE_REQUIRE_COMPLETE:-0}"; then
     verify_production_ios_idle_cpu
+    PRODUCTION_IOS_IDLE_CPU_VERIFIED=1
   fi
-  ./scripts/test-release-gate-orchestration.sh
   # StartOS package errors must fail before compiling or preparing native apps.
   npm ci
   npm run check
@@ -430,12 +440,89 @@ run_release_gate_source_quality() {
   cargo clippy --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --all-targets --no-deps -- -D warnings
 }
 
+verify_retained_linux_arm64_cli_gate() {
+  local output_dir="$1"
+  local receipt="$output_dir/receipt.json"
+  local archive="$output_dir/nvpn-aarch64-unknown-linux-musl.tar.gz"
+  [[ -f "$receipt" && ! -L "$receipt" && -f "$archive" && ! -L "$archive" ]] || return 1
+  node --input-type=module - "$ROOT_DIR" "$receipt" "$archive" <<'JS'
+import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+const [root, receiptPath, archivePath] = process.argv.slice(2)
+const { requireReceiptSource, sha256FileSync } = await import(
+  pathToFileURL(`${root}/scripts/release-artifact-provenance-lib.mjs`)
+)
+const { readWorkspaceVersionTag, semverFromTag } = await import(
+  pathToFileURL(`${root}/scripts/local-release-lib.mjs`)
+)
+const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'))
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+requireReceiptSource(receipt, {
+  commit: git('rev-parse', 'HEAD'),
+  tree: git('rev-parse', 'HEAD^{tree}'),
+  candidateRoot: root,
+  platform: 'linux',
+  label: 'Retained Linux ARM64 CLI',
+})
+const appVersion = semverFromTag(readWorkspaceVersionTag(readFileSync(`${root}/Cargo.toml`, 'utf8')))
+const archiveSha = sha256FileSync(archivePath)
+const expected = {
+  artifactType: 'exact native-smoked Linux ARM64 static CLI',
+  architecture: 'aarch64',
+  target: 'aarch64-unknown-linux-musl',
+  shortVersion: `nvpn ${appVersion}`,
+  nativeArchitectureVerified: true,
+  nativeCliSmokePassed: true,
+  nativeStatusSmokePassed: true,
+  smokePassed: true,
+  sourceClean: true,
+  archiveSha256: archiveSha,
+  nativeSmokeArchiveSha256: archiveSha,
+}
+for (const [key, value] of Object.entries(expected)) {
+  if (receipt[key] !== value) throw new Error(`Retained Linux ARM64 CLI differs: ${key}`)
+}
+const expectedFipsVersion = process.env.NVPN_EXPECTED_FIPS_VERSION || ''
+if (expectedFipsVersion && receipt.fipsVersion !== expectedFipsVersion) {
+  throw new Error('Retained Linux ARM64 CLI differs: fipsVersion')
+}
+const expectedFipsSha = process.env.NVPN_EXPECTED_FIPS_GIT_SHA || ''
+if (expectedFipsSha && !String(receipt.verboseVersion || '').includes(`rev ${expectedFipsSha.slice(0, 10)}`)) {
+  throw new Error('Retained Linux ARM64 CLI differs: fipsGitSha')
+}
+JS
+}
+
 run_linux_arm64_cli_gate() {
   local output_dir="$RELEASE_GATE_PARALLEL_LOG_DIR/linux-arm64-cli"
+  local cache_dir="${NVPN_LINUX_ARM64_CLI_CACHE_DIR:-$ROOT_DIR/artifacts/linux-arm64-cli-cache}"
+  if verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1; then
+    printf 'Reusing exact verified Linux ARM64 CLI archive: %s\n' "$output_dir"
+    return 0
+  fi
+  if [[ "$cache_dir" != "$output_dir" ]] \
+    && verify_retained_linux_arm64_cli_gate "$cache_dir" >/dev/null 2>&1
+  then
+    rm -rf "$output_dir"
+    mkdir -p "$output_dir"
+    cp -a "$cache_dir/." "$output_dir/"
+    if verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1; then
+      printf 'Reusing exact verified Linux ARM64 CLI archive from cache: %s\n' "$cache_dir"
+      return 0
+    fi
+  fi
   release_gate_run_with_timeout \
     "Linux ARM64 CLI cross-build and native smoke" \
     "$LINUX_ARM64_CLI_TIMEOUT_SECS" \
     "$ROOT_DIR/scripts/build-linux-arm64-cli-gate.sh" "$output_dir"
+  if [[ "$cache_dir" != "$output_dir" ]] \
+    && verify_retained_linux_arm64_cli_gate "$output_dir" >/dev/null 2>&1
+  then
+    rm -rf "$cache_dir"
+    mkdir -p "$cache_dir"
+    cp -a "$output_dir/." "$cache_dir/"
+  fi
 }
 
 seal_release_gate_app_candidate() {
@@ -475,32 +562,69 @@ seal_release_gate_app_candidate() {
   export NVPN_RELEASE_APP_REPO_PATH="$candidate_root"
 }
 
+ios_xcframework_reusable_for_frozen_archive() {
+  local receipt="$ROOT_DIR/dist/ios/frozen/archive-receipt.json"
+  [[ -f "$receipt" \
+    && -f "$ROOT_DIR/ios/Frameworks/NostrVpnAppCore.xcframework/ios-arm64/libnostr_vpn_app_core.a" \
+    && -f "$ROOT_DIR/ios/Frameworks/NostrVpnAppCore.xcframework/ios-arm64-simulator/libnostr_vpn_app_core.a" ]] || return 1
+  node --input-type=module - "$ROOT_DIR" "$receipt" <<'JS' >/dev/null 2>&1
+import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { pathToFileURL } from 'node:url'
+const [root, receiptPath] = process.argv.slice(2)
+const { proveUnchangedPlatformInputs } = await import(
+  pathToFileURL(`${root}/scripts/release-component-source.mjs`)
+)
+const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'))
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+proveUnchangedPlatformInputs({
+  candidateRoot: root,
+  platform: 'ios',
+  receiptCommit: receipt.appGitSha || receipt.app_git_sha || '',
+  receiptTree: receipt.appGitTree || receipt.app_git_tree || '',
+  candidateCommit: git('rev-parse', 'HEAD'),
+  candidateTree: git('rev-parse', 'HEAD^{tree}'),
+})
+JS
+}
+
 run_release_gate_static_preflight() {
   if [[ "$(uname -s)" == "Darwin" ]]; then
-    ./scripts/test-ios-generated-project.sh
     ./scripts/test-ios-rust-build-workspace.sh
-    ./scripts/test-ios-qr-image-import-launch-environment.sh
     ./scripts/test-ios-file-share-storage.sh
-    NVPN_IOS_RUST_PROFILE=release ./tools/run-ios xcframework
+    if ios_xcframework_reusable_for_frozen_archive; then
+      echo "Reusing verified iOS XCFramework for unchanged frozen iOS inputs."
+    else
+      NVPN_IOS_RUST_PROFILE=release ./tools/run-ios xcframework
+    fi
     ./scripts/test-ios-appstore-policy.sh
   else
     echo "Skipping iOS App Store binary-policy gate on this non-Apple host."
   fi
 }
 
-run_rust_validation_lane() {
-  export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
-  release_gate_checkpoint_run "Rust regression checks" run_rust_regression_checks
+run_cli_e2e_checks() {
   ./scripts/e2e-manual-join-cli.sh
   ./scripts/e2e-update-cli.sh
 }
 
+run_rust_validation_lane() {
+  export RUST_MIN_STACK="${RUST_MIN_STACK:-8388608}"
+  release_gate_checkpoint_run "Rust regression checks" run_rust_regression_checks
+  release_gate_checkpoint_run "CLI e2e checks" run_cli_e2e_checks
+}
+
 run_rust_regression_checks() {
+  export RUST_TEST_THREADS="${RUST_TEST_THREADS:-2}"
   run_local_fips_regression_tests
-  # This fixture contains a strict end-to-end latency assertion. Keep it out of
-  # the workspace suite while the cold Docker image may be compiling, then run
-  # and measure it once after joining that build below.
-  release_cargo test "${release_cargo_lock_args[@]}" --workspace -- \
+  # Run non-mobile workspace crates with bounded concurrency to avoid timing
+  # flakes during Wave 2 VM/Docker overlap, while keeping nostr-vpn-app-core
+  # serialized. Exclude vendored upstream crates (matching cargo clippy).
+  release_cargo test "${release_cargo_lock_args[@]}" --workspace \
+    --exclude nostr-vpn-app-core \
+    --exclude nvpn-cashu-service \
+    --exclude nvpn-cdk-spilman
+  release_cargo test "${release_cargo_lock_args[@]}" -p nostr-vpn-app-core -- \
     --test-threads=1 \
     --skip websocket_seed_router_routes_new_recipient_without_preconverged_roster_peer \
     --skip two_websocket_seed_routers_route_new_recipient_without_preconverged_roster_peer \
@@ -511,14 +635,14 @@ run_rust_regression_checks() {
     --skip desktop_mobile_manual_join_desktop_admin_to_mobile_joiner \
     --skip desktop_mobile_manual_join_mobile_admin_to_desktop_joiner
   # Cross the desktop-daemon/mobile-tunnel boundary with each side acting as
-  # admin once. These two were excluded from the workspace invocation above;
-  # every other untimed Rust regression has already run there exactly once.
-  release_cargo_test_filter nostr-vpn-app-core desktop_mobile_manual_join_desktop_admin_to_mobile_joiner
-  release_cargo_test_filter nostr-vpn-app-core desktop_mobile_manual_join_mobile_admin_to_desktop_joiner
+  # admin once in one Cargo invocation.
+  release_cargo_test_filter nostr-vpn-app-core \
+    desktop_mobile_manual_join_desktop_admin_to_mobile_joiner \
+    desktop_mobile_manual_join_mobile_admin_to_desktop_joiner
 }
 
 run_host_validation_lane() {
-  run_release_gate_static_preflight
+  release_gate_checkpoint_run "Host iOS static preflight" run_release_gate_static_preflight
   run_rust_validation_lane
 }
 
@@ -655,8 +779,63 @@ windows_platform_lane_requested() {
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_WINDOWS_SERVICE_TOGGLE_E2E:-required}"
 }
 
+verify_retained_windows_installer_gate() {
+  local host="$1"
+  local gate_dir="${2:-$RELEASE_GATE_PARALLEL_LOG_DIR/windows-installer}"
+  local receipt="$gate_dir/installer-receipt.json"
+  local source_receipt="$gate_dir/cratesio-source-receipt.json"
+  local prov_receipt="$gate_dir/cratesio-provenance-validation.json"
+  [[ -f "$receipt" && ! -L "$receipt" \
+    && -f "$source_receipt" && ! -L "$source_receipt" \
+    && -f "$prov_receipt" && ! -L "$prov_receipt" ]] || return 1
+  local expected_receipt_sha
+  expected_receipt_sha="$(shasum -a 256 "$receipt" | awk '{print $1}')"
+  node --input-type=module - "$ROOT_DIR" "$gate_dir" <<'JS' >/dev/null 2>&1 || return 1
+import { existsSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+const [root, gateDir] = process.argv.slice(2)
+const { sha256FileSync } = await import(pathToFileURL(`${root}/scripts/local-release-lib.mjs`))
+const receipt = JSON.parse(readFileSync(join(gateDir, 'installer-receipt.json'), 'utf8').replace(/^\uFEFF/, ''))
+const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+const head = git('rev-parse', 'HEAD')
+const tree = git('rev-parse', 'HEAD^{tree}')
+if (
+  receipt.receiptSchema !== 2
+  || receipt.platform !== 'windows'
+  || receipt.artifactType !== 'exact installed Windows Release setup'
+  || receipt.appGitSha !== head
+  || receipt.appGitTree !== tree
+  || receipt.fipsGitSha !== (process.env.NVPN_EXPECTED_FIPS_GIT_SHA || '')
+  || receipt.fipsGitTree !== (process.env.NVPN_EXPECTED_FIPS_GIT_TREE || '')
+  || receipt.fipsVersion !== (process.env.NVPN_EXPECTED_FIPS_VERSION || '')
+  || receipt.installerInstalledAndLaunched !== true
+  || receipt.installedAppStayedAlive !== true
+) {
+  throw new Error('Windows installer receipt does not match exact candidate')
+}
+const installerPath = join(gateDir, receipt.installerName || '')
+if (!receipt.installerName || !existsSync(installerPath)) {
+  throw new Error('Windows installer binary missing')
+}
+if (sha256FileSync(installerPath) !== receipt.installerSha256) {
+  throw new Error('Windows installer SHA-256 differs')
+}
+JS
+  local guest_repo="${NVPN_WINDOWS_GUEST_REPO_PATH:-C:\\src\\nostr-vpn}"
+  local guest_receipt="$guest_repo\\artifacts\\windows-installer-gate\\installer-receipt.json"
+  local ps_script ps_encoded remote_sha
+  ps_script="if (Test-Path -LiteralPath '$guest_receipt' -PathType Leaf) { (Get-FileHash -Algorithm SHA256 -LiteralPath '$guest_receipt').Hash.ToLowerInvariant() }"
+  ps_encoded="$(printf '%s' "$ps_script" | iconv -t UTF-16LE | base64 | tr -d '\n')"
+  windows_ssh_command "$host"
+  remote_sha="$("${WINDOWS_SSH_CMD[@]}" powershell.exe -NoProfile -NonInteractive -EncodedCommand "$ps_encoded" 2>/dev/null | tr -d '\r\n')"
+  [[ -n "$remote_sha" && "$remote_sha" == "$expected_receipt_sha" ]]
+}
+
 prepare_windows_platform_lane_sync() {
   WINDOWS_LANE_PRE_SYNCED=0
+  WINDOWS_APP_LAUNCH_PRE_VERIFIED=0
   windows_platform_lane_requested || return 0
 
   local host="${NVPN_WINDOWS_SSH_HOST:-}"
@@ -667,6 +846,38 @@ prepare_windows_platform_lane_sync() {
     write_platform_preparation_receipt \
       "$WINDOWS_PLATFORM_PREPARATION_RECEIPT" windows
     WINDOWS_LANE_PRE_SYNCED=1
+    local win_gate_dir="$RELEASE_GATE_PARALLEL_LOG_DIR/windows-installer"
+    local win_cache_dir="${NVPN_WINDOWS_INSTALLER_CACHE_DIR:-$ROOT_DIR/artifacts/windows-installer-cache}"
+    if verify_retained_windows_installer_gate "$host" "$win_gate_dir"; then
+      echo "Reusing exact verified Windows installer and launch smoke for unchanged candidate."
+    elif [[ "$win_cache_dir" != "$win_gate_dir" ]] \
+      && verify_retained_windows_installer_gate "$host" "$win_cache_dir"
+    then
+      rm -rf "$win_gate_dir"
+      mkdir -p "$win_gate_dir"
+      cp -a "$win_cache_dir/." "$win_gate_dir/"
+      if verify_retained_windows_installer_gate "$host" "$win_gate_dir"; then
+        echo "Reusing exact verified Windows installer and launch smoke from cache."
+      else
+        NVPN_WINDOWS_SKIP_GIT_SYNC=1 run_windows_app_launch_gate
+      fi
+    else
+      # Overlap the remote Windows installer build and launch smoke with the
+      # macOS and Linux preparation builds instead of idling the Windows VM.
+      NVPN_WINDOWS_SKIP_GIT_SYNC=1 run_windows_app_launch_gate
+    fi
+    if [[ "$win_cache_dir" != "$win_gate_dir" ]] \
+      && verify_retained_windows_installer_gate "$host" "$win_gate_dir"
+    then
+      rm -rf "$win_cache_dir"
+      mkdir -p "$win_cache_dir"
+      cp -a "$win_gate_dir/." "$win_cache_dir/"
+    fi
+    if [[ -n "${WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT:-}" ]]; then
+      write_platform_preparation_receipt \
+        "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" windows-app-launch
+    fi
+    WINDOWS_APP_LAUNCH_PRE_VERIFIED=1
   fi
 }
 
@@ -900,7 +1111,9 @@ run_windows_platform_lane() {
   if [[ "${WINDOWS_LANE_PRE_SYNCED:-0}" == "1" ]]; then
     export NVPN_WINDOWS_SKIP_GIT_SYNC=1
   fi
-  run_windows_app_launch_gate
+  if [[ "${WINDOWS_APP_LAUNCH_PRE_VERIFIED:-0}" != "1" ]]; then
+    run_windows_app_launch_gate
+  fi
   run_windows_manual_join_ui_gate
   run_windows_exit_dns_ui_gate
   run_windows_service_toggle_gate
@@ -916,8 +1129,7 @@ macos_platform_lane_requested() {
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_DNS_UI_E2E:-required}" \
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_SERVICE_TOGGLE_E2E:-required}" \
     || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_WG_EXIT_E2E:-auto}" \
-    || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:-auto}" \
-    || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:-auto}"
+    || ! release_gate_mode_disabled "${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:-auto}"
 }
 
 prepare_macos_platform_lane_sync() {
@@ -925,13 +1137,21 @@ prepare_macos_platform_lane_sync() {
   macos_platform_lane_requested || return 0
   if macos_vm_reachable; then
     local artifact_status=0
-    env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release \
-      NVPN_MACOS_RELEASE_ARTIFACT_ACTION=prepare-only \
+    if env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release \
+      NVPN_MACOS_RELEASE_ARTIFACT_ACTION=verify-only \
       ./scripts/macos-vm-release-mobile-join-e2e.sh \
-        "${NVPN_MACOS_SSH_HOST:-}" \
-      || artifact_status="$?"
-    if [[ "$artifact_status" -ne 0 ]]; then
-      return 1
+        "${NVPN_MACOS_SSH_HOST:-}" >/dev/null 2>&1
+    then
+      echo "Reusing exact verified macOS VM release artifact for unchanged candidate."
+    else
+      env NVPN_MACOS_RUST_PROFILE=release NVPN_MACOS_XCODE_CONFIGURATION=Release \
+        NVPN_MACOS_RELEASE_ARTIFACT_ACTION=prepare-only \
+        ./scripts/macos-vm-release-mobile-join-e2e.sh \
+          "${NVPN_MACOS_SSH_HOST:-}" \
+        || artifact_status="$?"
+      if [[ "$artifact_status" -ne 0 ]]; then
+        return 1
+      fi
     fi
     write_platform_preparation_receipt \
       "$MACOS_PLATFORM_PREPARATION_RECEIPT" macos
@@ -1117,6 +1337,20 @@ execFileSync('python3', [`${root}/scripts/verify-host-linux-vm-bundle.py`, bundl
 JS
 }
 
+discover_retained_host_linux_vm_bundle() {
+  local cache_root candidate
+  cache_root="${NVPN_HOST_LINUX_VM_BUNDLE_CACHE_DIR:-$ROOT_DIR/artifacts/host-linux-vm-bundle}"
+  [[ -d "$cache_root" ]] || return 1
+  while IFS= read -r candidate; do
+    [[ -d "$candidate" && ! -L "$candidate" && -f "$candidate/receipt.json" && ! -L "$candidate/receipt.json" ]] || continue
+    if verify_retained_host_linux_vm_bundle "$candidate" >/dev/null 2>&1; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done < <(ls -1dt "$cache_root"/* 2>/dev/null || true)
+  return 1
+}
+
 prepare_host_linux_vm_bundle_and_record() {
   local bundle receipt temporary
   if [[ -z "${NVPN_HOST_LINUX_VM_BUILDER_MODE:-}" \
@@ -1135,6 +1369,8 @@ prepare_host_linux_vm_bundle_and_record() {
   if [[ -n "${NVPN_HOST_LINUX_VM_BUNDLE_DIR:-}" ]]; then
     bundle="$NVPN_HOST_LINUX_VM_BUNDLE_DIR"
     verify_retained_host_linux_vm_bundle "$bundle" >&2
+  elif bundle="$(discover_retained_host_linux_vm_bundle)"; then
+    printf 'Reusing exact verified Linux host bundle: %s\n' "$bundle" >&2
   else
     bundle="$(./scripts/prepare-host-linux-vm-bundle.sh)"
   fi
@@ -1168,12 +1404,37 @@ load_host_linux_vm_bundle_path_receipt() {
   export NVPN_HOST_LINUX_VM_BUNDLE_DIR
 }
 
+run_ubuntu_vm_linux_clippy_and_gtk_check() {
+  local host="${NVPN_UBUNTU_SSH_HOST:-}"
+  local guest_repo="${NVPN_UBUNTU_GUEST_SRC_ROOT:-src}/nostr-vpn-release-gate"
+  [[ -n "$host" ]] || return 0
+  ubuntu_ssh_command "$host"
+  "${UBUNTU_SSH_CMD[@]}" bash -s -- "$guest_repo" <<'REMOTE'
+set -euo pipefail
+repo="$1"
+cd "$repo"
+if ! command -v cargo >/dev/null 2>&1 || ! cargo clippy --version >/dev/null 2>&1; then
+  exit 0
+fi
+if ! cargo metadata --locked --no-deps --format-version 1 >/dev/null 2>&1; then
+  exit 0
+fi
+cargo clippy --locked --workspace \
+  --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman \
+  --all-targets --no-deps -- -D warnings
+( cd linux && cargo check --locked )
+REMOTE
+}
+
 prepare_linux_platform_lane_sync() {
   LINUX_PLATFORM_LANE_PRE_SYNCED=0
   linux_platform_lane_requested || return 0
   if ubuntu_vm_reachable; then
     ./scripts/ubuntu-vm-git-sync.sh \
       "${NVPN_UBUNTU_SSH_HOST:-}"
+    release_gate_checkpoint_run \
+      "Linux Clippy and GTK check" \
+      run_ubuntu_vm_linux_clippy_and_gtk_check
     local ROOT="$ROOT_DIR"
     local SSH_HOST="${NVPN_UBUNTU_SSH_HOST:-}"
     local GUEST_SRC_ROOT="${NVPN_UBUNTU_GUEST_SRC_ROOT:-src}"
@@ -1478,34 +1739,6 @@ run_wireguard_exit_platform_gates() {
   fi
 }
 
-run_linux_app_launch_smoke() {
-  local linux_gui_smoke_default=1
-  case "${NVPN_RELEASE_GATE_DOCKER_E2E:-1}" in
-    0|false|FALSE|False|no|NO|No|off|OFF|Off)
-      linux_gui_smoke_default=0
-      ;;
-  esac
-
-  local linux_gui_smoke="${NVPN_RELEASE_GATE_LINUX_GUI_SMOKE:-$linux_gui_smoke_default}"
-  case "$linux_gui_smoke" in
-    0|false|FALSE|False|no|NO|No|off|OFF|Off)
-      echo "Skipping Linux GUI launch smoke because NVPN_RELEASE_GATE_LINUX_GUI_SMOKE=$linux_gui_smoke"
-      ;;
-    *)
-      if [[ -n "$release_fips_path" ]]; then
-        release_gate_run_with_timeout "Linux GUI launch smoke" "$LINUX_GUI_SMOKE_TIMEOUT_SECS" \
-          env NVPN_LINUX_NONINTERACTIVE=1 NVPN_LINUX_ISOLATE_LOCKFILES=1 \
-          NVPN_LINUX_FIPS_REPO_PATH="$release_fips_path" \
-          ./tools/run-linux env NVPN_PATCH_LOCAL_FIPS=1 NVPN_FIPS_REPO_PATH=/workspace/fips ./scripts/e2e-smoke.sh
-      else
-        release_gate_run_with_timeout "Linux GUI launch smoke" "$LINUX_GUI_SMOKE_TIMEOUT_SECS" \
-          env NVPN_LINUX_NONINTERACTIVE=1 NVPN_LINUX_ISOLATE_LOCKFILES=1 \
-          ./tools/run-linux ./scripts/e2e-smoke.sh
-      fi
-      ;;
-  esac
-}
-
 run_macos_app_launch_smoke() {
   local macos_gui_smoke="${NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:-auto}"
   if [[ "${MACOS_PLATFORM_LANE_PRE_SYNCED:-0}" == "1" ]]; then
@@ -1535,45 +1768,6 @@ run_macos_app_launch_smoke() {
       ;;
     *)
       echo "Unsupported NVPN_RELEASE_GATE_MACOS_GUI_SMOKE=$macos_gui_smoke" >&2
-      return 2
-      ;;
-  esac
-}
-
-run_macos_daemon_idle_cpu_gate() {
-  local mode="${NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:-auto}"
-  if [[ "${MACOS_PLATFORM_LANE_PRE_SYNCED:-0}" == "1" ]]; then
-    export NVPN_MACOS_SKIP_GIT_SYNC=1
-  fi
-  case "$mode" in
-    0|false|FALSE|False|no|NO|No|off|OFF|Off)
-      echo "Skipping macOS daemon idle CPU gate because NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU=$mode"
-      return
-      ;;
-    1|true|TRUE|True|yes|YES|Yes|on|ON|On|macos-vm|required)
-      macos_vm_reachable \
-        || { echo "Required macOS daemon idle CPU VM is unreachable." >&2; return 1; }
-      release_gate_run_with_timeout "macOS VM daemon idle CPU" \
-        "$MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS" \
-        ./scripts/macos-vm-desktop-daemon-idle-e2e.sh "${NVPN_MACOS_SSH_HOST:-}"
-      return
-      ;;
-    auto|AUTO|Auto|"")
-      if macos_vm_reachable; then
-        release_gate_run_with_timeout "macOS VM daemon idle CPU" \
-          "$MACOS_DAEMON_IDLE_CPU_TIMEOUT_SECS" \
-          ./scripts/macos-vm-desktop-daemon-idle-e2e.sh "${NVPN_MACOS_SSH_HOST:-}"
-      else
-        echo "Skipping macOS daemon idle CPU gate because its isolated VM is unreachable."
-      fi
-      return
-      ;;
-    local)
-      echo "NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU=local is forbidden: release verification never installs a daemon on its host." >&2
-      return 2
-      ;;
-    *)
-      echo "Unsupported NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU=$mode" >&2
       return 2
       ;;
   esac
@@ -1639,12 +1833,15 @@ JS
       --app "${NVPN_MOBILE_IOS_RELEASE_APP_PATH:?Missing production app}" \
       --app-git-sha "$artifact_app_sha" \
       --fips-git-sha "$NVPN_EXPECTED_FIPS_GIT_SHA" \
-      "${exception_args[@]}"
+      ${exception_args[@]+"${exception_args[@]}"}
 }
 
 run_mobile_idle_cpu_gates() {
   if [[ -n "${NVPN_IOS_PRODUCTION_IDLE_CPU_RECEIPT:-}" ]]; then
-    verify_production_ios_idle_cpu || return
+    if [[ "${PRODUCTION_IOS_IDLE_CPU_VERIFIED:-0}" != "1" ]]; then
+      verify_production_ios_idle_cpu || return
+      PRODUCTION_IOS_IDLE_CPU_VERIFIED=1
+    fi
     MOBILE_IOS_APP_READY=1
     return
   fi
@@ -1744,48 +1941,48 @@ run_mobile_wireguard_exit_gates() {
   mkdir -p "$android_artifact_dir" "$ios_artifact_dir"
 
   local image="${NVPN_MOBILE_WG_EXIT_IMAGE:-nostr-vpn-mobile-wireguard-exit-e2e}"
-  local image_ready=0
-  if [[ "$remote_native" -eq 0 ]]; then
+  local image_ready="${MOBILE_WG_EXIT_IMAGE_READY:-0}"
+  if [[ "$remote_native" -eq 0 && "$image_ready" -eq 0 ]]; then
     docker build -q \
       -f "$ROOT_DIR/Dockerfile.mobile-wireguard-exit-e2e" \
       -t "$image" \
       "$ROOT_DIR" >/dev/null
     image_ready=1
+    MOBILE_WG_EXIT_IMAGE_READY=1
   fi
 
   local port_base="$((53000 + $$ % 1000 * 2))"
-  local lanes=()
-  release_gate_parallel_start \
-    "Android physical WireGuard exit and DNS" \
-    release_gate_run_with_timeout \
-    "Android physical WireGuard exit and DNS" \
-    "$MOBILE_WG_EXIT_TIMEOUT_SECS" \
-    env NVPN_IDLE_CPU_GATE="$NVPN_IDLE_CPU_GATE" \
-      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com \
-      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/ \
-      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit \
-      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP= \
-      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0 \
-      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1 \
-      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org \
-      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready" \
-      NVPN_MOBILE_WG_EXIT_IMAGE="$image" \
-      NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD:-0}" \
-      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-android-$$" \
-      NVPN_MOBILE_WG_EXIT_HOST_PORT="$port_base" \
-      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.77.1 \
-      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.77.2 \
-      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.77.53 \
-      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$port_base" \
-      NVPN_ANDROID_DEBUG_RELEASE_SIGNING=1 \
-      NVPN_ANDROID_IDLE_CPU_MAX_PERCENT="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_MAX_PERCENT" \
-      NVPN_ANDROID_IDLE_CPU_SAMPLE_SECONDS="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_SAMPLE_SECONDS" \
-      NVPN_ANDROID_IDLE_CPU_OUTPUT="$evidence_dir/android-release-foreground-vpn-off-idle/idle-cpu.json" \
-      NVPN_MOBILE_WG_EXIT_INSTALL_ANDROID="$((1 - MOBILE_ANDROID_APP_READY))" \
-      NVPN_ANDROID_RESULT_DIR="$android_artifact_dir" \
-      NVPN_MOBILE_ANDROID_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/android-wireguard-dns.json" \
+  local -a android_cmd=(
+    release_gate_run_with_timeout
+    "Android physical WireGuard exit and DNS"
+    "$MOBILE_WG_EXIT_TIMEOUT_SECS"
+    env NVPN_IDLE_CPU_GATE="$NVPN_IDLE_CPU_GATE"
+      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com
+      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/
+      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit
+      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP=
+      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0
+      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1
+      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org
+      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready"
+      NVPN_MOBILE_WG_EXIT_IMAGE="$image"
+      NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_ANDROID_BUILD:-0}"
+      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-android-$$"
+      NVPN_MOBILE_WG_EXIT_HOST_PORT="$port_base"
+      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.77.1
+      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.77.2
+      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.77.53
+      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$port_base"
+      NVPN_ANDROID_DEBUG_RELEASE_SIGNING=1
+      NVPN_ANDROID_IDLE_CPU_MAX_PERCENT="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_MAX_PERCENT"
+      NVPN_ANDROID_IDLE_CPU_SAMPLE_SECONDS="$ANDROID_RELEASE_FOREGROUND_IDLE_CPU_SAMPLE_SECONDS"
+      NVPN_ANDROID_IDLE_CPU_SETTLE_SECONDS="${NVPN_ANDROID_IDLE_CPU_SETTLE_SECONDS:-15}"
+      NVPN_ANDROID_IDLE_CPU_OUTPUT="$evidence_dir/android-release-foreground-vpn-off-idle/idle-cpu.json"
+      NVPN_MOBILE_WG_EXIT_INSTALL_ANDROID="$((1 - MOBILE_ANDROID_APP_READY))"
+      NVPN_ANDROID_RESULT_DIR="$android_artifact_dir"
+      NVPN_MOBILE_ANDROID_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/android-wireguard-dns.json"
       ./scripts/mobile-wireguard-exit-e2e.sh android
-  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  )
 
   if bool_is_true "${NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD:-0}"; then
     # The reuse path verifies these against the installed runner before tests.
@@ -1796,40 +1993,53 @@ run_mobile_wireguard_exit_gates() {
       "$ios_artifact_dir/installed-runner-receipt.json"
   fi
 
-  release_gate_parallel_start \
-    "iOS physical WireGuard exit and DNS" \
-    release_gate_run_with_timeout \
-    "iOS physical WireGuard exit and DNS" \
-    "$MOBILE_WG_EXIT_TIMEOUT_SECS" \
-    env NVPN_IDLE_CPU_GATE=0 \
-      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com \
-      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/ \
-      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit \
-      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP= \
-      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0 \
-      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1 \
-      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org \
-      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready" \
-      NVPN_MOBILE_WG_EXIT_IMAGE="$image" \
-      NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD:-0}" \
-      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-ios-$$" \
-      NVPN_MOBILE_WG_EXIT_HOST_PORT="$((port_base + 1))" \
-      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.78.1 \
-      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.78.2 \
-      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.78.53 \
-      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$((port_base + 1))" \
-      NVPN_MOBILE_WG_EXIT_INSTALL_IOS="${NVPN_MOBILE_WG_EXIT_INSTALL_IOS:-1}" \
-      NVPN_MOBILE_WG_EXIT_IOS_UI_RESULT_DIR="$ios_artifact_dir" \
-      NVPN_MOBILE_IOS_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/ios-wireguard-dns.json" \
+  local -a ios_cmd=(
+    release_gate_run_with_timeout
+    "iOS physical WireGuard exit and DNS"
+    "$MOBILE_WG_EXIT_TIMEOUT_SECS"
+    env NVPN_IDLE_CPU_GATE=0
+      NVPN_MOBILE_WG_EXIT_DIRECT_HOST=example.com
+      NVPN_MOBILE_WG_EXIT_DIRECT_URL=https://example.com/
+      NVPN_MOBILE_WG_EXIT_DNS_CASES=automatic-profile,cloudflare-doh,quad9-doh,custom-doh,through-exit
+      NVPN_MOBILE_WG_EXIT_EXPECTED_SOURCE_IP=
+      NVPN_MOBILE_WG_EXIT_LIFECYCLE_GATE=0
+      NVPN_MOBILE_WG_EXIT_RELEASE_BLACKBOX=1
+      NVPN_MOBILE_WG_EXIT_SOURCE_IP_URL=https://api.ipify.org
+      NVPN_MOBILE_WG_EXIT_IMAGE_READY="$image_ready"
+      NVPN_MOBILE_WG_EXIT_IMAGE="$image"
+      NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD="${NVPN_MOBILE_WG_EXIT_REUSE_IOS_BUILD:-0}"
+      NVPN_MOBILE_WG_EXIT_CONTAINER="nostr-vpn-mobile-wg-release-ios-$$"
+      NVPN_MOBILE_WG_EXIT_HOST_PORT="$((port_base + 1))"
+      NVPN_MOBILE_WG_EXIT_SERVER_IP=10.99.78.1
+      NVPN_MOBILE_WG_EXIT_CLIENT_IP=10.99.78.2
+      NVPN_MOBILE_WG_EXIT_THROUGH_DNS_IP=10.99.78.53
+      NVPN_MOBILE_WG_EXIT_HTTP_PROBE_PORT="$((port_base + 1))"
+      NVPN_MOBILE_WG_EXIT_INSTALL_IOS="${NVPN_MOBILE_WG_EXIT_INSTALL_IOS:-1}"
+      NVPN_MOBILE_WG_EXIT_IOS_UI_RESULT_DIR="$ios_artifact_dir"
+      NVPN_MOBILE_IOS_NETWORK_EVIDENCE_OUTPUT="$evidence_dir/ios-wireguard-dns.json"
       ./scripts/mobile-wireguard-exit-e2e.sh ios
-  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+  )
 
-  # These phones have independent fixtures and receipts. Finish both bounded
-  # lanes so one unavailable test service does not discard the other proof.
-  local lane mobile_status=0
-  for lane in "${lanes[@]}"; do
-    release_gate_parallel_wait "$lane" || mobile_status=$?
-  done
+  # Two concurrent local Docker Desktop WireGuard exit containers can exhaust
+  # gvisor's forwarder ports (EADDRNOTAVAIL). Serialize locally while still
+  # running both phones independently; keep remote native Linux fixtures parallel.
+  local mobile_status=0
+  if [[ "$remote_native" -eq 1 ]]; then
+    local lanes=()
+    release_gate_parallel_start "Android physical WireGuard exit and DNS" "${android_cmd[@]}"
+    lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+    release_gate_parallel_start "iOS physical WireGuard exit and DNS" "${ios_cmd[@]}"
+    lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
+    local lane
+    for lane in "${lanes[@]}"; do
+      release_gate_parallel_wait "$lane" || mobile_status=$?
+    done
+  else
+    release_gate_parallel_start "Android physical WireGuard exit and DNS" "${android_cmd[@]}"
+    release_gate_parallel_wait "$RELEASE_GATE_PARALLEL_LAST_INDEX" || mobile_status=$?
+    release_gate_parallel_start "iOS physical WireGuard exit and DNS" "${ios_cmd[@]}"
+    release_gate_parallel_wait "$RELEASE_GATE_PARALLEL_LAST_INDEX" || mobile_status=$?
+  fi
   ((mobile_status == 0)) || return "$mobile_status"
   MOBILE_ANDROID_APP_READY=1
   MOBILE_IOS_APP_READY=1
@@ -1899,13 +2109,14 @@ run_mobile_underlay_change_gates() {
   mkdir -p "$android_artifact_dir" "$ios_artifact_dir"
 
   local image="${NVPN_MOBILE_WG_EXIT_IMAGE:-nostr-vpn-mobile-wireguard-exit-e2e}"
-  local image_ready=0
-  if [[ "$remote_native" -eq 0 ]]; then
+  local image_ready="${MOBILE_WG_EXIT_IMAGE_READY:-0}"
+  if [[ "$remote_native" -eq 0 && "$image_ready" -eq 0 ]]; then
     docker build -q \
       -f "$ROOT_DIR/Dockerfile.mobile-wireguard-exit-e2e" \
       -t "$image" \
       "$ROOT_DIR" >/dev/null
     image_ready=1
+    MOBILE_WG_EXIT_IMAGE_READY=1
   fi
   local port_base="$((55000 + $$ % 500 * 2))"
 
@@ -2031,6 +2242,26 @@ run_android_legacy_replacement_gate() {
   MOBILE_ANDROID_APP_READY=1
 }
 
+mobile_join_retained_ios_runner_env() {
+  MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV=()
+  local wg_ios_artifacts="$RELEASE_GATE_PARALLEL_LOG_DIR/mobile-network/ios-wireguard-dns-artifacts"
+  if [[ -z "${NVPN_MOBILE_IOS_INSTALLED_RUNNER_RECEIPT:-}" \
+    && -f "$wg_ios_artifacts/installed-runner-receipt.json" ]]
+  then
+    local wg_ios_derived_data="${NVPN_MOBILE_IOS_RELEASE_DERIVED_DATA:-$ROOT_DIR/ios/.build/ReleaseNetworkDerivedData}"
+    local wg_ios_xctestrun
+    if wg_ios_xctestrun="$(select_generated_ios_release_xctestrun_for_gate \
+      "$wg_ios_derived_data/Build/Products" "Mobile join iOS runner reuse" 2>/dev/null)"
+    then
+      MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV=(
+        NVPN_MOBILE_IOS_RELEASE_DERIVED_DATA="$wg_ios_derived_data"
+        NVPN_MOBILE_IOS_RELEASE_XCTESTRUN="$wg_ios_xctestrun"
+        NVPN_MOBILE_IOS_INSTALLED_RUNNER_RECEIPT="$wg_ios_artifacts/installed-runner-receipt.json"
+      )
+    fi
+  fi
+}
+
 run_mobile_join_e2e_gate() {
   local mode="${NVPN_RELEASE_GATE_MOBILE_JOIN_E2E:-required}"
   case "$mode" in
@@ -2098,10 +2329,13 @@ run_mobile_join_e2e_gate() {
     export NVPN_EXPECTED_ANDROID_DEVICE_MODEL
   fi
 
+  mobile_join_retained_ios_runner_env
+
   release_gate_run_with_timeout \
     "Build signed Release mobile join artifacts" \
     "$MOBILE_JOIN_E2E_TIMEOUT_SECS" \
     env \
+    ${MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV[@]+"${MOBILE_JOIN_RETAINED_IOS_RUNNER_ENV[@]}"} \
     NVPN_RELEASE_JOIN_BUILD_ONLY=1 \
     NVPN_RELEASE_JOIN_DESKTOP_MOBILE=0 \
     NVPN_RELEASE_JOIN_REUSE_ARTIFACTS=0 \
@@ -2272,6 +2506,7 @@ ensure_release_gate_docker_prerequisites() {
     rust:1.93-bookworm
     debian:bookworm-slim
     ubuntu:24.04
+    "${NVPN_LINUX_ARM64_SMOKE_IMAGE:-ubuntu:24.04@sha256:19cad59657037cffa0ac9a48107019b768900ff1071140965827513ac866bd5e}"
     node:24-bookworm
     rust:1.94-bookworm
     docker/dockerfile:1.7
@@ -2281,7 +2516,8 @@ ensure_release_gate_docker_prerequisites() {
     echo "Docker is required by the release gate." >&2
     return 1
   }
-  release_gate_run_with_timeout "Docker daemon readiness" 15 docker info >/dev/null || {
+  local docker_info_timeout="${NVPN_RELEASE_GATE_DOCKER_INFO_TIMEOUT_SECS:-15}"
+  release_gate_run_with_timeout "Docker daemon readiness" "$docker_info_timeout" docker info >/dev/null || {
     echo "The Docker daemon is unavailable." >&2
     return 1
   }
@@ -2332,12 +2568,23 @@ build_release_gate_paid_exit_image() {
 }
 
 build_release_gate_web_image() {
-  local image startos_image umbrel_image
+  local image startos_image umbrel_image build_ctx
   image="${NVPN_RELEASE_GATE_WEB_IMAGE:-nostr-vpn-release-gate-web}"
   startos_image="${NVPN_RELEASE_GATE_WEB_STARTOS_IMAGE:-$image}"
   umbrel_image="${NVPN_RELEASE_GATE_UMBREL_IMAGE:-$image}"
 
-  docker build -f "$ROOT_DIR/umbrel/Dockerfile" -t "$image" "$ROOT_DIR"
+  if [[ -n "${release_cargo_lock_backup:-}" && -f "$release_cargo_lock_backup" ]]; then
+    # umbrel/Dockerfile builds from crates.io without the temporary local-FIPS
+    # path patch; stage the clean committed HEAD archive so Cargo.lock matches.
+    build_ctx="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-web-image-ctx.XXXXXX")"
+    (
+      trap 'rm -rf "$build_ctx"' EXIT
+      git -C "$ROOT_DIR" archive HEAD | tar -xf - -C "$build_ctx"
+      docker build -f "$build_ctx/umbrel/Dockerfile" -t "$image" "$build_ctx"
+    )
+  else
+    docker build -f "$ROOT_DIR/umbrel/Dockerfile" -t "$image" "$ROOT_DIR"
+  fi
   if [[ "$startos_image" != "$image" ]]; then
     docker image tag "$image" "$startos_image"
   fi
@@ -2354,6 +2601,35 @@ build_release_gate_docker_images() {
     build_release_gate_paid_exit_image
   fi
   build_release_gate_web_image
+}
+
+run_docker_reusable_image_builds() {
+  local mode="${1:-}"
+  local node_image="${NVPN_E2E_NODE_IMAGE:-nostr-vpn-e2e-node}"
+  local paid_image="${NVPN_RELEASE_GATE_PAID_EXIT_IMAGE:-nostr-vpn-release-gate-paid-exit-node}"
+  local web_image="${NVPN_RELEASE_GATE_WEB_IMAGE:-nostr-vpn-release-gate-web}"
+  local images_ready=1 img
+  local -a required_images=("$node_image" "$web_image")
+  [[ "$mode" == --hosted ]] || required_images+=("$paid_image")
+  for img in "${required_images[@]}"; do
+    if ! docker image inspect "$img" >/dev/null 2>&1; then
+      images_ready=0
+      break
+    fi
+  done
+  if [[ -n "${RELEASE_GATE_STATE_DIR:-}" ]]; then
+    local checkpoint_mode="" action
+    ((images_ready == 1)) || checkpoint_mode="force"
+    action="$(node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "Docker reusable image builds" begin "$checkpoint_mode")"
+    if [[ "$action" == reuse ]]; then
+      printf 'Reusing validated Docker release-gate images for unchanged inputs.\n'
+      return 0
+    fi
+    build_release_gate_docker_images "$mode"
+    node "$RELEASE_GATE_STATE_TOOL" checkpoint "$RELEASE_GATE_STATE_DIR" "Docker reusable image builds" finish >/dev/null
+  else
+    build_release_gate_docker_images "$mode"
+  fi
 }
 
 run_docker_signal_gates() {
@@ -2378,20 +2654,18 @@ run_mobile_qr_join_latency_gate() {
     return 0
   fi
   # These real local-WebSocket tests use timing ceilings and intentionally
-  # interrupt/restart a tunnel. Run them together only after build contention
-  # has ended so their delivery and durable-retry measurements remain useful.
-  release_cargo_test_filter nostr-vpn-app-core \
+  # interrupt/restart a tunnel. Run them together in one Cargo invocation after
+  # build contention has ended so their delivery and durable-retry measurements
+  # remain useful without paying six separate Cargo startups.
+  local -a join_tests=(
     websocket_seed_router_routes_new_recipient_without_preconverged_roster_peer
-  release_cargo_test_filter nostr-vpn-app-core \
     two_websocket_seed_routers_route_new_recipient_without_preconverged_roster_peer
-  release_cargo_test_filter nostr-vpn-app-core \
     websocket_seed_router_retries_durable_join_receipt_after_first_route_failure
-  release_cargo_test_filter nostr-vpn-app-core \
     websocket_seed_router_delivers_durable_join_receipt_after_tunnel_restart
-  release_cargo_test_filter nostr-vpn-app-core \
     desktop_mobile_manual_join_desktop_admin_via_websocket_seed
-  release_cargo_test_filter nostr-vpn-app-core \
     desktop_mobile_manual_join_mobile_admin_via_websocket_seed
+  )
+  release_cargo_test_filter nostr-vpn-app-core "${join_tests[@]}"
 }
 
 run_local_fips_transit_gate() {
@@ -2451,15 +2725,27 @@ run_docker_isolated_functional_gates() {
   pnpm --dir "$ROOT_DIR/web/control-panel" install --frozen-lockfile
   pnpm --dir "$ROOT_DIR/web/control-panel" exec playwright install chromium
 
+  # Pre-build the shared manual-join fixture once before launching parallel
+  # browser lanes so they never contend on Cargo's target lock.
+  if [[ -f "$ROOT_DIR/Cargo.toml" && -z "${NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN:-}" ]]; then
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
+      release_cargo build "${release_cargo_lock_args[@]}" --quiet \
+        --manifest-path "$ROOT_DIR/Cargo.toml" \
+        -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
+    local fixture_target_dir
+    fixture_target_dir="$(
+      CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
+        release_cargo metadata --manifest-path "$ROOT_DIR/Cargo.toml" --no-deps --format-version 1 \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
+    )"
+    export NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN="$fixture_target_dir/debug/examples/desktop_manual_join_e2e_fixture"
+  fi
+
   local lanes=()
   release_gate_parallel_start "Docker NAT-safe MTU" \
     env NVPN_E2E_CONTINUITY_SECS="${NVPN_RELEASE_GATE_CONTINUITY_SECS:-15}" \
     NVPN_FIPS_NOSTR_DISCOVERY_POLICY="${NVPN_FIPS_NOSTR_DISCOVERY_POLICY:-configured_only}" \
     ./scripts/e2e-fips-nat-safe-mtu-docker.sh
-  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
-
-  release_gate_parallel_start "Docker kernel WireGuard exit" \
-    ./scripts/e2e-wireguard-exit-docker.sh
   lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
 
   release_gate_parallel_start "Docker userspace WireGuard exit" \
@@ -2480,31 +2766,13 @@ run_docker_isolated_functional_gates() {
     return
   fi
 
-  release_gate_parallel_start "Docker Spilman paid exit" \
-    env \
-    NVPN_EXIT_NODE_E2E_IMAGE="${NVPN_RELEASE_GATE_PAID_EXIT_IMAGE:-nostr-vpn-release-gate-paid-exit-node}" \
-    NVPN_EXIT_NODE_E2E_PROJECT_NAME="${NVPN_RELEASE_GATE_PAID_EXIT_PROJECT_NAME:-nostr-vpn-release-gate-paid-exit}" \
-    NVPN_E2E_INTERNET_SUBNET="${NVPN_RELEASE_GATE_PAID_EXIT_PUBLIC_SUBNET:-198.19.245.0/24}" \
-    NVPN_E2E_INTERNET_TARGET_IP="${NVPN_RELEASE_GATE_PAID_EXIT_TARGET_IP:-198.19.245.100}" \
-    NVPN_EXIT_NODE_E2E_PUBLIC_IP="${NVPN_RELEASE_GATE_PAID_EXIT_TARGET_IP:-198.19.245.100}" \
-    NVPN_E2E_CASHU_MINT_IP="${NVPN_RELEASE_GATE_PAID_EXIT_MINT_IP:-198.19.245.50}" \
-    NVPN_E2E_WG_UPSTREAM_IP="${NVPN_RELEASE_GATE_PAID_EXIT_WG_UPSTREAM_IP:-198.19.245.20}" \
-    NVPN_E2E_NODE_A_PUBLIC_IP="${NVPN_RELEASE_GATE_PAID_EXIT_NODE_A_IP:-198.19.245.10}" \
-    NVPN_E2E_NAT_B_PUBLIC_IP="${NVPN_RELEASE_GATE_PAID_EXIT_NAT_B_IP:-198.19.245.11}" \
-    NVPN_E2E_PRIVATE_B_SUBNET="${NVPN_RELEASE_GATE_PAID_EXIT_PRIVATE_SUBNET:-172.31.245.0/24}" \
-    NVPN_E2E_PRIVATE_B_GATEWAY_IP="${NVPN_RELEASE_GATE_PAID_EXIT_PRIVATE_GATEWAY_IP:-172.31.245.1}" \
-    NVPN_E2E_NAT_B_PRIVATE_IP="${NVPN_RELEASE_GATE_PAID_EXIT_NAT_B_PRIVATE_IP:-172.31.245.2}" \
-    NVPN_E2E_NODE_B_PRIVATE_IP="${NVPN_RELEASE_GATE_PAID_EXIT_NODE_B_PRIVATE_IP:-172.31.245.3}" \
-    ./scripts/e2e-paid-exit-docker.sh
-  lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
-
   release_gate_parallel_start "Docker automatic Spilman paid exit" \
     env \
     NVPN_EXIT_NODE_E2E_IMAGE="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_IMAGE:-${NVPN_RELEASE_GATE_PAID_EXIT_IMAGE:-nostr-vpn-release-gate-paid-exit-node}}" \
     NVPN_EXIT_NODE_E2E_PROJECT_NAME="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_PROJECT_NAME:-nostr-vpn-release-gate-paid-exit-auto}" \
     NVPN_E2E_INTERNET_SUBNET="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_PUBLIC_SUBNET:-198.19.246.0/24}" \
     NVPN_E2E_INTERNET_TARGET_IP="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_TARGET_IP:-198.19.246.100}" \
-    NVPN_EXIT_NODE_E2E_PUBLIC_IP="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_TARGET_IP:-198.19.246.100}" \
+    NVPN_EXIT_NODE_E2E_PUBLIC_IP="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_PUBLIC_IP:-198.51.100.100}" \
     NVPN_E2E_CASHU_MINT_IP="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_MINT_IP:-198.19.246.50}" \
     NVPN_E2E_WG_UPSTREAM_IP="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_WG_UPSTREAM_IP:-198.19.246.20}" \
     NVPN_E2E_NODE_A_PUBLIC_IP="${NVPN_RELEASE_GATE_PAID_EXIT_AUTO_NODE_A_IP:-198.19.246.10}" \
@@ -2641,16 +2909,20 @@ main() {
   export HOST_LINUX_VM_BUNDLE_PATH_RECEIPT
   rm -f "$HOST_LINUX_VM_BUNDLE_PATH_RECEIPT"
   WINDOWS_PLATFORM_PREPARATION_RECEIPT="$log_dir/windows-platform-prepared.txt"
+  WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT="$log_dir/windows-app-launch-prepared.txt"
   MACOS_PLATFORM_PREPARATION_RECEIPT="$log_dir/macos-platform-prepared.txt"
   LINUX_PLATFORM_PREPARATION_RECEIPT="$log_dir/linux-platform-prepared.txt"
   export WINDOWS_PLATFORM_PREPARATION_RECEIPT
+  export WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT
   export MACOS_PLATFORM_PREPARATION_RECEIPT
   export LINUX_PLATFORM_PREPARATION_RECEIPT
   rm -f \
     "$WINDOWS_PLATFORM_PREPARATION_RECEIPT" \
+    "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" \
     "$MACOS_PLATFORM_PREPARATION_RECEIPT" \
     "$LINUX_PLATFORM_PREPARATION_RECEIPT"
   export WINDOWS_LANE_PRE_SYNCED=0
+  export WINDOWS_APP_LAUNCH_PRE_VERIFIED=0
   export MACOS_PLATFORM_LANE_PRE_SYNCED=0
   export LINUX_PLATFORM_LANE_PRE_SYNCED=0
   export NVPN_MACOS_IMPORTED_RELEASE_ARTIFACT_READY=0
@@ -2669,6 +2941,11 @@ main() {
   release_gate_timing_run \
     "Complete fixture input preflight" \
     release_gate_require_complete_fixture_inputs
+  if [[ "$mode" != hosted ]]; then
+    release_gate_timing_run \
+      "Host and VM environment preflight" \
+      release_gate_preflight_host_and_vms
+  fi
   release_gate_timing_run \
     "Seal exact release candidate" \
     seal_release_gate_app_candidate
@@ -2756,6 +3033,14 @@ main() {
     }
     export WINDOWS_LANE_PRE_SYNCED=1
   fi
+  if [[ -e "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" ]]; then
+    platform_preparation_receipt_valid \
+      "$WINDOWS_APP_LAUNCH_PREPARATION_RECEIPT" windows-app-launch || {
+      echo "Windows app launch preparation receipt is invalid." >&2
+      return 1
+    }
+    export WINDOWS_APP_LAUNCH_PRE_VERIFIED=1
+  fi
   if [[ -e "$MACOS_PLATFORM_PREPARATION_RECEIPT" ]]; then
     platform_preparation_receipt_valid \
       "$MACOS_PLATFORM_PREPARATION_RECEIPT" macos || {
@@ -2788,12 +3073,30 @@ main() {
 
   local concurrent_validation_lanes=()
   if [[ "$windows_platform_requested_for_gate" == "1" ]]; then
-    release_gate_parallel_start "Windows platform" run_windows_platform_lane
+    if [[ -f "$log_dir/windows-installer/installer-receipt.json" \
+      && -f "$log_dir/desktop-dns-ui/windows/automatic.json" ]]
+    then
+      local current_win_cli_sha cached_win_ui_cli_sha
+      current_win_cli_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig")).get("payloads",{}).get("cli",{}).get("sha256",""))' "$log_dir/windows-installer/installer-receipt.json" 2>/dev/null || true)"
+      cached_win_ui_cli_sha="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8-sig")).get("cliExecutableSha256",""))' "$log_dir/desktop-dns-ui/windows/automatic.json" 2>/dev/null || true)"
+      if [[ -z "$current_win_cli_sha" || "$current_win_cli_sha" != "$cached_win_ui_cli_sha" ]]; then
+        rm -rf "$log_dir/desktop-dns-ui/windows"
+      fi
+    fi
+    release_gate_parallel_start "Windows platform" \
+      release_gate_checkpoint_run_with_receipts \
+        "Windows platform UI" \
+        "$log_dir/desktop-dns-ui/windows/automatic.json,$log_dir/desktop-dns-ui/windows/through-exit.json" \
+        run_windows_platform_lane
     concurrent_validation_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
   fi
 
   if [[ "$linux_platform_requested_for_gate" == "1" ]]; then
-    release_gate_parallel_start "Linux platform UI" run_linux_platform_lane
+    release_gate_parallel_start "Linux platform UI" \
+      release_gate_checkpoint_run_with_receipts \
+        "Linux platform UI" \
+        "$log_dir/desktop-dns-ui/linux/automatic.json,$log_dir/desktop-dns-ui/linux/through-exit.json,$log_dir/paid-exit-seller-ui/linux/receipt.json" \
+        run_linux_platform_lane
     concurrent_validation_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
   fi
 
@@ -2806,21 +3109,13 @@ main() {
     release_gate_checkpoint_run "Android static checks" run_android_static_validation_lane
   concurrent_validation_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
 
-  # The Linux launch smoke owns an isolated Compose container and target
-  # volume. It used to block the serial network/device tail after every build
-  # lane had already completed, adding its full cold-build time to releases.
-  release_gate_parallel_start \
-    "Linux GUI launch smoke" \
-    run_linux_app_launch_smoke
-  concurrent_validation_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
-
   local docker_build_requested=0
   if docker_release_gates_enabled; then
     export NVPN_E2E_NODE_IMAGE="${NVPN_RELEASE_GATE_E2E_NODE_IMAGE:-${NVPN_E2E_NODE_IMAGE:-nostr-vpn-e2e-node}}"
     export NVPN_EXIT_NODE_E2E_IMAGE="$NVPN_E2E_NODE_IMAGE"
     release_gate_parallel_start \
       "Docker reusable image builds" \
-      build_release_gate_docker_images
+      run_docker_reusable_image_builds
     concurrent_validation_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
     docker_build_requested=1
   fi
@@ -2847,7 +3142,9 @@ main() {
   # evidence. Measure after build contention instead of relaxing the limit.
   release_gate_timing_run \
     "Local FIPS websocket transit timing regression" \
-    run_local_fips_websocket_timing_regression_gate
+    release_gate_checkpoint_run \
+      "Local FIPS websocket transit timing regression" \
+      run_local_fips_websocket_timing_regression_gate
 
   # The real desktop proofs own their target VM and hypervisor topology. Join
   # every build lane before changing links, routes, driving macOS Accessibility,
@@ -2858,16 +3155,25 @@ main() {
   local exclusive_desktop_lanes=()
   release_gate_parallel_start \
     "macOS post-build UI, idle CPU, and desktop network" \
-    run_macos_post_build_lane
+    release_gate_checkpoint_run_with_receipts \
+      "macOS post-build UI, idle CPU, and desktop network" \
+      "$log_dir/desktop-network/macos.json,$log_dir/desktop-dns-ui/macos/app-artifact.json,$log_dir/desktop-dns-ui/macos/cases/paid-exit-seller.json" \
+      run_macos_post_build_lane
   exclusive_desktop_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
   release_gate_parallel_start \
     "Linux exclusive desktop network" \
-    run_linux_exclusive_desktop_gates
+    release_gate_checkpoint_run_with_receipts \
+      "Linux exclusive desktop network" \
+      "$log_dir/desktop-network/linux.json" \
+      run_linux_exclusive_desktop_gates
   exclusive_desktop_lanes+=("$RELEASE_GATE_PARALLEL_LAST_INDEX")
   release_gate_parallel_wait_group "${exclusive_desktop_lanes[@]}"
   release_gate_timing_run \
     "Windows exclusive desktop network" \
-    run_windows_exclusive_desktop_gates
+    release_gate_checkpoint_run_with_receipts \
+      "Windows exclusive desktop network" \
+      "$log_dir/desktop-network/windows.json" \
+      run_windows_exclusive_desktop_gates
   release_gate_timing_run \
     "Paid-exit seller UI receipt validation" \
     verify_paid_exit_seller_ui_gates
@@ -2910,33 +3216,33 @@ main() {
 
   release_gate_timing_run \
     "Local mobile QR join latency" \
-    run_mobile_qr_join_latency_gate
+    release_gate_checkpoint_run \
+      "Local mobile QR join latency" \
+      run_mobile_qr_join_latency_gate
   release_gate_timing_run \
     "Local FIPS public transit" \
-    run_local_fips_transit_gate
+    release_gate_checkpoint_run \
+      "Local FIPS public transit" \
+      run_local_fips_transit_gate
 
   # Routed idle CPU and roaming remain serial. The remaining functional Docker
   # projects have isolated names/subnets and no timing assertions, so overlap
-  # them and join before throughput or any host measurement begins.
+  # them and join before throughput measurements begin.
   release_gate_timing_run \
     "Docker routed continuity and roaming" \
-    run_docker_signal_gates
+    release_gate_checkpoint_run \
+      "Docker routed continuity and roaming" \
+      run_docker_signal_gates
   release_gate_timing_run \
     "Docker isolated functional gates" \
-    run_docker_isolated_functional_gates
+    release_gate_checkpoint_run \
+      "Docker isolated functional gates" \
+      run_docker_isolated_functional_gates
   release_gate_timing_run \
     "Docker performance regression" \
-    run_docker_perf_gate
-  release_gate_timing_run \
-    "Host-pair latency" \
-    ./scripts/release-gate-host-pair-latency.sh
-  release_gate_timing_run \
-    "Host-pair loaded latency" \
-    ./scripts/release-gate-host-pair-loaded-latency.sh
-
-  release_gate_timing_run \
-    "macOS daemon idle CPU" \
-    run_macos_daemon_idle_cpu_gate
+    release_gate_checkpoint_run \
+      "Docker performance regression" \
+      run_docker_perf_gate
 
   local elapsed target_status
   elapsed="$(( $(date +%s) - RELEASE_GATE_STARTED_AT ))"

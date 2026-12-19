@@ -1,0 +1,23 @@
+{
+  "schema": "haps.listing.v1",
+  "channel": "haps",
+  "publisher": "336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b",
+  "id": "nostr-vpn",
+  "name": "Nostr VPN",
+  "summary": "Reach your devices and share files across a private network.",
+  "description": "Connect to your home server from your laptop or phone using its .nvpn name. Create a network and approve the devices that can join. Peers use Nostr to find each other and connect directly when possible. When a direct connection is unavailable, the mesh can relay their encrypted traffic.\n\nChoose a device to send it a file. The recipient can accept or decline. For internet access, keep your usual connection or select a trusted device that has offered to share its connection.",
+  "images": [
+    {
+      "file": "screenshots/macos-connection.png",
+      "url": "https://cdn.iris.to/b14efecf9ee51d68a34e0210a522d88f64b502faaecccfa4945fa9a365bc6fc3"
+    },
+    {
+      "file": "screenshots/macos-marketplace.png",
+      "url": "https://cdn.iris.to/e7302066ce6270a5f40e2f4fc7df6705f9a4e24d8a63410857b16b5111078e2f"
+    }
+  ],
+  "icon": {
+    "file": "nostr-vpn-icon.png",
+    "url": "https://cdn.zapstore.dev/05e4e04d733c41a48b640fdfdebdc532f4bf9add92dcce5bf6a6f67b93f37ae7"
+  }
+}

@@ -167,6 +167,12 @@ fn daemon_instance_is_an_explicit_validated_server_scope() {
     };
     assert_eq!(args.daemon_instance.as_deref(), Some("seed-a"));
 
+    let status_cli = Cli::parse_from(["nvpn", "status", "--daemon-instance", "seed-a"]);
+    let Command::Status(status_args) = status_cli.command else {
+        panic!("expected status command");
+    };
+    assert_eq!(status_args.daemon_instance.as_deref(), Some("seed-a"));
+
     for invalid in ["Seed", "-seed", "seed/other"] {
         let argument = format!("--daemon-instance={invalid}");
         let error = Cli::try_parse_from(["nvpn", "daemon", argument.as_str()])

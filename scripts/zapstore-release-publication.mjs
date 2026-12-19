@@ -358,7 +358,7 @@ export function publishExactZapstoreRelease({
     )
 
     let lastError = new Error('Zapstore release verification did not run.')
-    for (let attempt = 1; attempt <= 8; attempt += 1) {
+    for (let attempt = 1; attempt <= 20; attempt += 1) {
       try {
         const query = (kind, filters) =>
           run(
@@ -411,12 +411,12 @@ export function publishExactZapstoreRelease({
         return { published: true, verified: true }
       } catch (error) {
         lastError = error instanceof Error ? error : new Error(String(error))
-        if (attempt < 8) {
+        if (attempt < 20) {
           Atomics.wait(
             new Int32Array(new SharedArrayBuffer(4)),
             0,
             0,
-            2_000,
+            3_000,
           )
         }
       }

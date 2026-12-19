@@ -9,8 +9,6 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-#[cfg(unix)]
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -640,15 +638,48 @@ impl CashuWalletService {
         let normalized_mint = normalize_mint_url(&mint_url.to_string())?;
 
         let _guard = self.lock_operation().await;
-        let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
-        self.recover_wallet_sagas(&wallet)
+        let had_wallet = self
+            .repository()
+            .has_wallet(&mint_url, &CurrencyUnit::Sat)
+            .await;
+        let had_stored_mint = self
+            .localstore()
+            .get_mint(mint_url.clone())
             .await
-            .context("Failed to recover Cashu wallet state before receiving payment")?;
-
-        let amount_received = wallet
-            .receive(encoded_token, ReceiveOptions::default())
-            .await
-            .context("Failed to receive Cashu payment token")?;
+            .ok()
+            .flatten()
+            .is_some();
+        let wallet = get_or_create_sat_wallet(self.repository(), &mint_url).await?;
+        let receive_result = async {
+            self.recover_wallet_sagas(&wallet)
+                .await
+                .context("Failed to recover Cashu wallet state before receiving payment")?;
+            wallet
+                .receive(encoded_token, ReceiveOptions::default())
+                .await
+                .context("Failed to receive Cashu payment token")
+        }
+        .await;
+        let amount_received = match receive_result {
+            Ok(amount) => {
+                wallet
+                    .localstore
+                    .add_mint(mint_url.clone(), None)
+                    .await
+                    .context("Failed to persist Cashu mint metadata")?;
+                amount
+            }
+            Err(error) => {
+                if !had_wallet && !had_stored_mint {
+                    let _ = self
+                        .repository()
+                        .remove_wallet(mint_url.clone(), CurrencyUnit::Sat)
+                        .await;
+                    let _ = self.localstore().remove_mint(mint_url.clone()).await;
+                }
+                return Err(error);
+            }
+        };
 
         let payment = CashuReceivedPayment {
             mint_url: normalized_mint,
@@ -846,7 +877,8 @@ impl CashuWalletService {
 
 fn write_wallet_seed(path: &Path, seed: &[u8; 64]) -> Result<()> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).context("Failed to create Cashu wallet directory")?;
+        crate::private_file::ensure_private_dir(parent)
+            .context("Failed to create Cashu wallet directory")?;
     }
 
     let seed_file = CashuWalletSeedFile {
@@ -855,30 +887,33 @@ fn write_wallet_seed(path: &Path, seed: &[u8; 64]) -> Result<()> {
     };
     let content =
         serde_json::to_string_pretty(&seed_file).context("Failed to encode Cashu wallet seed")?;
-    fs::write(path, content).context("Failed to write Cashu wallet seed")?;
-    #[cfg(unix)]
-    {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-            .context("Failed to secure Cashu wallet seed permissions")?;
-    }
+    crate::private_file::write_atomic_private(path, content.as_bytes())
+        .context("Failed to write Cashu wallet seed")?;
     Ok(())
+}
+
+async fn get_or_create_sat_wallet(
+    repository: &WalletRepository,
+    mint_url: &MintUrl,
+) -> Result<cdk::wallet::Wallet> {
+    if repository.has_wallet(mint_url, &CurrencyUnit::Sat).await {
+        repository
+            .get_wallet(mint_url, &CurrencyUnit::Sat)
+            .await
+            .context("Failed to load existing Cashu sat wallet")
+    } else {
+        repository
+            .create_wallet(mint_url.clone(), CurrencyUnit::Sat, None)
+            .await
+            .context("Failed to create Cashu sat wallet")
+    }
 }
 
 async fn ensure_sat_wallet(
     repository: &WalletRepository,
     mint_url: &MintUrl,
 ) -> Result<cdk::wallet::Wallet> {
-    let wallet = if repository.has_wallet(mint_url, &CurrencyUnit::Sat).await {
-        repository
-            .get_wallet(mint_url, &CurrencyUnit::Sat)
-            .await
-            .context("Failed to load existing Cashu sat wallet")?
-    } else {
-        repository
-            .create_wallet(mint_url.clone(), CurrencyUnit::Sat, None)
-            .await
-            .context("Failed to create Cashu sat wallet")?
-    };
+    let wallet = get_or_create_sat_wallet(repository, mint_url).await?;
 
     wallet
         .localstore

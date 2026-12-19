@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
-<hierarchy rotation="0">
-  <node index="0" text="" resource-id="android:id/content" class="android.widget.FrameLayout" package="fi.siriusbusiness.nvpn" content-desc="" clickable="false" enabled="true" focusable="false" focused="false" scrollable="false" bounds="[0,0][1080,2410]">
-    <node index="0" text="" resource-id="wireguard-config" class="android.widget.EditText" package="fi.siriusbusiness.nvpn" content-desc="WireGuard upstream config" clickable="true" enabled="true" focusable="true" focused="false" scrollable="false" bounds="[47,1780][1033,2360]" />
-  </node>
-</hierarchy>

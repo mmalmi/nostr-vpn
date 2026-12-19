@@ -3,7 +3,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn background_refresh_preserves_expanders_and_settings_scroll() {
+    fn background_refresh_preserves_controls_and_settings_scroll() {
         if std::env::var_os("NVPN_MANAGE_DEVICES_UI_TEST").is_none() {
             let directory = std::env::temp_dir()
                 .join(format!("nvpn-manage-devices-test-{}", std::process::id()));
@@ -11,7 +11,7 @@ mod tests {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "tests::background_refresh_preserves_expanders_and_settings_scroll",
+                    "tests::background_refresh_preserves_controls_and_settings_scroll",
                     "--nocapture",
                 ])
                 .env("NVPN_MANAGE_DEVICES_UI_TEST", "1")
@@ -22,22 +22,6 @@ mod tests {
             std::fs::remove_dir_all(directory).unwrap();
             assert!(result.unwrap().success());
             return;
-        }
-
-        fn find_expander(widget: &gtk::Widget) -> Option<gtk::Expander> {
-            if let Some(expander) = widget.downcast_ref::<gtk::Expander>() {
-                if expander.label().as_deref() == Some("Manage devices") {
-                    return Some(expander.clone());
-                }
-            }
-            let mut child = widget.first_child();
-            while let Some(widget) = child {
-                if let Some(expander) = find_expander(&widget) {
-                    return Some(expander);
-                }
-                child = widget.next_sibling();
-            }
-            None
         }
 
         fn contains_label(widget: &gtk::Widget, text: &str) -> bool {
@@ -67,6 +51,7 @@ mod tests {
         application.register(gio::Cancellable::NONE).unwrap();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let mut model = AppModel::new(
+            nostr_vpn_core::platform_paths::linux_user_config_path(),
             adw::ApplicationWindow::new(&application),
             gtk::Box::new(gtk::Orientation::Vertical, 0),
             gtk::Box::new(gtk::Orientation::Vertical, 0),
@@ -81,17 +66,17 @@ mod tests {
         model.state = NativeAppState {
             file_transfers: vec![nostr_vpn_app_core::native_state::NativeFileTransferState {
                 id: "layout-transfer".to_string(),
-                peer_name: "long-peer-name".repeat(30),
+                peer_name: "longpeername".repeat(30),
                 status: "offered".to_string(),
                 files: vec![nostr_vpn_app_core::native_state::NativeTransferFileState {
-                    name: "long-filename".repeat(30),
+                    name: "longfilename".repeat(30),
                     ..Default::default()
                 }],
                 ..Default::default()
             }, nostr_vpn_app_core::native_state::NativeFileTransferState {
                 id: "failed-layout-transfer".to_string(),
                 status: "failed".to_string(),
-                error: Some("long-error-detail".repeat(30)),
+                error: Some("longerrordetail".repeat(30)),
                 ..Default::default()
             }],
             networks: vec![NativeNetworkState {
@@ -109,35 +94,19 @@ mod tests {
         };
         let app = Rc::new(RefCell::new(model));
         render(&app);
-        // Files must participate in the page's scroll flow rather than being
-        // clipped by a second scroller with its own height negotiation.
-        let scroll = content.first_child().unwrap().downcast::<gtk::ScrolledWindow>().unwrap();
-        let page = scroll.child().unwrap().downcast::<gtk::Viewport>().unwrap().child().unwrap();
-        let files = page.first_child().unwrap().next_sibling().unwrap();
-        assert!(files.is::<gtk::Box>(), "Files must not use a nested scroller");
-        assert!(contains_label(&files, "Files"));
-
-        let split = files.next_sibling().unwrap().downcast::<gtk::Paned>()
-            .expect("Devices and details need a native adjustable divider");
+        fn panes(content: &gtk::Box) -> gtk::Paned {
+            find_named_control(content.upcast_ref(), "nvpn-device-panes").unwrap()
+                .downcast::<gtk::Paned>().unwrap()
+        }
+        let split = panes(&content);
         assert!(split.is_wide_handle());
         split.set_position(480);
-        // Selection and configuration changes rebuild the page. They must not
-        // throw away the user's divider adjustment.
         render(&app);
-        let scroll = content.first_child().unwrap().downcast::<gtk::ScrolledWindow>().unwrap();
-        let page = scroll.child().unwrap().downcast::<gtk::Viewport>().unwrap().child().unwrap();
-        let split = page.first_child().unwrap().next_sibling().unwrap()
-            .next_sibling().unwrap().downcast::<gtk::Paned>().unwrap();
-        assert_eq!(split.position(), 480);
-        assert!(!app.borrow().sidebar.compute_expand(gtk::Orientation::Horizontal),
-            "Navigation must not share spare width with content");
-        let expander = find_expander(content.upcast_ref()).unwrap();
-        assert!(!expander.is_expanded());
-        expander.set_expanded(true);
+        assert_eq!(panes(&content).position(), 480);
+        assert!(!app.borrow().sidebar.compute_expand(gtk::Orientation::Horizontal));
+        let link_device = find_named_control(content.upcast_ref(), "nvpn-link-device").unwrap();
 
-        for expanded in [true, true, false, false] {
-            let expander = find_expander(content.upcast_ref()).unwrap();
-            expander.set_expanded(expanded);
+        for _ in 0..4 {
             let mut state = app.borrow().state.clone();
             state.rev += 1;
             state.vpn_status = format!("Refresh {}", state.rev);
@@ -153,17 +122,12 @@ mod tests {
                 .unwrap();
             drain_core_results(&app);
             assert_eq!(
-                find_expander(content.upcast_ref()).unwrap(),
-                expander,
-                "Routine polling replaced the Manage devices widget"
+                find_named_control(content.upcast_ref(), "nvpn-link-device").unwrap(),
+                link_device,
+                "Routine polling replaced the Devices controls"
             );
             assert!(contains_label(content.upcast_ref(), &sent), "Traffic counter did not update");
             assert!(contains_label(content.upcast_ref(), &last_seen), "Last-seen text did not update");
-            assert_eq!(
-                find_expander(content.upcast_ref()).unwrap().is_expanded(),
-                expanded,
-                "Manage devices lost its state during a background refresh"
-            );
         }
 
         let window = app.borrow().window.clone();
@@ -197,13 +161,19 @@ mod tests {
             assert!(sidebar.width() <= 260, "Navigation expanded to {}px", sidebar.width());
             let scroll = content.first_child().unwrap().downcast::<gtk::ScrolledWindow>().unwrap();
             let page = scroll.child().unwrap().downcast::<gtk::Viewport>().unwrap().child().unwrap();
-            let files = page.first_child().unwrap().next_sibling().unwrap();
-            let received = files.first_child().unwrap().next_sibling().unwrap();
+            let split = panes(&content);
+            assert_eq!(split.parent().as_ref(), Some(&page));
+            let files = split.next_sibling().unwrap();
+            assert!(files.is::<gtk::Box>() && contains_label(&files, "Files"));
+            let header = files.first_child().unwrap();
+            let received = header.last_child().unwrap();
+            assert!(received.is::<gtk::Button>() && contains_label(&received, "Received files"));
             let bounds = received.compute_bounds(&files).unwrap();
-            assert!(bounds.y() + bounds.height() <= files.height() as f32,
+            assert!(bounds.y() + bounds.height() <= files.height() as f32
+                && bounds.x() + bounds.width() <= files.width() as f32,
                 "Received files button was clipped");
             assert!(contains_label(&files, "Accept"));
-            let mut row = received.next_sibling();
+            let mut row = header.next_sibling();
             let actions = loop {
                 let widget = row.expect("Offered transfer row must be present");
                 if contains_label(&widget, "Accept") {
@@ -212,7 +182,8 @@ mod tests {
                 row = widget.next_sibling();
             };
             let bounds = actions.compute_bounds(&files).unwrap();
-            assert!(bounds.y() + bounds.height() <= files.height() as f32,
+            assert!(bounds.y() + bounds.height() <= files.height() as f32
+                && bounds.x() + bounds.width() <= files.width() as f32,
                 "Transfer actions were clipped");
             assert!(files.measure(gtk::Orientation::Horizontal, -1).0 < content.width(),
                 "Long transfer text forced the page wider");
@@ -222,7 +193,6 @@ mod tests {
             assert!(window_id.status.success());
             let window_id = String::from_utf8(window_id.stdout).unwrap();
             let window_id = window_id.lines().next().unwrap();
-            let split = files.next_sibling().unwrap().downcast::<gtk::Paned>().unwrap();
             let left = split.start_child().unwrap();
             let right = split.end_child().unwrap();
             let left_bounds = left.compute_bounds(&window).unwrap();
@@ -806,13 +776,7 @@ fn device_role_text(participant: &NativeParticipantState, state: &NativeAppState
 }
 
 fn device_subtitle(participant: &NativeParticipantState) -> String {
-    let ip = clean_ip(&participant.tunnel_ip);
-    let id = short_text(&participant.npub, 18);
-    if ip.is_empty() {
-        id
-    } else {
-        format!("{id}  {ip}")
-    }
+    clean_ip(&participant.tunnel_ip)
 }
 
 fn device_status_text(participant: &NativeParticipantState) -> String {

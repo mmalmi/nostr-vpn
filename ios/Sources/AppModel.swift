@@ -27,9 +27,11 @@ final class AppModel: ObservableObject {
     @Published var statusMessage = ""
     @Published var copiedValue = ""
     @Published var vpnDisclosurePromptVisible = false
+    @Published var pendingDeepLinkJoinRequest: String?
     @Published var fileTransfersRequested = false
     @Published var highlightedFileTransfer: String?
     @Published var observedFileTransfers: [FileTransferPresentation] = []
+    @Published var fileTransferDismissals = FileTransferDismissals()
     @Published var filePreparationText = ""
     @Published var filePreparationProgress = 0.0
     @Published var fileNotificationsEnabled = false
@@ -702,7 +704,7 @@ final class AppModel: ObservableObject {
         }
         let raw = url.absoluteString
         if raw.lowercased().hasPrefix("nvpn://join-request") {
-            dispatch(NativeActions.importJoinRequest(raw), status: "Adding device")
+            pendingDeepLinkJoinRequest = raw
             return
         }
 

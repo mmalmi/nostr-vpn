@@ -20,6 +20,7 @@ public sealed class DesktopUpdateView
     public string Step { get; set; } = "idle";
     public bool Active { get; set; }
     public bool Busy { get; set; }
+    public bool Dismissible { get; set; }
     public string Title { get; set; } = "";
     public string Detail { get; set; } = "";
     public double? Progress { get; set; }
@@ -28,6 +29,7 @@ public sealed class DesktopUpdateView
     public string SecondaryAction { get; set; } = "";
     public string SecondaryLabel { get; set; } = "";
     public bool Quit { get; set; }
+    public ulong? AutoDismissMs { get; set; }
 }
 
 public sealed class NativeAppState
@@ -73,6 +75,7 @@ public sealed class NativeAppState
     public bool ExitNodeLeakProtection { get; set; } = true;
     public bool ExitNodeActive { get; set; }
     public bool ExitNodeBlocked { get; set; }
+    public bool ExitNodeNeedsAttention { get; set; }
     public string ExitNodeStatusText { get; set; } = "";
     public string ExitDnsMode { get; set; } = "automatic";
     public string ExitDnsDohProvider { get; set; } = "cloudflare";
@@ -133,6 +136,7 @@ public sealed class NativePaidExitSellerState
 {
     public bool Supported { get; set; }
     public bool Enabled { get; set; }
+    public bool Ready { get; set; }
     public string StatusText { get; set; } = "";
     public string ProviderLink { get; set; } = "";
     public string Upstream { get; set; } = "";

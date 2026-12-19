@@ -15,9 +15,9 @@ pub use flow::{
     UpdateFlow, UpdateRequest,
 };
 pub use view::{
-    ACTION_INSTALL, ACTION_OPEN_INSTALLER, ACTION_OPEN_WEBSITE, ACTION_RETRY, ACTION_SHOW_FILE,
-    DesktopPlatform, DesktopUpdateView, RELEASES_URL, UpdateFailure, UpdateSnapshot, UpdateStep,
-    desktop_update_view, install_label,
+    ACTION_DISMISS, ACTION_INSTALL, ACTION_OPEN_INSTALLER, ACTION_OPEN_WEBSITE, ACTION_RETRY,
+    ACTION_SHOW_FILE, DesktopPlatform, DesktopUpdateView, RELEASES_URL, UpdateFailure,
+    UpdateSnapshot, UpdateStep, desktop_update_view, install_label,
 };
 
 /// Ask for the current view without changing anything.
@@ -34,8 +34,9 @@ fn current_view() -> DesktopUpdateView {
     desktop_update_view(&flow().snapshot(), DesktopPlatform::current())
 }
 
-/// Run `action` (install, retry, a fallback, resume or view) and return the
-/// view to render. Busy views change over time: poll with `ACTION_VIEW`.
+/// Run `action` (install, retry, dismiss, a fallback, resume or view) and
+/// return the view to render. Busy views and timed notices change over time:
+/// poll with `ACTION_VIEW`.
 #[must_use]
 pub fn desktop_update(action: &str, request: &UpdateRequest) -> DesktopUpdateView {
     match action {

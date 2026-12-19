@@ -5,7 +5,7 @@ const FIPS_NOSTR_DISCOVERY_APP: &str = "fips-overlay-v1";
 const FIPS_DISCOVERY_BACKOFF_BASE_SECS: u64 = 30;
 const FIPS_DISCOVERY_BACKOFF_MAX_SECS: u64 = 300;
 const FIPS_DISCOVERY_FORWARD_MIN_INTERVAL_SECS: u64 = 2;
-const MOBILE_NOSTR_OPEN_DISCOVERY_MAX_PENDING: usize = 4;
+const MOBILE_NOSTR_OPEN_DISCOVERY_MAX_PENDING: usize = 2;
 const MOBILE_NOSTR_FAILURE_STREAK_THRESHOLD: u32 = 2;
 const MOBILE_UDP_IPV4_TRANSPORT: &str = "ipv4";
 const MOBILE_UDP_IPV6_TRANSPORT: &str = "ipv6";
@@ -82,22 +82,25 @@ impl MobileTunAtomicCounters {
     }
 
     #[cfg(any(test, target_os = "android", target_os = "ios"))]
-    fn note_read(&self, len: usize) {
-        self.packets_read.fetch_add(1, Ordering::Relaxed);
+    fn note_read_batch(&self, packets: usize, bytes: usize) {
+        self.packets_read
+            .fetch_add(u64::try_from(packets).unwrap_or(u64::MAX), Ordering::Relaxed);
         self.bytes_read
-            .fetch_add(u64::try_from(len).unwrap_or(u64::MAX), Ordering::Relaxed);
+            .fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
     #[cfg(any(test, target_os = "android", target_os = "ios"))]
-    fn note_write(&self, len: usize) {
-        self.packets_written.fetch_add(1, Ordering::Relaxed);
+    fn note_write_batch(&self, packets: usize, bytes: usize) {
+        self.packets_written
+            .fetch_add(u64::try_from(packets).unwrap_or(u64::MAX), Ordering::Relaxed);
         self.bytes_written
-            .fetch_add(u64::try_from(len).unwrap_or(u64::MAX), Ordering::Relaxed);
+            .fetch_add(u64::try_from(bytes).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 
     #[cfg(any(test, target_os = "android", target_os = "ios"))]
-    fn note_drop(&self) {
-        self.packets_dropped.fetch_add(1, Ordering::Relaxed);
+    fn note_drop_batch(&self, packets: usize) {
+        self.packets_dropped
+            .fetch_add(u64::try_from(packets).unwrap_or(u64::MAX), Ordering::Relaxed);
     }
 }
 
@@ -574,7 +577,11 @@ impl MobileTunnelConfig {
             peer_hints: mobile_static_peer_hints(app),
             bootstrap_peers: mobile_bootstrap_peer_hints(app),
             route_targets,
-            nostr_relays: effective_nostr_relays(&app.nostr.relays, &app.nostr.disabled_relays),
+            nostr_relays: if app.nostr.pubsub.forwarding() {
+                effective_nostr_relays(&app.nostr.relays, &app.nostr.disabled_relays)
+            } else {
+                Vec::new()
+            },
             websocket_seed_urls: app.fips_websocket_seed_urls.clone(),
             stun_servers: app.nat.stun_servers.clone(),
             share_local_candidates: app.lan_discovery_enabled,
@@ -611,6 +618,7 @@ impl MobileTunnelConfig {
         }
     }
 
+    #[cfg(any(target_os = "ios", test))]
     fn detach_from_persisted_config_path(&mut self) {
         self.config_path.clear();
     }
@@ -648,6 +656,7 @@ fn plaintext_app_config_toml(app: &AppConfig) -> Result<String> {
         .context("failed to encode mobile app config TOML")
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn persisted_app_config_toml(app: &AppConfig, config_path: &Path) -> Result<String> {
     if config_path.as_os_str().is_empty() {
         return plaintext_app_config_toml(app);
@@ -677,6 +686,7 @@ pub(crate) fn tunnel_config_json(data_dir: &str) -> String {
     })
 }
 
+#[cfg(any(target_os = "ios", test))]
 pub(crate) fn tunnel_provider_options_config_json(data_dir: &str) -> String {
     let mut launch = MobileTunnelLaunchConfig::from_data_dir(data_dir).unwrap_or_else(|error| {
         MobileTunnelLaunchConfig {
@@ -725,25 +735,31 @@ pub(crate) struct MobileTunnel {
     runtime: Runtime,
     endpoint: Option<Arc<FipsEndpoint>>,
     control_pubsub: Option<ControlPubsubFipsRuntime>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     mesh: MobileMesh,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     presence: Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     config: Arc<RwLock<MobileTunnelConfig>>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     peer_hints: Arc<RwLock<HashMap<String, Vec<FipsPeerAddressHint>>>>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     app_config: Arc<RwLock<AppConfig>>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     app_config_dirty: Arc<AtomicBool>,
     pending_join_roster_receipts: PendingJoinRosterReceipts,
     tun_counters: Arc<MobileTunAtomicCounters>,
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     secure_dns: Option<SecureDnsResolver>,
     #[cfg(any(target_os = "android", target_os = "ios"))]
-    outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    inbound_rx: Option<tokio_mpsc::Receiver<Vec<Vec<u8>>>>,
+    outbound_tx: tokio_mpsc::Sender<Vec<FipsEndpointData>>,
+    inbound_rx: Mutex<Option<tokio_mpsc::Receiver<Vec<MobileInboundPacket>>>>,
     tasks: Vec<JoinHandle<()>>,
     runtime_state_path: Option<PathBuf>,
     wg_upstream: Option<WgUpstreamRuntime>,
     #[cfg(target_os = "android")]
-    native_tun: Option<NativeTunRuntime>,
+    native_tun: Mutex<Option<NativeTunRuntime>>,
     #[cfg(target_os = "ios")]
-    ios_packet_flow: Option<IosPacketFlowRuntime>,
+    ios_packet_flow: Mutex<Option<IosPacketFlowRuntime>>,
     /// Raw fd of the boringtun UDP socket. Android reads this and calls
     /// `VpnService.protect(fd)` so encrypted UDP escapes the VPN tun.
     #[cfg(target_os = "android")]

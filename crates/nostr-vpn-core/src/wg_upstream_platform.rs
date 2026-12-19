@@ -36,6 +36,39 @@ fn raw_udp_socket_fd(_socket: &UdpSocket) -> c_int {
     -1
 }
 
+#[cfg(unix)]
+fn configure_udp_socket_buffers(socket_fd: c_int) {
+    #[cfg(target_os = "ios")]
+    const CANDIDATES: &[c_int] = &[1024 * 1024, 512 * 1024];
+    #[cfg(not(target_os = "ios"))]
+    const CANDIDATES: &[c_int] = &[
+        4 * 1024 * 1024,
+        2 * 1024 * 1024,
+        1024 * 1024,
+        512 * 1024,
+    ];
+
+    for option in [libc::SO_RCVBUF, libc::SO_SNDBUF] {
+        for &size in CANDIDATES {
+            let rc = unsafe {
+                libc::setsockopt(
+                    socket_fd,
+                    libc::SOL_SOCKET,
+                    option,
+                    (&size as *const c_int).cast(),
+                    std::mem::size_of_val(&size) as libc::socklen_t,
+                )
+            };
+            if rc == 0 {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn configure_udp_socket_buffers(_socket_fd: c_int) {}
+
 #[cfg(target_os = "macos")]
 fn bind_apple_udp_socket_to_interface(
     socket_fd: c_int,

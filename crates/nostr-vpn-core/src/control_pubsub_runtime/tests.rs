@@ -198,6 +198,35 @@ async fn fips_advert_retries_back_off_and_stop_after_partial_publication() {
     server.await.expect("stop local relay");
 }
 
+#[tokio::test]
+async fn fips_advert_backs_off_when_local_advertising_is_disabled() {
+    let mut config = Config::new();
+    config.node.discovery.nostr.enabled = true;
+    config.node.discovery.nostr.advertise = false;
+    config.node.discovery.nostr.peerfinding_source = NostrPeerfindingSource::External;
+    config.node.discovery.nostr.advert_relays.clear();
+    config.node.discovery.nostr.stun_servers.clear();
+    let endpoint = endpoint(&Keys::generate(), config).await;
+    let policy = FipsPubsubPolicy::new(
+        Arc::clone(&endpoint),
+        std::iter::empty::<&Event>(),
+        FipsPubsubPolicyOptions::default(),
+    )
+    .expect("pubsub policy");
+    let router = NostrPubsubRouter::new(policy.event_policy());
+
+    let mut retry_delay = FIPS_ADVERT_RETRY_INITIAL;
+    for seconds in [1, 2, 4, 8, 16, 32, 60, 60] {
+        assert_eq!(
+            publish_local_fips_advert(&endpoint, &router, &mut retry_delay).await,
+            Duration::from_secs(seconds),
+            "missing local advert must back off instead of polling every second",
+        );
+    }
+
+    endpoint.shutdown().await.expect("stop endpoint");
+}
+
 #[test]
 fn standard_fips_pubsub_bounds_retained_replay() {
     let publisher = Keys::generate();

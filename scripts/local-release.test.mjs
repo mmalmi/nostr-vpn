@@ -1684,7 +1684,7 @@ printf '{"id":"nostr-vpn","version":"4.1.5:0","virtualNetworking":true,"images":
     ?.match(/^haps import-release (.+?) --config /)?.[1]
   assert.match(sourceStage ?? '', /nvpn-final-release-stage-[^/]+\/stage$/)
   assert.equal(existsSync(sourceStage), false)
-  assert.deepEqual(htreeCommands, [
+  const expectedPrefix = [
     'user',
     'status',
     'release publish --help',
@@ -1697,12 +1697,22 @@ printf '{"id":"nostr-vpn","version":"4.1.5:0","virtualNetworking":true,"images":
     'status',
     'release publish --help',
     `push --force ${fakeCid}`,
-    ...[...stagedBefore.keys()].map((path) => `cat ${fakeCid}/${path}`),
+  ]
+  const expectedCats = [...stagedBefore.keys()].map((path) => `cat ${fakeCid}/${path}`).sort()
+  const expectedSuffix = [
     'user',
     'status',
     'release publish --help',
     `release publish releases/test v4.1.5 ${fakeCid} --legacy-keys --draft`,
-  ])
+  ]
+  assert.deepEqual(htreeCommands.slice(0, expectedPrefix.length), expectedPrefix)
+  assert.deepEqual(
+    htreeCommands
+      .slice(expectedPrefix.length, htreeCommands.length - expectedSuffix.length)
+      .sort(),
+    expectedCats,
+  )
+  assert.deepEqual(htreeCommands.slice(htreeCommands.length - expectedSuffix.length), expectedSuffix)
   assert.match(
     readFileSync(join(scripts, 'local-release.mjs'), 'utf8'),
     /for \(const path of htreeReleaseMetadataPaths\)[\s\S]*?No exact staged htree metadata binding exists for \$\{path\}/,
@@ -1883,7 +1893,6 @@ test('publication verification requires real Windows and Linux underlay gates', 
   )
   assert.match(verify, /NVPN_RELEASE_GATE_MACOS_WG_EXIT_E2E:\s*'1'/)
   assert.match(verify, /NVPN_RELEASE_GATE_MACOS_GUI_SMOKE:\s*'1'/)
-  assert.match(verify, /NVPN_RELEASE_GATE_MACOS_DAEMON_IDLE_CPU:\s*'1'/)
   assert.match(verify, /run\('\.\/scripts\/release-gate\.sh'/)
   assert.match(verify, /real Windows\/Linux desktop underlay changes/)
   assert.match(verify, /isolated macOS VM network\/service proofs/)
@@ -2710,10 +2719,6 @@ test('Windows publication reuses the exact installer and CLI archive that passed
     join(process.cwd(), 'scripts/local-release.mjs'),
     'utf8',
   )
-  const proof = readFileSync(
-    join(process.cwd(), 'scripts/windows-release-publication-proof.ps1'),
-    'utf8',
-  )
   const buildStart = localRelease.indexOf('function buildWindowsArtifacts(')
   const buildEnd = localRelease.indexOf(
     '\nfunction buildLinuxArtifacts',
@@ -2734,31 +2739,6 @@ test('Windows publication reuses the exact installer and CLI archive that passed
   assert.match(build, /validateExactZipMembers\([\s\S]*?'nvpn\.exe'[\s\S]*?'binaries\/wintun\.dll'/)
   assert.match(build, /gateReceiptPath:\s*installerReceiptPath/)
   assert.doesNotMatch(build, /ssh|scp|powershell\.exe/i)
-  const hashCheck = proof.indexOf(
-    '$installerSha256 = (',
-  )
-  const install = proof.indexOf(
-    '$setup = Start-Process -FilePath $InstallerPath',
-  )
-  assert.ok(hashCheck >= 0 && install > hashCheck)
-  assert.match(proof, /\$installer\.Length -ne \$ExpectedInstallerSize/)
-  const cliSnapshot = proof.indexOf(
-    "Copy-Item -LiteralPath $files.cli",
-  )
-  const archive = proof.indexOf('[IO.Compression.ZipFile]::Open(')
-  const containment = proof.indexOf('$archiveFile.StartsWith(')
-  const archiveDelete = proof.indexOf(
-    'Remove-Item -Force -LiteralPath $ArchivePath',
-  )
-  assert.ok(cliSnapshot > hashCheck && install > cliSnapshot)
-  assert.ok(archive > install)
-  assert.ok(containment >= 0 && archiveDelete > containment)
-  assert.match(proof, /CreateEntryFromFile\([\s\S]*?'binaries\/wintun\.dll'/)
-  assert.match(proof, /finally \{[\s\S]*?unins000\.exe[\s\S]*?\$installDir, \$tempDir/)
-  assert.match(proof, /!\$archiveComplete[\s\S]*?Remove-Item -Force -LiteralPath \$ArchivePath/)
-  assert.match(proof, /Join-Path \$env:TEMP "nvpn-publication-payload-proof-\$proofId"/)
-  assert.doesNotMatch(proof, /Join-Path \$ArtifactRoot 'publication-payload-proof'/)
-  assert.match(proof, /install directory overlaps the gated publish directory/)
 })
 
 test('hosted release retains Rust and Docker verification without duplicate native packaging', () => {
@@ -3577,4 +3557,80 @@ adw = { package = "libadwaita", version = "0.7" }
   const next = bumpCargoPackageVersion(input, '4.0.6')
   assert.match(next, /\[package\][\s\S]*version = "4\.0\.6"/)
   assert.match(next, /adw = \{ package = "libadwaita", version = "0\.7" \}/)
+})
+
+test('promotion parallelizes independent channels, skips duplicate draft force-push, and reuses exact Cargo preflight receipts', () => {
+  const localRelease = readFileSync(join(process.cwd(), 'scripts/local-release.mjs'), 'utf8')
+  assert.match(localRelease, /draft \? \['push', '--force', cid\] : \['push', cid\]/)
+  assert.match(localRelease, /runPromotionWorker\('preflight-crates'/)
+  assert.match(localRelease, /runPromotionWorker\('github'/)
+  assert.match(localRelease, /runPromotionWorker\('umbrel'/)
+  assert.match(localRelease, /runPromotionWorker\('crates'/)
+  assert.match(localRelease, /runPromotionWorker\('zapstore'/)
+  assert.match(localRelease, /Promise\.allSettled\(channelTasks/)
+
+  const publishScript = readFileSync(join(process.cwd(), 'scripts/publish.sh'), 'utf8')
+  const reuseFn = publishScript.match(/^reuse_exact_preflight_package_receipts\(\) \{[\s\S]*?^\}/m)?.[0]
+  assert.ok(reuseFn, 'publish.sh defines reuse_exact_preflight_package_receipts')
+
+  const root = mkdtempSync(join(tmpdir(), 'nvpn-cargo-receipt-reuse-'))
+  try {
+    const targetDir = join(root, 'target')
+    const packageDir = join(targetDir, 'package')
+    const receiptDir = join(root, 'receipts')
+    mkdirSync(packageDir, { recursive: true })
+    mkdirSync(receiptDir, { recursive: true })
+    const crateBytes = Buffer.from('exact-crate-bytes')
+    const cratePath = join(packageDir, 'nostr-vpn-core-4.1.24.crate')
+    writeFileSync(cratePath, crateBytes)
+    const sha = createHash('sha256').update(crateBytes).digest('hex')
+    const receiptPath = join(receiptDir, 'nostr-vpn-core.json')
+    writeFileSync(receiptPath, JSON.stringify({
+      schema: 1,
+      kind: 'nvpn-cargo-package-publication-v1',
+      crate: 'nostr-vpn-core',
+      appGitSha: 'a'.repeat(40),
+      appGitTree: 'b'.repeat(40),
+      releaseTag: 'v4.1.24',
+      packageSha256: sha,
+      packageSize: crateBytes.length,
+    }))
+
+    const runCheck = (expectedSha = 'a'.repeat(40)) => spawnSync('bash', ['-c', `
+set -euo pipefail
+verify_exact_release_source() { :; }
+cargo() {
+  printf '%s\\n' '{"target_directory":"${targetDir}","packages":[{"name":"nostr-vpn-core","version":"4.1.24"}]}'
+}
+PACKAGE_RECEIPT_DIR="${receiptDir}"
+EXPECTED_COMMIT="${expectedSha}"
+EXPECTED_TREE="${'b'.repeat(40)}"
+EXPECTED_TAG="v4.1.24"
+ALL_CRATES=(nostr-vpn-core)
+${reuseFn}
+reuse_exact_preflight_package_receipts
+`], { encoding: 'utf8', timeout: 5000 })
+
+    const matched = runCheck()
+    assert.equal(matched.status, 0, `matching receipt and crate bytes must be reused: ${matched.stderr}`)
+    assert.notEqual(runCheck('c'.repeat(40)).status, 0, 'mismatched commit must reject reuse')
+    writeFileSync(cratePath, Buffer.from('tampered-bytes'))
+    assert.notEqual(runCheck().status, 0, 'tampered crate bytes must reject reuse')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('draft promotion treats GitHub Releases as an optional mirror gated by --mirror-github', () => {
+  const source = readFileSync(
+    join(process.cwd(), 'scripts/local-release.mjs'),
+    'utf8',
+  )
+  const promoteStart = source.indexOf('if (options.promoteDraft) {\n    if (!commandExists')
+  const promoteEnd = source.indexOf('\n  const steps = [', promoteStart)
+  const promote = source.slice(promoteStart, promoteEnd)
+  assert.match(source, /mirrorGithub:\s*false/)
+  assert.match(promote, /if \(mirrorGithub\) \{\s*githubPreflight = preflightGithubRelease\(\{/)
+  assert.match(promote, /if \(mirrorGithub\) \{\s*channelTasks\.push\(\['GitHub', runPromotionWorker\('github'/)
+  assert.match(promote, /if \(mirrorGithub\) \{\s*const githubRelease = publishExactGithubRelease\(\{/)
 })

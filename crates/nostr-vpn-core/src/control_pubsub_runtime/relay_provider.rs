@@ -13,6 +13,8 @@ struct RelayProvider {
     profile_graph_authors: Vec<PublicKey>,
     #[cfg(feature = "paid-exit")]
     profile_inputs: Option<Vec<nostr_sdk::prelude::EventId>>,
+    #[cfg(feature = "paid-exit")]
+    profile_graph_revision: Option<u64>,
 }
 
 impl RelayProvider {
@@ -29,6 +31,11 @@ impl RelayProvider {
         let bus = if let Some(network) = host_network {
             let client = Client::builder()
                 .signer(nostr_sdk::Keys::generate())
+                .opts(
+                    nostr_sdk::ClientOptions::new()
+                        .automatic_authentication(false)
+                        .verify_subscriptions(true),
+                )
                 .websocket_transport(fips_core::host_network::NostrHostTransport(network))
                 .build();
             RelayEventBus::with_client(client, relays, RELAY_QUERY_TIMEOUT).await
@@ -84,6 +91,8 @@ impl RelayProvider {
             profile_graph_authors: Vec::new(),
             #[cfg(feature = "paid-exit")]
             profile_inputs: None,
+            #[cfg(feature = "paid-exit")]
+            profile_graph_revision: None,
         }))
     }
 }

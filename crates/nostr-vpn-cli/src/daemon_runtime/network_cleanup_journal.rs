@@ -17,7 +17,29 @@ pub(crate) fn read_daemon_network_cleanup_state(
             .with_context(|| format!("failed to read daemon cleanup file {}", path.display()))?;
         raw
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    let raw = {
+        use std::io::Read as _;
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let parent = path.parent().context("missing Windows cleanup directory")?;
+        let _guards = nostr_vpn_core::windows_file_security::lock_existing_directories(parent)?;
+        // Keep the file and its ancestors pinned through ACL validation and
+        // the read, even when the profile's owner can replace directory entries.
+        let mut file = runtime_open_options_no_follow()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(path)?;
+        set_daemon_cleanup_file_permissions(path)?;
+        let mut raw = Vec::new();
+        file.read_to_end(&mut raw)?;
+        raw
+    };
+    #[cfg(target_os = "macos")]
     let raw = {
         if !path.exists() {
             return Ok(None);
@@ -37,9 +59,8 @@ pub(crate) fn read_daemon_network_cleanup_state(
                 && !trimmed.is_empty()
                 && let Ok(parsed) = serde_json::from_slice::<DaemonNetworkCleanupState>(trimmed)
             {
-                // Linux reads through a validated handle in a user-controlled
-                // parent. Do not reopen that pathname just to remove padding.
-                #[cfg(not(target_os = "linux"))]
+                // Do not reopen a validated user-controlled path to remove padding.
+                #[cfg(target_os = "macos")]
                 if let Err(error) = write_private_runtime_file_atomically(path, trimmed) {
                     eprintln!(
                         "daemon: parsed padded cleanup file {} but failed to rewrite clean copy: {}",
@@ -141,43 +162,227 @@ fn open_linux_daemon_cleanup_file(directory: &fs::File, path: &Path) -> Result<O
     Ok(Some(file))
 }
 
+#[cfg(target_os = "linux")]
+fn write_linux_daemon_cleanup_file(directory: &fs::File, path: &Path, raw: &[u8]) -> Result<()> {
+    use std::io::Write as _;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let file_name = path
+        .file_name()
+        .context("daemon cleanup file has no name")?;
+    let target_name = std::ffi::CString::new(file_name.as_bytes())?;
+    let dir_fd = directory.as_raw_fd();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let file_name_display = file_name.to_str().unwrap_or("daemon.cleanup.json");
+    let mut temp_name = None;
+    let mut temp_file = None;
+    for attempt in 0..128u32 {
+        let candidate = std::ffi::CString::new(format!(
+            ".{file_name_display}.tmp-{}-{nonce}-{attempt}",
+            std::process::id()
+        ))?;
+        // SAFETY: dir_fd is the validated daemon-owned cleanup directory fd.
+        let fd = unsafe {
+            libc::openat(
+                dir_fd,
+                candidate.as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd >= 0 {
+            temp_name = Some(candidate);
+            // SAFETY: fd was freshly opened by openat above.
+            temp_file = Some(unsafe { fs::File::from_raw_fd(fd) });
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            continue;
+        }
+        return Err(error).with_context(|| {
+            format!(
+                "failed to create temp daemon cleanup file in {}",
+                path.display()
+            )
+        });
+    }
+    let temp_name = temp_name.ok_or_else(|| {
+        anyhow!(
+            "failed to allocate temp daemon cleanup file for {}",
+            path.display()
+        )
+    })?;
+    let mut file = temp_file.expect("temp file set with temp name");
+    let result = (|| -> Result<()> {
+        file.write_all(raw)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        file.sync_all()?;
+        drop(file);
+        // SAFETY: dir_fd is open; temp_name and target_name are valid NUL-terminated names.
+        if unsafe { libc::renameat(dir_fd, temp_name.as_ptr(), dir_fd, target_name.as_ptr()) } != 0
+        {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        directory.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        // SAFETY: best-effort cleanup of our temp file in dir_fd.
+        unsafe { libc::unlinkat(dir_fd, temp_name.as_ptr(), 0) };
+    }
+    result
+}
+
+static CLEANUP_JOURNAL_MUTATION_GEN: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn cleanup_journal_generation() -> u64 {
+    CLEANUP_JOURNAL_MUTATION_GEN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+fn note_cleanup_journal_mutation() {
+    CLEANUP_JOURNAL_MUTATION_GEN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct FipsNetworkCleanupSnapshot {
+    #[cfg(target_os = "macos")]
+    state: Option<MacosNetworkCleanupState>,
+    #[cfg(target_os = "linux")]
+    state: Option<LinuxNetworkCleanupState>,
+    #[cfg(target_os = "windows")]
+    state: WindowsNetworkCleanupState,
+}
+
+impl FipsNetworkCleanupSnapshot {
+    pub(crate) fn capture(
+        runtime: Option<&crate::fips_private_mesh::FipsPrivateTunnelRuntime>,
+    ) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            Self {
+                state: runtime
+                    .and_then(
+                        crate::fips_private_mesh::FipsPrivateTunnelRuntime::macos_network_cleanup_state,
+                    )
+                    .or_else(crate::fips_private_mesh::pending_macos_network_cleanup_state),
+            }
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            Self {
+                state: runtime
+                    .and_then(LinuxNetworkCleanupState::from_runtime)
+                    .or_else(crate::fips_private_mesh::pending_linux_network_cleanup_state),
+            }
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                state: WindowsNetworkCleanupState::from_runtime_and_pending(runtime),
+            }
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            let _ = runtime;
+            Self {}
+        }
+    }
+
+    pub(crate) fn fingerprint(&self) -> Result<Option<Vec<u8>>> {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.state
+                .as_ref()
+                .map(serde_json::to_vec)
+                .transpose()
+                .map_err(Into::into)
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            if self.state.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(serde_json::to_vec(&self.state)?))
+            }
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            Ok(None)
+        }
+    }
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn write_daemon_network_cleanup_state(
     path: &Path,
     state: &DaemonNetworkCleanupState,
 ) -> Result<()> {
+    note_cleanup_journal_mutation();
+    let raw = serde_json::to_string_pretty(state)?;
     #[cfg(target_os = "linux")]
-    let _directory = {
+    {
         let directory = open_linux_daemon_cleanup_directory(path, true)?
             .context("daemon cleanup directory disappeared")?;
         // Reject an already untrusted journal before publishing new state.
         open_linux_daemon_cleanup_file(&directory, path)?;
-        directory
-    };
-    #[cfg(not(target_os = "linux"))]
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-        set_daemon_cleanup_directory_permissions(parent)?;
+        write_linux_daemon_cleanup_file(&directory, path, raw.as_bytes())
+            .with_context(|| format!("failed to write daemon cleanup file {}", path.display()))
     }
-    let raw = serde_json::to_string_pretty(state)?;
-    #[cfg(target_os = "macos")]
-    return fs::write_atomic(path, raw.as_bytes(), 0o600, None, true)
-        .with_context(|| format!("failed to persist daemon cleanup file {}", path.display()));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(target_os = "linux"))]
     {
-        write_private_runtime_file_durably(path, raw.as_bytes())
-            .with_context(|| format!("failed to write daemon cleanup file {}", path.display()))?;
-        // The atomic writer creates and protects its own inode. A Linux
-        // pathname chmod here could bless a substituted writable journal.
-        #[cfg(not(target_os = "linux"))]
-        set_daemon_cleanup_file_permissions(path)?;
-        Ok(())
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+            set_daemon_cleanup_directory_permissions(parent)?;
+        }
+        #[cfg(target_os = "macos")]
+        return fs::write_atomic(path, raw.as_bytes(), 0o600, None, true)
+            .with_context(|| format!("failed to persist daemon cleanup file {}", path.display()));
+        #[cfg(not(target_os = "macos"))]
+        {
+            write_private_runtime_file_durably(path, raw.as_bytes()).with_context(|| {
+                format!("failed to write daemon cleanup file {}", path.display())
+            })?;
+            set_daemon_cleanup_file_permissions(path)?;
+            Ok(())
+        }
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 pub(crate) fn remove_runtime_file_if_exists(path: &Path) -> Result<()> {
+    note_cleanup_journal_mutation();
+    #[cfg(target_os = "linux")]
+    if let Some(directory) = open_linux_daemon_cleanup_directory(path, false)
+        .ok()
+        .flatten()
+    {
+        use std::os::fd::AsRawFd as _;
+        use std::os::unix::ffi::OsStrExt as _;
+        if let Some(name) = path.file_name()
+            && let Ok(name) = std::ffi::CString::new(name.as_bytes())
+        {
+            // SAFETY: directory is a validated directory fd and name is NUL-terminated.
+            if unsafe { libc::unlinkat(directory.as_raw_fd(), name.as_ptr(), 0) } == 0 {
+                return Ok(());
+            }
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::NotFound {
+                return Ok(());
+            }
+            return Err(error).with_context(|| format!("failed to remove {}", path.display()));
+        }
+    }
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -191,8 +396,8 @@ pub(crate) fn persist_daemon_network_cleanup_state(
 ) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let path = daemon_network_cleanup_file_path(config_path)?;
         if let Some(state) = tunnel_runtime.macos_network_cleanup_state() {
+            let path = daemon_network_cleanup_file_path(config_path)?;
             write_daemon_network_cleanup_state(&path, &state)?;
         }
     }
@@ -276,29 +481,19 @@ pub(crate) fn persist_fips_daemon_network_cleanup_state(
     config_path: &Path,
     runtime: Option<&crate::fips_private_mesh::FipsPrivateTunnelRuntime>,
 ) -> Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        let path = daemon_network_cleanup_file_path(config_path)?;
-        let state = runtime
-            .and_then(
-                crate::fips_private_mesh::FipsPrivateTunnelRuntime::macos_network_cleanup_state,
-            )
-            .or_else(crate::fips_private_mesh::pending_macos_network_cleanup_state);
-        if let Some(state) = state {
-            write_daemon_network_cleanup_state(&path, &state)?;
-        } else {
-            remove_runtime_file_if_exists(&path)?;
-        }
-    }
+    let snapshot = FipsNetworkCleanupSnapshot::capture(runtime);
+    persist_fips_network_cleanup_snapshot(config_path, &snapshot)
+}
 
-    #[cfg(target_os = "linux")]
+pub(crate) fn persist_fips_network_cleanup_snapshot(
+    config_path: &Path,
+    snapshot: &FipsNetworkCleanupSnapshot,
+) -> Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let path = daemon_network_cleanup_file_path(config_path)?;
-        let state = runtime
-            .and_then(LinuxNetworkCleanupState::from_runtime)
-            .or_else(crate::fips_private_mesh::pending_linux_network_cleanup_state);
-        if let Some(state) = state {
-            write_daemon_network_cleanup_state(&path, &state)?;
+        if let Some(state) = snapshot.state.as_ref() {
+            write_daemon_network_cleanup_state(&path, state)?;
         } else {
             remove_runtime_file_if_exists(&path)?;
         }
@@ -309,7 +504,7 @@ pub(crate) fn persist_fips_daemon_network_cleanup_state(
         let _journal_lock = windows_network_cleanup_journal_lock();
         let path = daemon_network_cleanup_file_path(config_path)?;
         let durable = read_daemon_network_cleanup_state(&path)?.unwrap_or_default();
-        let mut state = WindowsNetworkCleanupState::from_runtime_and_pending(runtime);
+        let mut state = snapshot.state.clone();
         state.routes.merge(durable.routes);
         for cleanup in durable.native_wireguard {
             if let Some(existing) = state
@@ -334,7 +529,7 @@ pub(crate) fn persist_fips_daemon_network_cleanup_state(
 
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     {
-        let _ = (config_path, runtime);
+        let _ = (config_path, snapshot);
     }
 
     Ok(())
@@ -527,7 +722,9 @@ pub(crate) async fn stop_fips_private_tunnel_runtime(
     runtime: crate::fips_private_mesh::FipsPrivateTunnelRuntime,
 ) -> Result<()> {
     let probe_error = invalidate_daemon_probe_route(config_path).err();
-    let before_error = persist_fips_daemon_network_cleanup_state(config_path, Some(&runtime)).err().or(probe_error);
+    let before_error = persist_fips_daemon_network_cleanup_state(config_path, Some(&runtime))
+        .err()
+        .or(probe_error);
     let stop_error = runtime.stop().await.err();
     let stop_failed = stop_error.is_some();
     let remaining_error = if stop_error.is_none() {
@@ -558,307 +755,4 @@ pub(crate) async fn stop_fips_private_tunnel_runtime(
     Err(anyhow!(failures.join("; ")))
 }
 
-#[cfg(test)]
-mod started_runtime_journal_tests {
-    use super::*;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[tokio::test]
-    async fn successful_start_journal_returns_the_owned_runtime() {
-        let rollback_called = Arc::new(AtomicBool::new(false));
-        let rollback_observer = Arc::clone(&rollback_called);
-        let runtime = persist_started_runtime_or_rollback(
-            42_u8,
-            |_| Ok(()),
-            move |_| async move {
-                rollback_observer.store(true, Ordering::SeqCst);
-                Ok(())
-            },
-        )
-        .await
-        .expect("successful journal keeps runtime owned");
-        assert_eq!(runtime, 42);
-        assert!(!rollback_called.load(Ordering::SeqCst));
-    }
-
-    #[tokio::test]
-    async fn failed_start_journal_rolls_back_before_returning_the_error() {
-        let rollback_called = Arc::new(AtomicBool::new(false));
-        let rollback_observer = Arc::clone(&rollback_called);
-        let error = persist_started_runtime_or_rollback(
-            42_u8,
-            |_| Err(anyhow!("journal unavailable")),
-            move |_| async move {
-                rollback_observer.store(true, Ordering::SeqCst);
-                Ok(())
-            },
-        )
-        .await
-        .expect_err("failed journal must fail startup");
-        assert!(rollback_called.load(Ordering::SeqCst));
-        assert!(
-            error
-                .to_string()
-                .contains("started runtime was rolled back")
-        );
-    }
-
-    #[tokio::test]
-    async fn failed_start_journal_reports_a_failed_rollback() {
-        let error = persist_started_runtime_or_rollback(
-            42_u8,
-            |_| Err(anyhow!("journal unavailable")),
-            |_| async { Err(anyhow!("route cleanup failed")) },
-        )
-        .await
-        .expect_err("failed journal and rollback must fail startup");
-        let message = error.to_string();
-        assert!(message.contains("journal unavailable"));
-        assert!(message.contains("route cleanup failed"));
-    }
-}
-
-#[cfg(all(test, target_os = "windows"))]
-mod windows_network_cleanup_journal_tests {
-    use super::*;
-
-    fn native_cleanup(
-        owner_token: &str,
-        service_owned: bool,
-        config_owned: bool,
-    ) -> crate::wg_upstream_runtime::WindowsNativeWireGuardCleanupState {
-        serde_json::from_value(serde_json::json!({
-            "name": "nvpn-wg-exit",
-            "config_path": r"C:\ProgramData\nostr-vpn\wireguard\owner\nvpn-wg-exit.conf",
-            "wireguard_exe": r"C:\Program Files\WireGuard\wireguard.exe",
-            "owner_token": owner_token,
-            "service_owned": service_owned,
-            "config_owned": config_owned,
-        }))
-        .expect("native cleanup fixture")
-    }
-
-    #[test]
-    fn periodic_persist_retains_inflight_native_intent_but_not_completed_dns() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "nvpn-windows-cleanup-journal-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).expect("create test directory");
-        let config_path = dir.join("config.toml");
-        let cleanup_path = daemon_network_cleanup_file_path(&config_path).expect("cleanup path");
-        let owner_token = "nvpn-test-periodic-persist";
-        let owned = native_cleanup(owner_token, true, true);
-        let routes: crate::wg_upstream_runtime::WindowsRouteCleanupSnapshot =
-            serde_json::from_value(serde_json::json!({
-                "owned_routes": [{
-                    "prefix": "198.51.100.20/32",
-                    "interface_index": 4,
-                    "next_hop": "192.0.2.1",
-                    "metric": 1,
-                    "interface_identity": "test-interface"
-                }]
-            }))
-            .expect("route cleanup fixture");
-
-        persist_windows_native_wireguard_cleanup_intent(&config_path, &owned)
-            .expect("persist native intent");
-        persist_windows_route_cleanup_intent(&config_path, &routes, true)
-            .expect("persist route intent");
-        persist_fips_secure_dns_cleanup_intent(
-            &config_path,
-            &crate::secure_dns_runtime::SystemDnsCleanupIntent::WindowsInterface(47),
-        )
-        .expect("persist secure DNS intent");
-
-        // Native startup has not yet installed the handle in
-        // runtime.wg_upstream. Periodic state persistence must retain its
-        // write-ahead ownership while retiring successfully-cleaned DNS.
-        persist_fips_daemon_network_cleanup_state(&config_path, None)
-            .expect("periodic persist");
-        let retained = read_daemon_network_cleanup_state(&cleanup_path)
-            .expect("read retained state")
-            .expect("native ownership remains");
-        assert_eq!(retained.native_wireguard.len(), 1);
-        assert_eq!(
-            serde_json::to_value(&retained.native_wireguard[0])
-                .expect("serialize retained native state")["owner_token"],
-            owner_token
-        );
-        assert!(
-            !retained.routes.is_empty(),
-            "periodic persistence must retain write-ahead route ownership"
-        );
-        assert!(retained.secure_dns_interface_indexes.is_empty());
-
-        let completed = native_cleanup(owner_token, false, false);
-        persist_windows_native_wireguard_cleanup_intent(&config_path, &completed)
-            .expect("remove exact completed native intent");
-        persist_windows_route_cleanup_intent(&config_path, &routes, false)
-            .expect("remove exact completed route intent");
-        persist_fips_daemon_network_cleanup_state(&config_path, None)
-            .expect("periodic persist after cleanup");
-        assert!(
-            !cleanup_path.exists(),
-            "successful exact native cleanup must not be resurrected"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
-
-#[cfg(all(test, target_os = "linux"))]
-mod linux_cleanup_journal_files {
-    use super::*;
-    use std::os::unix::ffi::OsStrExt as _;
-    use std::os::unix::fs::{MetadataExt as _, symlink};
-
-    fn fixture() -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("nvpn-cleanup-trust-{}", rand::random::<u128>()));
-        fs::create_dir(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn private_cleanup_journal_round_trip_preserves_padded_snapshot() {
-        let dir = fixture();
-        let path = dir.join("cleanup/daemon.cleanup.json");
-        assert!(read_daemon_network_cleanup_state(&path).unwrap().is_none());
-        let state = DaemonNetworkCleanupState::default();
-        write_daemon_network_cleanup_state(&path, &state).unwrap();
-        let mut padded = fs::read(&path).unwrap();
-        padded.extend_from_slice(b"\n\0\0");
-        fs::write(&path, &padded).unwrap();
-        let restored = read_daemon_network_cleanup_state(&path).unwrap().unwrap();
-        assert_eq!(
-            serde_json::to_value(restored).unwrap(),
-            serde_json::to_value(state).unwrap()
-        );
-        assert_eq!(fs::read(&path).unwrap(), padded);
-        fs::remove_file(&path).unwrap();
-        assert!(read_daemon_network_cleanup_state(&path).unwrap().is_none());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn unsafe_cleanup_journal_permissions_are_not_repaired_or_discarded() {
-        let dir = fixture();
-        let path = dir.join("cleanup/daemon.cleanup.json");
-        let state = DaemonNetworkCleanupState::default();
-        write_daemon_network_cleanup_state(&path, &state).unwrap();
-        let original = fs::read(&path).unwrap();
-        for mode in [0o640, 0o666] {
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
-            assert!(read_daemon_network_cleanup_state(&path).is_err());
-            assert!(write_daemon_network_cleanup_state(&path, &state).is_err());
-            assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, mode);
-            assert_eq!(fs::read(&path).unwrap(), original);
-        }
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
-        let parent = path.parent().unwrap();
-        fs::set_permissions(parent, fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(read_daemon_network_cleanup_state(&path).is_err());
-        assert!(write_daemon_network_cleanup_state(&path, &state).is_err());
-        assert_eq!(fs::metadata(parent).unwrap().mode() & 0o777, 0o777);
-        assert_eq!(fs::read(&path).unwrap(), original);
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn cleanup_journal_links_and_fifo_are_rejected_without_mutation() {
-        let dir = fixture();
-        let path = dir.join("cleanup/daemon.cleanup.json");
-        let state = DaemonNetworkCleanupState::default();
-        write_daemon_network_cleanup_state(&path, &state).unwrap();
-        let target = dir.join("target");
-        fs::rename(&path, &target).unwrap();
-        let original = fs::read(&target).unwrap();
-        for hard_link in [false, true] {
-            if hard_link {
-                fs::hard_link(&target, &path).unwrap();
-            } else {
-                symlink(&target, &path).unwrap();
-            }
-            assert!(read_daemon_network_cleanup_state(&path).is_err());
-            assert!(write_daemon_network_cleanup_state(&path, &state).is_err());
-            assert_eq!(fs::read(&target).unwrap(), original);
-            assert_eq!(fs::metadata(&target).unwrap().mode() & 0o777, 0o600);
-            fs::remove_file(&path).unwrap();
-        }
-        let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
-        assert!(read_daemon_network_cleanup_state(&path).is_err());
-        assert!(write_daemon_network_cleanup_state(&path, &state).is_err());
-        assert!(!fs::metadata(&path).unwrap().is_file());
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn cleanup_read_remains_bound_to_validated_directory_and_file() {
-        let dir = fixture();
-        let path = dir.join("cleanup/daemon.cleanup.json");
-        write_daemon_network_cleanup_state(&path, &DaemonNetworkCleanupState::default()).unwrap();
-        let original = fs::read(&path).unwrap();
-        let directory = open_linux_daemon_cleanup_directory(&path, false)
-            .unwrap()
-            .unwrap();
-        let retained = dir.join("retained");
-        fs::rename(path.parent().unwrap(), &retained).unwrap();
-        let replacement = dir.join("replacement");
-        fs::create_dir(&replacement).unwrap();
-        fs::write(
-            replacement.join("daemon.cleanup.json"),
-            b"untrusted replacement",
-        )
-        .unwrap();
-        symlink(&replacement, path.parent().unwrap()).unwrap();
-        assert!(read_daemon_network_cleanup_state(&path).is_err());
-        let mut file = open_linux_daemon_cleanup_file(&directory, &path)
-            .unwrap()
-            .unwrap();
-        let retained_file = retained.join("daemon.cleanup.json");
-        fs::rename(&retained_file, retained.join("opened.json")).unwrap();
-        fs::write(&retained_file, b"another replacement").unwrap();
-        let mut read = Vec::new();
-        file.read_to_end(&mut read).unwrap();
-        assert_eq!(read, original);
-        assert_eq!(
-            fs::read(replacement.join("daemon.cleanup.json")).unwrap(),
-            b"untrusted replacement"
-        );
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    #[ignore = "requires root; isolated filesystem fixtures only"]
-    fn root_cleanup_journal_rejects_unprivileged_ownership() {
-        assert_eq!(
-            unsafe { libc::geteuid() },
-            0,
-            "run this ownership regression as root"
-        );
-        let dir = fixture();
-        let path = dir.join("cleanup/daemon.cleanup.json");
-        let state = DaemonNetworkCleanupState::default();
-        write_daemon_network_cleanup_state(&path, &state).unwrap();
-        let original = fs::read(&path).unwrap();
-        std::os::unix::fs::chown(&path, Some(1), None).unwrap();
-        assert!(read_daemon_network_cleanup_state(&path).is_err());
-        assert!(write_daemon_network_cleanup_state(&path, &state).is_err());
-        assert_eq!(fs::metadata(&path).unwrap().uid(), 1);
-        assert_eq!(fs::read(&path).unwrap(), original);
-        std::os::unix::fs::chown(&path, Some(0), None).unwrap();
-        std::os::unix::fs::chown(path.parent().unwrap(), Some(1), None).unwrap();
-        assert!(read_daemon_network_cleanup_state(&path).is_err());
-        assert!(write_daemon_network_cleanup_state(&path, &state).is_err());
-        assert_eq!(fs::metadata(path.parent().unwrap()).unwrap().uid(), 1);
-        assert_eq!(fs::read(&path).unwrap(), original);
-        fs::remove_dir_all(dir).unwrap();
-    }
-}
+include!("network_cleanup_journal/tests.rs");

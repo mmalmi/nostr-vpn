@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import Foundation
 import SwiftUI
@@ -27,7 +28,28 @@ final class AppManager: ObservableObject {
     var fileNotifications = FileTransferNotifications()
     var fileObservation: FileTransferObservation?
     var pendingFileNotificationAction: (String, String)?
-    @Published var state: NativeAppState
+    // Ordering a window out keeps its SwiftUI hierarchy and drafts alive.
+    // Refresh the menu alone until the window can display the latest state.
+    let trayOnlyChange = ObservableObjectPublisher()
+    private var needsWindowRefresh = false
+    var mainWindowVisible = true {
+        didSet {
+            if mainWindowVisible && needsWindowRefresh {
+                needsWindowRefresh = false
+                objectWillChange.send()
+            }
+        }
+    }
+    var state: NativeAppState {
+        willSet {
+            if mainWindowVisible {
+                objectWillChange.send()
+            } else {
+                needsWindowRefresh = true
+                trayOnlyChange.send()
+            }
+        }
+    }
     @Published var paidExitChooserRequested = false
     @Published var sellingSettingsRequested = false
     @Published var actionInFlight = false
@@ -68,11 +90,14 @@ final class AppManager: ObservableObject {
     var updateRetryTask: Task<Void, Never>?
     var updatePollTask: Task<Void, Never>?
     var updateViewPollTask: Task<Void, Never>?
+    var updateNoticeClearTask: Task<Void, Never>?
     var updateQuitRequested = false
     var refreshInFlight = false
     var refreshPending = false
     var startupUrlsDrained = false
     @Published var pendingPaidExitLink: String?
+    @Published var pendingPaidExitLinkConfirmed = false
+    @Published var pendingDeepLinkJoinRequest: String?
     @Published var openingPaidExitLink: String?
     var startupUpdateCheckDone = false
     let updateManifestUrls: [URL] = {
@@ -198,7 +223,6 @@ final class AppManager: ObservableObject {
         syncLaunchAgentWithSettings()
         performUpdateAction("resume")
         startAutomaticUpdateChecks()
-        refresh()
         guard refreshTask == nil else {
             return
         }
@@ -220,6 +244,7 @@ final class AppManager: ObservableObject {
         updateRetryTask?.cancel()
         updatePollTask?.cancel()
         updateViewPollTask?.cancel()
+        updateNoticeClearTask?.cancel()
     }
 
     func refresh() {
@@ -346,7 +371,9 @@ final class AppManager: ObservableObject {
                     self.startServiceSettlementPolling(attempts: 30)
                 }
                 completion?(nextState.error.isEmpty)
-                self.openPendingPaidExitLink()
+                if self.pendingPaidExitLinkConfirmed {
+                    self.openPendingPaidExitLink()
+                }
             }
         }
     }

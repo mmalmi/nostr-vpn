@@ -627,6 +627,7 @@ prepare_host_artifact() {
       NVPN_BUILD_GIT_SHA="$APP_GIT_SHA" \
       SOURCE_DATE_EPOCH="$APP_SOURCE_DATE_EPOCH" \
       NVPN_FIPS_REPO_PATH="$HOST_FIPS_ROOT" \
+      NVPN_MACOS_CARGO_TARGET_DIR="${NVPN_MACOS_CARGO_TARGET_DIR:-$ROOT/macos/.build/cargo-target}" \
       NVPN_MACOS_RUST_PROFILE="$MACOS_RUST_PROFILE" \
       NVPN_MACOS_XCODE_CONFIGURATION="$MACOS_XCODE_CONFIGURATION" \
       NVPN_MACOS_RUST_TARGETS=aarch64-apple-darwin \
@@ -641,6 +642,7 @@ prepare_host_artifact() {
     cd "$HOST_BUILD_ROOT"
     NVPN_FIPS_REPO_PATH="$HOST_FIPS_ROOT" \
       SOURCE_DATE_EPOCH="$APP_SOURCE_DATE_EPOCH" \
+      NVPN_MACOS_CARGO_TARGET_DIR="${NVPN_MACOS_CARGO_TARGET_DIR:-$ROOT/macos/.build/cargo-target}" \
       NVPN_MACOS_HOST_TARGET=aarch64-apple-darwin \
       NVPN_MACOS_GATE_SUPPORT_DIR="$HOST_SUPPORT" \
       "$HOST_BUILD_ROOT/scripts/macos-build" macos-gate-support
@@ -774,11 +776,9 @@ if [[ "$ARTIFACT_ACTION" != "verify-only" \
   && "$ARTIFACT_ACTION" != "run-only" ]]; then
   prepare_host_sources
 fi
+# Push from the full local FIPS checkout rather than the --depth=1 build clone
+# so bare remotes on the macOS VM never reject a new FIPS bump as a shallow update.
 SYNC_FIPS_ROOT="$NVPN_FIPS_REPO_PATH"
-if [[ "$ARTIFACT_ACTION" != "verify-only" \
-  && "$ARTIFACT_ACTION" != "run-only" ]]; then
-  SYNC_FIPS_ROOT="$HOST_FIPS_ROOT"
-fi
 
 if [[ "$ARTIFACT_ACTION" != "run-only" ]]; then
   case "${NVPN_MACOS_SKIP_GIT_SYNC:-0}" in

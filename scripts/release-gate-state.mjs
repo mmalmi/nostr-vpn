@@ -29,19 +29,25 @@ function source(root) {
   }
 }
 function environment() {
-  // Store a digest only: release environments contain credentials and device IDs.
-  const ignored = /^(?:_|SHLVL|PWD|OLDPWD|TMPDIR|TERM|TERM_SESSION_ID|NVPN_RELEASE_GATE_LOG_DIR|RELEASE_GATE_STATE_DIR)$/
+  // Store a digest of release-relevant env vars only so unrelated shell/session
+  // variables do not invalidate exact-candidate checkpoints across retries.
+  const relevant = /^(?:NVPN_|CARGO_|RUST|MACOS_|ANDROID_|JAVA_HOME$|XCODE_|SOURCE_DATE_EPOCH$|BUILDX_|COMPOSE_|DOCKER_|HAPS_)/
+  const ignored = /^(?:NVPN_RELEASE_GATE_LOG_DIR|NVPN_RELEASE_GATE_PARALLEL_LOG_DIR|NVPN_LOCAL_FIPS_SESSION_|NVPN_WINDOWS_EXACT_|NVPN_HOST_LINUX_VM_BUNDLE_DIR|NVPN_WINDOWS_PRESEALED_SOURCE_FIPS_RECEIPT_PATH)/
   return hash(JSON.stringify(Object.entries(process.env)
-    .filter(([key]) => !ignored.test(key)).sort(([a], [b]) => a.localeCompare(b))))
+    .filter(([key]) => relevant.test(key) && !ignored.test(key))
+    .sort(([a], [b]) => a.localeCompare(b))))
 }
 function toolchain() {
-  return ['node', 'rustc', 'cargo', 'java', 'gradle'].map(tool => {
-    const result = spawnSync(tool, [tool === 'java' ? '-version' : '--version'], {
-      encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    return [tool, result.status === 0 ? `${result.stdout}${result.stderr}` : 'unavailable']
-  })
+  return [
+    ['node', `${process.version}\n`],
+    ...['rustc', 'cargo', 'java', 'gradle'].map(tool => {
+      const result = spawnSync(tool, [tool === 'java' ? '-version' : '--version'], {
+        encoding: 'utf8', timeout: 15_000, killSignal: 'SIGKILL',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      return [tool, result.status === 0 ? `${result.stdout}${result.stderr}` : 'unavailable']
+    }),
+  ]
 }
 function fileHash(path) { return existsSync(path) ? hash(readFileSync(path)) : null }
 function configuration(root) {
@@ -114,9 +120,29 @@ export function phase(dir, label, status, exitStatus = 0) {
   })
 }
 
-export function checkpoint(dir, label, operation) {
-  // Only checks with no required output or device state may be resumed here.
-  const allowed = ['Source quality', 'Rust regression checks', 'Android static checks']
+export function checkpoint(dir, label, operation, mode = '') {
+  // Only pure or receipt-verified checks may be resumed here; physical mobile
+  // device lanes remain excluded.
+  const allowed = [
+    'Source quality',
+    'Linux Clippy and GTK check',
+    'Host iOS static preflight',
+    'Rust regression checks',
+    'CLI e2e checks',
+    'Android static checks',
+    'Docker reusable image builds',
+    'Local FIPS websocket transit timing regression',
+    'Local mobile QR join latency',
+    'Local FIPS public transit',
+    'Windows platform UI',
+    'Linux platform UI',
+    'Linux exclusive desktop network',
+    'macOS post-build UI, idle CPU, and desktop network',
+    'Windows exclusive desktop network',
+    'Docker routed continuity and roaming',
+    'Docker isolated functional gates',
+    'Docker performance regression',
+  ]
   if (!allowed.includes(label)) throw new Error(`Phase is not resumable: ${label}`)
   const run = read(join(dir, 'run.json'))
   const inputs = binding(run.root)
@@ -129,7 +155,7 @@ export function checkpoint(dir, label, operation) {
   const key = hash(JSON.stringify({ inputs, tools: run.tools }))
   const path = join(dir, `check-${hash(label)}.json`)
   if (operation === 'begin') {
-    if (existsSync(path)) {
+    if (mode !== 'force' && existsSync(path)) {
       const saved = read(path)
       if (saved.key === key && saved.status === 'passed'
         && saved.finishedAt <= Date.now()

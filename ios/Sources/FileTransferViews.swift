@@ -11,7 +11,11 @@ extension AppModel {
             FileTransferPresentation(id: row.id, peerNpub: row.peerNpub, peerName: row.peerName, isSender: row.isSender,
                 files: row.files.map { .init(name: $0.name, sizeBytes: $0.sizeBytes, localPath: $0.localPath) },
                 status: row.status, transferredBytes: row.transferredBytes, totalBytes: row.totalBytes, error: row.error)
-        })
+        }).filter { !fileTransferDismissals.contains($0) }
+    }
+
+    func dismissFileTransfer(_ transfer: FileTransferPresentation) {
+        fileTransferDismissals.dismiss(transfer)
     }
     func configureFileTransfers() {
         guard !fixtureMode, let supportDir, fileObservation == nil else { return }
@@ -211,6 +215,9 @@ struct FileTransfersCard: View {
                                                 Button("Resume") { model.fileTransferAction("resume", id: transfer.id) }.disabled(!model.state.vpnActive)
                                             }
                                             Button("Cancel") { model.fileTransferAction("cancel", id: transfer.id) }
+                                        } else if transfer.dismissible {
+                                            Button("Dismiss") { model.dismissFileTransfer(transfer) }
+                                                .accessibilityIdentifier("dismiss-file-transfer-\(transfer.id)")
                                         }
                                     }.disabled(model.actionInFlight)
                                     if transfer.status == "completed" && !transfer.isSender {

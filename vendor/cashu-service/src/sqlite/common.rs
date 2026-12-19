@@ -66,6 +66,11 @@ impl DatabasePool for SqliteConnectionManager {
                     )));
                 }
             }
+            if crate::private_file::prepare_private_sqlite_file(&path_buf).is_err() {
+                return Err(pool::Error::Resource(rusqlite::Error::InvalidPath(
+                    path_buf.clone(),
+                )));
+            }
             Connection::open(path)?
         } else {
             Connection::open_in_memory()?
@@ -85,6 +90,10 @@ impl DatabasePool for SqliteConnectionManager {
             pragma cache = shared;
             "#,
         )?;
+
+        if let Some(path) = config.path.as_ref() {
+            crate::private_file::tighten_private_sqlite_sidecars(std::path::Path::new(path));
+        }
 
         conn.busy_timeout(Duration::from_secs(10))?;
 

@@ -173,6 +173,15 @@ cleanup() {
         >/dev/null 2>&1 || cleanup_status=1
     fi
     package="${NVPN_DEFAULT_APP_ID:-fi.siriusbusiness.nvpn}"
+    if ((status == 0)) \
+      && [[ "${RELEASE_JOIN_ANDROID_MUTATED:-0}" -eq 1 \
+        && -n "${ANDROID_SERIAL_SELECTED:-}" \
+        && -x "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+        && "${ADB[0]:-}" == "${ADB_BIN:-adb}" ]]; then
+      python3 "$ROOT/scripts/mobile-cleanup-test-networks.py" \
+        --adb "${ADB[0]}" --serial "$ANDROID_SERIAL_SELECTED" --package "$package" \
+        --include-ephemeral-my-network >/dev/null 2>&1 || true
+    fi
     "${ADB[@]}" shell am force-stop "$package" >/dev/null 2>&1 || cleanup_status=1
     [[ -z "$("${ADB[@]}" shell pidof "$package" 2>/dev/null | tr -d '\r')" ]] \
       || cleanup_status=1
@@ -524,8 +533,17 @@ release_join_assert_one_android_process
 release_join_launch_ios_release
 release_join_assert_one_ios_process
 if [[ "$MACOS_JOIN_GATE" -eq 1 ]]; then
-  "$ROOT/scripts/macos-vm-release-mobile-join-e2e.sh" \
-    "${NVPN_MACOS_SSH_HOST:-}"
+  if [[ "${NVPN_MACOS_IMPORTED_RELEASE_ARTIFACT_READY:-0}" == "1" \
+    && -z "${NVPN_MACOS_RELEASE_ARTIFACT_ACTION:-}" ]]
+  then
+    NVPN_MACOS_RELEASE_ARTIFACT_ACTION=run-only \
+      NVPN_MACOS_SKIP_GIT_SYNC="${NVPN_MACOS_SKIP_GIT_SYNC:-1}" \
+      "$ROOT/scripts/macos-vm-release-mobile-join-e2e.sh" \
+      "${NVPN_MACOS_SSH_HOST:-}"
+  else
+    "$ROOT/scripts/macos-vm-release-mobile-join-e2e.sh" \
+      "${NVPN_MACOS_SSH_HOST:-}"
+  fi
 fi
 
 if [[ "$RELEASE_JOIN_PHASE_SELECTION" != full ]]; then

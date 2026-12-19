@@ -1,5 +1,6 @@
 use super::*;
 use crate::config::{AppConfig, normalize_nostr_pubkey};
+use crate::dir_watch::DirectoryWatch;
 use fips_core::{FipsEndpoint, PeerIdentity};
 use fips_file_transfer::{TransferFile, TransferSender, TransferStatus};
 use nostr_sdk::prelude::{PublicKey, ToBech32};
@@ -127,52 +128,29 @@ fn private_store(config: &Path) -> Result<PathBuf> {
 
 #[cfg(unix)]
 fn private_store(config: &Path) -> Result<PathBuf> {
-    if rustix::process::geteuid().is_root() {
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        #[cfg(target_os = "macos")]
-        let base = Path::new("/Library/Application Support/nvpn/file-transfers");
-        #[cfg(not(target_os = "macos"))]
-        let base = Path::new("/var/lib/nvpn/file-transfers");
-        let absolute = std::path::absolute(config)?;
-        let root = base.join(format!(
-            "{:x}",
-            Sha256::digest(absolute.as_os_str().as_bytes())
-        ));
-        // Validate protected ancestors before creating each descendant. No
-        // user-writable path may redirect privileged transfer journals/parts.
-        let mut ancestor = PathBuf::from("/");
-        for part in root.components().skip(1) {
-            ancestor.push(part);
-            match fs::symlink_metadata(&ancestor) {
-                Ok(metadata) => {
-                    if metadata.file_type().is_symlink() && ancestor == Path::new("/var") {
-                        ancestor = ancestor.canonicalize()?;
-                    }
-                    let metadata = fs::symlink_metadata(&ancestor)?;
-                    ensure!(
-                        metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
-                        "File transfer storage has an untrusted ancestor"
-                    );
-                    #[cfg(target_os = "macos")]
-                    crate::macos_file_io::reject_write_acl(&unix_storage::directory(&ancestor)?)?;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    fs::create_dir(&ancestor)?;
-                    fs::set_permissions(&ancestor, fs::Permissions::from_mode(0o700))?;
-                    #[cfg(target_os = "macos")]
-                    crate::macos_file_io::clear_inherited_acl(&unix_storage::directory(
-                        &ancestor,
-                    )?)?;
-                }
-                Err(error) => return Err(error.into()),
+    unix_storage::private_store(config)
+}
+
+const FILE_TRANSFER_ACTIVE_TICK: Duration = Duration::from_millis(500);
+const FILE_TRANSFER_IDLE_CONFIG_TICK: Duration = Duration::from_secs(5);
+const FILE_TRANSFER_IDLE_ROSTER_TICK: Duration = Duration::from_secs(60);
+
+async fn wait_roster_change(roster: &mut Option<watch::Receiver<HashMap<String, String>>>) {
+    match roster.as_mut() {
+        Some(updates) => {
+            if updates.changed().await.is_err() {
+                std::future::pending::<()>().await;
             }
         }
-        return Ok(ancestor);
+        None => std::future::pending::<()>().await,
     }
-    let directory = state_dir(config).join("engine");
-    owned_dir(config, &directory)?;
-    Ok(directory)
+}
+
+async fn wait_commands_watch(watch: &mut Option<DirectoryWatch>) -> std::io::Result<()> {
+    match watch.as_mut() {
+        Some(watch) => watch.changed().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn run(
@@ -181,8 +159,12 @@ async fn run(
     events: flume::Receiver<fips_file_transfer::TransferEvent>,
     mut roster: Option<watch::Receiver<HashMap<String, String>>>,
 ) -> Result<()> {
-    let mut timer = tokio::time::interval(Duration::from_millis(500));
-    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let timer = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(timer);
+    let commands_dir = state_dir(&config).join("commands");
+    let mut commands_watch = DirectoryWatch::is_event_driven()
+        .then(|| DirectoryWatch::watch_existing(commands_dir.clone()).ok())
+        .flatten();
     let mut aliases = HashMap::new();
     let mut allowed = HashSet::new();
     let mut revision = None;
@@ -210,8 +192,9 @@ async fn run(
         .filter(|state| !state.status.terminal())
         .map(|state| state.id)
         .collect::<HashSet<_>>();
-    #[cfg(target_os = "ios")]
+    #[cfg(unix)]
     let mut idle_queue = unix_storage::IdleCommandQueue::new(&config);
+    let mut state_dirty = true;
     let mut pending_cleanup = fs::read_dir(state_dir(&config).join("sources"))?
         .filter_map(std::result::Result::ok)
         .filter_map(|entry| {
@@ -231,10 +214,17 @@ async fn run(
         })
         .collect::<HashSet<_>>();
     loop {
-        let event = tokio::select! {
-            _ = timer.tick() => None,
+        let (event, roster_notified) = tokio::select! {
+            _ = &mut timer => (None, false),
+            _ = wait_roster_change(&mut roster) => (None, true),
+            watch_result = wait_commands_watch(&mut commands_watch) => {
+                if watch_result.is_err() {
+                    commands_watch = None;
+                }
+                (None, false)
+            }
             result = events.recv_async() => { match result {
-                Ok(event) => Some(event),
+                Ok(event) => (Some(event), false),
                 Err(_) => return Err(anyhow::anyhow!("File transfer connection stopped")),
             } },
         };
@@ -267,14 +257,17 @@ async fn run(
                 }
                 _ => {}
             }
+            state_dirty = true;
+            let soon = tokio::time::Instant::now() + FILE_TRANSFER_ACTIVE_TICK;
+            if timer.as_mut().deadline() > soon {
+                timer.as_mut().reset(soon);
+            }
             // Drain progress notifications cheaply; file-system
             // polling and UI snapshots run at most twice per second.
             continue;
         }
         let updated_peers = if let Some(updates) = roster.as_mut() {
-            updates
-                .has_changed()?
-                .then(|| updates.borrow_and_update().clone())
+            (roster_notified || updates.has_changed()?).then(|| updates.borrow_and_update().clone())
         } else {
             let modified = fs::metadata(&config).and_then(|m| m.modified()).ok();
             if revision.is_none() || revision != modified {
@@ -294,6 +287,7 @@ async fn run(
             }
         };
         if let Some(peers) = updated_peers {
+            state_dirty = true;
             aliases = peers;
             allowed = aliases.keys().cloned().collect();
             sender
@@ -307,9 +301,12 @@ async fn run(
                 }
             }
         }
-        for snapshot in sender.snapshots() {
-            if let Some(registration) = registering.remove(&snapshot.id) {
-                remove_owned(&registration.command_path, false)?;
+        if !registering.is_empty() {
+            for snapshot in sender.snapshots() {
+                if let Some(registration) = registering.remove(&snapshot.id) {
+                    remove_owned(&registration.command_path, false)?;
+                    state_dirty = true;
+                }
             }
         }
         if preparing
@@ -323,15 +320,19 @@ async fn run(
             remove_owned(&job.command_path, false)?;
             pending_cleanup.insert(job.state.id.clone());
             failures.push(job.state.clone());
+            state_dirty = true;
         }
-        #[cfg(target_os = "ios")]
+        #[cfg(unix)]
         let paths = if idle_queue.is_empty(&config)? {
             Vec::new()
         } else {
             command_paths(&config)?
         };
-        #[cfg(not(target_os = "ios"))]
+        #[cfg(not(unix))]
         let paths = command_paths(&config)?;
+        if !paths.is_empty() {
+            state_dirty = true;
+        }
         let mut commands = paths
             .into_iter()
             .map(|path| {
@@ -523,9 +524,30 @@ async fn run(
                     },
                 );
             }
+            state_dirty = true;
         }
-        let mut states = sender
-            .snapshots()
+        let snapshots = sender.snapshots();
+        let local_work =
+            !registering.is_empty() || preparing.is_some() || !pending_cleanup.is_empty();
+        if commands_watch.is_none() && DirectoryWatch::is_event_driven() {
+            commands_watch = DirectoryWatch::watch_existing(commands_dir.clone()).ok();
+        }
+        let active_work =
+            !snapshots.is_empty() || local_work || !stopping.is_empty() || state_dirty;
+        let next_tick = if active_work || commands_watch.is_none() {
+            FILE_TRANSFER_ACTIVE_TICK
+        } else if roster.is_some() {
+            FILE_TRANSFER_IDLE_ROSTER_TICK
+        } else {
+            FILE_TRANSFER_IDLE_CONFIG_TICK
+        };
+        timer
+            .as_mut()
+            .reset(tokio::time::Instant::now() + next_tick);
+        if !take_projection_request(&mut state_dirty, !snapshots.is_empty(), local_work) {
+            continue;
+        }
+        let mut states = snapshots
             .into_iter()
             .map(|snapshot| {
                 let status = match snapshot.status {
@@ -610,6 +632,9 @@ async fn run(
                 .filter(|state| !live.contains(&state.id))
                 .cloned(),
         );
+        if failures.len() > 32 {
+            failures.drain(..failures.len() - 32);
+        }
         states.extend(failures.iter().cloned());
         states.extend(
             registering
@@ -620,9 +645,6 @@ async fn run(
             let mut state = job.state.clone();
             state.transferred_bytes = job.progress.load(Ordering::Relaxed);
             states.push(state);
-        }
-        if failures.len() > 32 {
-            failures.drain(..failures.len() - 32);
         }
         pending_cleanup.retain(|id| !cleanup_sources(&config, id));
         bound_states(&mut states);
@@ -635,6 +657,12 @@ async fn run(
             last_state = states;
         }
     }
+}
+
+fn take_projection_request(dirty: &mut bool, sender_active: bool, local_work: bool) -> bool {
+    // An active sender needs one more projection when its final snapshot disappears.
+    let requested = std::mem::replace(dirty, sender_active);
+    requested || sender_active || local_work
 }
 
 fn cancel_queued_send(config: &Path, id: &str) -> Result<Option<TransferState>> {
@@ -914,4 +942,21 @@ fn npub(hex: &str) -> Result<String> {
 }
 fn peer(hex: &str) -> Result<PeerIdentity> {
     PeerIdentity::from_npub(&npub(hex)?).map_err(Into::into)
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::take_projection_request;
+
+    #[test]
+    fn final_empty_sender_projection_is_published_once() {
+        let mut dirty = false;
+        let projections = [false, true, true, false, false]
+            .map(|active| take_projection_request(&mut dirty, active, false));
+        assert_eq!(projections, [false, true, true, true, false]);
+        assert!(take_projection_request(&mut dirty, false, true));
+        dirty = true;
+        assert!(take_projection_request(&mut dirty, false, false));
+        assert!(!take_projection_request(&mut dirty, false, false));
+    }
 }

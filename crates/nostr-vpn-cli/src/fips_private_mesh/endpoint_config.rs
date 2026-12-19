@@ -12,6 +12,9 @@ struct FipsEndpointTransportConfig {
     /// join already supplied its npub to the administrator and only needs
     /// identity-routed control delivery until membership is confirmed.
     advertise_on_nostr: bool,
+    /// Effective Nostr relays active for this endpoint. Empty in 0-relay mode
+    /// (all relays disabled or pubsub mode is not `relay`).
+    nostr_relays: Vec<String>,
     webrtc_enabled: bool,
     stun_servers: Vec<String>,
     websocket: WebSocketConfig,
@@ -234,13 +237,14 @@ fn fips_endpoint_config_with_open_discovery_limit(
         transport.websocket.bind_addr.is_some() && transport.websocket.public_url.is_some()
     });
     if public_websocket_listener {
-        // The transport admits this many physical sockets, so the FIPS node
-        // must be able to promote and retain the same bounded population.
-        // Otherwise authenticated ambient peers fill the lower core default
-        // and deny a fresh bootstrap client while WebSocket still has room.
-        config.node.limits.max_connections = FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS;
-        config.node.limits.max_peers = FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS;
-        config.node.limits.max_links = FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS;
+        // Public bootstrap seeds serve UDP, WebSocket, and WebRTC peers under
+        // shared node limits while WebSocket sockets stay bounded separately.
+        // Keep enough node capacity above open discovery so ambient peers
+        // cannot starve configured seeds or fresh bootstrap clients.
+        config.node.limits.max_connections = FIPS_PUBLIC_SEED_MAX_PEERS;
+        config.node.limits.max_peers = FIPS_PUBLIC_SEED_MAX_PEERS;
+        config.node.limits.max_links = FIPS_PUBLIC_SEED_MAX_PEERS;
+        config.node.limits.max_sessions = FIPS_PUBLIC_SEED_MAX_PEERS;
     }
     // App mesh peers may be routable only through already-connected
     // neighbors when direct NAT traversal fails. Reply-learned routing lets
@@ -276,7 +280,12 @@ fn fips_endpoint_config_with_open_discovery_limit(
     // Start advertising after roster membership exists so FIPS can seek a
     // preferred direct VPN path. Explicit public endpoints still advertise
     // because unknown clients must be able to discover them.
+    // In 0-relay mode (`nostr_relays.is_empty()`), suppress Nostr advertising
+    // and external STUN servers so relay-free mode does not leak external
+    // STUN/relay traffic.
+    let has_nostr_relays = transport.is_some_and(|transport| !transport.nostr_relays.is_empty());
     let advertise_on_nostr = nostr_discovery_enabled
+        && has_nostr_relays
         && transport.is_some_and(|transport| transport.advertise_on_nostr)
         && (advertise_public_endpoint || !peers.is_empty());
     let nostr_enabled = nostr_discovery_enabled && (transport.is_some() || !peers.is_empty());
@@ -323,14 +332,26 @@ fn fips_endpoint_config_with_open_discovery_limit(
     let external_addr = transport
         .filter(|_| advertise_public_endpoint)
         .and_then(|transport| fips_udp_external_addr(&transport.advertised_endpoint));
+    let effective_stun_servers = if nostr_enabled && has_nostr_relays {
+        transport
+            .map(|transport| transport.stun_servers.clone())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    config
+        .node
+        .discovery
+        .nostr
+        .stun_servers
+        .clone_from(&effective_stun_servers);
     if let Some(transport) = transport {
         config.node.discovery.nostr.bind_interface = transport.bind_interface.clone();
-        config.node.discovery.nostr.stun_servers = transport.stun_servers.clone();
         if transport.webrtc_enabled {
             configure_fips_webrtc_transport(
                 &mut config,
                 advertise_on_nostr,
-                &transport.stun_servers,
+                &effective_stun_servers,
                 mesh_mtu.underlay_udp,
             );
         }
@@ -369,13 +390,15 @@ fn fips_endpoint_config_with_open_discovery_limit(
         send_buf_size: fips_udp_send_buf_size(),
         ..UdpConfig::default()
     };
+    let udp_advertise_on_nostr =
+        advertise_on_nostr && (advertise_public_endpoint || !effective_stun_servers.is_empty());
     let mut ipv4 = udp.clone();
     ipv4.bind_addr = Some(format!("0.0.0.0:{listen_port}"));
-    ipv4.advertise_on_nostr = Some(advertise_on_nostr && advertised_family != Some(true));
+    ipv4.advertise_on_nostr = Some(udp_advertise_on_nostr && advertised_family != Some(true));
     ipv4.external_addr = ipv4_external_addr;
     let mut ipv6 = udp;
     ipv6.bind_addr = Some(format!("[::]:{listen_port}"));
-    ipv6.advertise_on_nostr = Some(advertise_on_nostr && advertised_family == Some(true));
+    ipv6.advertise_on_nostr = Some(udp_advertise_on_nostr && advertised_family == Some(true));
     ipv6.external_addr = ipv6_external_addr;
     config.transports.udp = TransportInstances::Named(HashMap::from([
         (FIPS_UDP_IPV4_TRANSPORT.to_string(), ipv4),
@@ -733,9 +756,7 @@ fn configure_fips_webrtc_transport(
     // authenticated identities may submit link negotiation.
     webrtc.accept_connections = Some(true);
     webrtc.mtu = Some(mtu);
-    if !stun_servers.is_empty() {
-        webrtc.stun_servers = Some(stun_servers.to_vec());
-    }
+    webrtc.stun_servers = Some(stun_servers.to_vec());
 }
 
 #[derive(Debug, Clone)]

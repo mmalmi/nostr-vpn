@@ -44,8 +44,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && if [ -d /app/fips/crates ]; then \
       find /app/fips/crates -type f \( -name '*.rs' -o -name 'Cargo.toml' \) -exec touch {} +; \
     fi \
-    && cargo build --release -p nvpn -p nostr-vpn-web \
-    && cp target/release/nvpn target/release/nostr-vpn-web /tmp/
+    && CARGO_PROFILE_RELEASE_LTO=thin \
+       CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+       CARGO_PROFILE_RELEASE_OPT_LEVEL=2 \
+       cargo build --release -p nvpn \
+    && cp target/release/nvpn /tmp/
 
 FROM ${NVPN_E2E_RUNTIME_IMAGE} AS runtime
 ARG NVPN_E2E_RUNTIME_APT_INSTALL=1
@@ -57,6 +60,5 @@ RUN case "$NVPN_E2E_RUNTIME_APT_INSTALL" in \
       esac
 
 COPY --from=builder /tmp/nvpn /usr/local/bin/nvpn
-COPY --from=builder /tmp/nostr-vpn-web /usr/local/bin/nostr-vpn-web
 
 ENV RUST_LOG=info

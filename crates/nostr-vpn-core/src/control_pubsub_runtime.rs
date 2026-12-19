@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 #[cfg(not(target_os = "macos"))]
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::config::{NostrPubsubConfig, NostrPubsubMode};
@@ -12,7 +12,9 @@ use crate::control_pubsub::{
     CONTROL_PUBSUB_MAX_EVENT_BYTES, CONTROL_PUBSUB_MAX_WIRE_BYTES, FIPS_PEER_ADVERT_KIND,
     PAID_EXIT_OFFER_KIND, RATING_FACT_KIND,
 };
-use crate::paid_routes::{PAID_ROUTE_OFFER_TTL_SECS, SignedPaidRouteOffer};
+use crate::paid_routes::{
+    PAID_ROUTE_OFFER_TTL_SECS, SignedPaidRouteOffer, paid_offer_window_is_live,
+};
 #[cfg(feature = "updater")]
 use crate::updater::{UpdateEventCache, configured_update_ref};
 use anyhow::{Context, Result, anyhow};
@@ -33,7 +35,7 @@ use nostr_sdk::prelude::Keys;
 use nostr_sdk::prelude::{Client, Event, EventId, Filter, Kind, PublicKey};
 use nostr_social_memory::rating_from_event;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, Notify, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 const STORE_VERSION: u8 = 1;
@@ -41,7 +43,10 @@ const STORE_MAX_EVENTS: usize = 1_024;
 const COMMAND_CAPACITY: usize = 64;
 const MAX_PUBSUB_PEERS: usize = 64;
 const MAINTENANCE_TICK_INTERVAL: Duration = Duration::from_secs(1);
+const MAINTENANCE_IDLE_TICK_INTERVAL: Duration = Duration::from_secs(10);
+const CONTROL_STORE_PERSIST_INTERVAL: Duration = Duration::from_secs(30);
 const OUTBOX_POLL_INTERVAL: Duration = Duration::from_secs(1);
+const OUTBOX_IDLE_POLL_INTERVAL: Duration = Duration::from_secs(10);
 const OUTBOX_BATCH: usize = 8;
 const RELAY_REPLAY_LIMIT: usize = 32;
 const FIPS_REPLAY_LIMIT: usize = 32;
@@ -226,7 +231,7 @@ impl ControlPubsubFipsRuntime {
         let outbox_path = store_path
             .as_deref()
             .map(control_pubsub_outbox_directory_from_store_path);
-        let graph_root = PublicKey::parse(endpoint.npub())?;
+        let graph_root = PublicKey::from_slice(&endpoint.pubkey_bytes())?;
         #[cfg(feature = "updater")]
         let store_updates = update_events.clone();
         let event_store = control_store_io(move || {
@@ -278,7 +283,7 @@ impl ControlPubsubFipsRuntime {
         let relay_client = relay.as_ref().map(|provider| provider.bus.client().clone());
         let mut pubsub =
             NostrPubsubRouter::new(event_policy).with_publish_source(RouterPublishSource::new(
-                SourceRoute::fips_peer_default(endpoint.npub().to_string()),
+                SourceRoute::fips_peer_default(endpoint.pubkey_hex()),
                 Arc::clone(&fips_pubsub),
             ));
         if let Some(provider) = relay.as_ref() {
@@ -291,7 +296,7 @@ impl ControlPubsubFipsRuntime {
         let events = Arc::new(Mutex::new(event_store));
         fips_pubsub.set_replay_source(Some(Arc::new(ControlEventReplay {
             events: Arc::clone(&events),
-            policy: Arc::clone(&pubsub_policy),
+            rating_filters: rating_subscription_filters(&rating_filter, FIPS_REPLAY_LIMIT),
         })))?;
         let (command_tx, command_rx) = mpsc::channel(COMMAND_CAPACITY);
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -341,6 +346,17 @@ impl ControlPubsubFipsRuntime {
 impl ControlPubsubClient {
     pub async fn events(&self) -> Vec<Event> {
         self.events.lock().await.snapshot()
+    }
+
+    pub async fn persistent_events_if_changed(
+        &self,
+        seen_revision: Option<u64>,
+    ) -> Option<(u64, Vec<Event>)> {
+        let store = self.events.lock().await;
+        if seen_revision == Some(store.persistent_revision) {
+            return None;
+        }
+        Some((store.persistent_revision, store.persistent_snapshot()))
     }
 
     pub async fn publish(&self, event: Event) -> Result<bool> {
@@ -452,10 +468,11 @@ async fn run(
         #[cfg(feature = "updater")]
         update_events,
     } = state;
-    let mut maintenance_tick = tokio::time::interval(MAINTENANCE_TICK_INTERVAL);
-    maintenance_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut outbox_tick = tokio::time::interval(OUTBOX_POLL_INTERVAL);
-    outbox_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let maintenance_tick = tokio::time::sleep(MAINTENANCE_TICK_INTERVAL);
+    tokio::pin!(maintenance_tick);
+    let mut last_store_persist = tokio::time::Instant::now();
+    let mut outbox_watcher = outbox_path.clone().map(OutboxWatcher::new);
+    let mut outbox_retry_pending = false;
     let advert_refresh = tokio::time::sleep(Duration::ZERO);
     tokio::pin!(advert_refresh);
     let mut advert_retry_delay = FIPS_ADVERT_RETRY_INITIAL;
@@ -471,6 +488,20 @@ async fn run(
         &mut fips_subscription,
     )
     .await;
+    if let Some(path) = outbox_path.as_deref() {
+        outbox_retry_pending = publish_outbox_batch(
+            PublishContext {
+                endpoint: &endpoint,
+                pubsub: &pubsub,
+                events: &events,
+                pubsub_policy: &pubsub_policy,
+                #[cfg(feature = "updater")]
+                update_events: &update_events,
+            },
+            path,
+        )
+        .await;
+    }
 
     loop {
         tokio::select! {
@@ -509,22 +540,29 @@ async fn run(
                     }
                 }
             }
-            _ = outbox_tick.tick(), if outbox_path.is_some() => {
-                publish_outbox_batch(
-                    PublishContext {
-                        endpoint: &endpoint,
-                        pubsub: &pubsub,
-                        events: &events,
-                        pubsub_policy: &pubsub_policy,
-                        #[cfg(feature = "updater")]
-                        update_events: &update_events,
-                    },
-                    outbox_path.as_deref().expect("outbox path is present"),
-                )
-                .await;
+            () = wait_outbox_watcher(&mut outbox_watcher, outbox_retry_pending) => {
+                if let Some(path) = outbox_path.as_deref() {
+                    outbox_retry_pending = publish_outbox_batch(
+                        PublishContext {
+                            endpoint: &endpoint,
+                            pubsub: &pubsub,
+                            events: &events,
+                            pubsub_policy: &pubsub_policy,
+                            #[cfg(feature = "updater")]
+                            update_events: &update_events,
+                        },
+                        path,
+                    )
+                    .await;
+                }
             }
             delivery = fips_subscription.recv() => {
-                let Some(delivery) = delivery else { continue; };
+                let Some(delivery) = delivery else {
+                    maintenance_tick
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + MAINTENANCE_TICK_INTERVAL);
+                    continue;
+                };
                 process_fips_delivery(
                     &endpoint,
                     relay.as_ref().map(|provider| Arc::clone(&provider.bus)),
@@ -535,6 +573,8 @@ async fn run(
                     delivery,
                 )
                 .await;
+                #[cfg(feature = "paid-exit")]
+                sync_provider_profiles(&mut relay, &events).await;
             }
             notification = relay_notification(&mut relay) => {
                 let Some(delivery) = notification else { continue; };
@@ -548,12 +588,14 @@ async fn run(
                     delivery,
                 )
                 .await;
+                #[cfg(feature = "paid-exit")]
+                sync_provider_profiles(&mut relay, &events).await;
             }
             _ = &mut advert_refresh => {
                 let refresh_after = publish_local_fips_advert(&endpoint, &pubsub, &mut advert_retry_delay).await;
                 advert_refresh.as_mut().reset(tokio::time::Instant::now() + refresh_after);
             }
-            _ = maintenance_tick.tick() => {
+            _ = &mut maintenance_tick => {
                 #[cfg(feature = "paid-exit")]
                 sync_provider_profiles(&mut relay, &events).await;
                 let delivery = fips_pubsub.delivery_snapshot();
@@ -584,6 +626,7 @@ async fn run(
                     &mut fips_subscription,
                 )
                 .await;
+                let persist_store = last_store_persist.elapsed() >= CONTROL_STORE_PERSIST_INTERVAL;
                 publish_policy_maintenance(
                     PublishContext {
                         endpoint: &endpoint,
@@ -593,8 +636,20 @@ async fn run(
                         #[cfg(feature = "updater")]
                         update_events: &update_events,
                     },
+                    persist_store,
                 )
                 .await;
+                if persist_store {
+                    last_store_persist = tokio::time::Instant::now();
+                }
+                let next_tick = if fips_subscription.is_attached() {
+                    MAINTENANCE_IDLE_TICK_INTERVAL
+                } else {
+                    MAINTENANCE_TICK_INTERVAL
+                };
+                maintenance_tick
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + next_tick);
             }
         }
     }
@@ -606,12 +661,20 @@ async fn run(
 }
 
 async fn publish_local(context: PublishContext<'_>, event: Event) -> Result<bool> {
+    publish_local_with_flush(context, event, true).await
+}
+
+async fn publish_local_with_flush(
+    context: PublishContext<'_>,
+    event: Event,
+    flush_immediately: bool,
+) -> Result<bool> {
     let verified = verify_control_event(
         event,
         #[cfg(feature = "updater")]
         context.update_events,
     )?;
-    publish_verified(context, verified).await
+    publish_verified_with_flush(context, verified, flush_immediately).await
 }
 
 fn verify_control_event(
@@ -648,7 +711,11 @@ fn validate_control_event_shape(
     Ok(())
 }
 
-async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) -> Result<bool> {
+async fn publish_verified_with_flush(
+    context: PublishContext<'_>,
+    verified: VerifiedEvent,
+    flush_immediately: bool,
+) -> Result<bool> {
     validate_control_event_shape(
         verified.as_event(),
         #[cfg(feature = "updater")]
@@ -658,8 +725,8 @@ async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) 
     let published = match context
         .pubsub
         .publish(
-            verified,
-            EventSource::local_index(context.endpoint.npub().to_string()),
+            verified.clone(),
+            EventSource::local_index(context.endpoint.pubkey_hex()),
         )
         .await
     {
@@ -676,7 +743,11 @@ async fn publish_verified(context: PublishContext<'_>, verified: VerifiedEvent) 
     };
     tracing::debug!(event_id = %event.id, published, "publishing local control event");
     observe_policy_event(context.pubsub_policy, &event).await;
-    insert_control_event(context.events, event.clone()).await?;
+    if flush_immediately {
+        insert_verified_control_event(context.events, verified).await?;
+    } else {
+        context.events.lock().await.insert_verified_memory(verified);
+    }
     ingest_into_fips_discovery(context.endpoint, &event).await;
     Ok(published)
 }
@@ -688,23 +759,20 @@ async fn publish_local_fips_advert(
 ) -> Duration {
     let event = match endpoint.local_nostr_discovery_advert_event().await {
         Ok(Some(event)) => event,
-        Ok(None) => return MAINTENANCE_TICK_INTERVAL,
+        Ok(None) => return next_fips_advert_retry_delay(retry_delay),
         Err(error) => {
             tracing::debug!(%error, "local FIPS advert is not ready for Nostr pubsub publication");
-            return MAINTENANCE_TICK_INTERVAL;
+            return next_fips_advert_retry_delay(retry_delay);
         }
     };
     let refresh_after = fips_advert_refresh_delay(&event);
     let event_id = event.id;
     let Ok(event) = VerifiedEvent::try_from(event) else {
         tracing::warn!(%event_id, "FIPS produced an invalid signed local advert");
-        return MAINTENANCE_TICK_INTERVAL;
+        return next_fips_advert_retry_delay(retry_delay);
     };
     match pubsub
-        .publish(
-            event,
-            EventSource::fips_endpoint(endpoint.npub().to_string()),
-        )
+        .publish(event, EventSource::fips_endpoint(endpoint.pubkey_hex()))
         .await
     {
         Ok(report) if report.accepted => {
@@ -721,6 +789,10 @@ async fn publish_local_fips_advert(
             tracing::debug!(%error, %event_id, "local FIPS advert publication deferred");
         }
     }
+    next_fips_advert_retry_delay(retry_delay)
+}
+
+fn next_fips_advert_retry_delay(retry_delay: &mut Duration) -> Duration {
     let retry_after = *retry_delay;
     *retry_delay = retry_delay.saturating_mul(2).min(FIPS_ADVERT_RETRY_MAX);
     retry_after
@@ -742,244 +814,16 @@ fn fips_advert_refresh_delay(event: &Event) -> Duration {
         .min(FIPS_ADVERT_REFRESH_INTERVAL)
 }
 
-async fn publish_policy_maintenance(context: PublishContext<'_>) {
-    let now = now_ms();
-    if let Err(error) = prune_control_events(context.events, now / 1_000).await {
-        tracing::warn!(%error, "failed to maintain control pubsub cache");
-    }
-    let policy_events = match context
-        .pubsub_policy
-        .lock()
-        .await
-        .maintenance_events(now)
-        .await
-    {
-        Ok(events) => events,
-        Err(error) => {
-            tracing::warn!(%error, "failed to evaluate pubsub policy maintenance");
-            return;
-        }
-    };
-    for event in policy_events {
-        let published = match publish_local(context, event.clone()).await {
-            Ok(published) => published,
-            Err(error) => {
-                tracing::warn!(%error, "failed to publish pubsub policy event");
-                false
-            }
-        };
-        if let Err(error) = context
-            .pubsub_policy
-            .lock()
-            .await
-            .complete_maintenance_event(&event, published, now)
-        {
-            tracing::warn!(%error, "failed to complete pubsub policy maintenance");
-        }
-    }
-}
-
-async fn publish_outbox_batch(context: PublishContext<'_>, outbox_path: &Path) {
-    for path in control_pubsub_outbox_event_paths(outbox_path) {
-        let event = match fs::read(&path)
-            .with_context(|| format!("failed to read {}", path.display()))
-            .and_then(|bytes| {
-                serde_json::from_slice::<Event>(&bytes)
-                    .with_context(|| format!("failed to decode {}", path.display()))
-            }) {
-            Ok(event) => event,
-            Err(error) => {
-                tracing::warn!(%error, "discarding invalid control pubsub outbox entry");
-                let _ = fs::remove_file(&path);
-                continue;
-            }
-        };
-        if let Err(error) = validate_control_pubsub_event(&event) {
-            tracing::warn!(%error, path = %path.display(), "discarding rejected control pubsub outbox entry");
-            let _ = fs::remove_file(&path);
-            continue;
-        }
-        match publish_local(context, event).await {
-            Ok(true) => {
-                if let Err(error) = fs::remove_file(&path) {
-                    tracing::warn!(%error, path = %path.display(), "failed to remove published control pubsub outbox entry");
-                }
-            }
-            Ok(false) => break,
-            Err(error) => {
-                tracing::warn!(%error, path = %path.display(), "discarding rejected control pubsub outbox entry");
-                let _ = fs::remove_file(&path);
-            }
-        }
-    }
-}
-
-async fn process_fips_delivery(
-    endpoint: &FipsEndpoint,
-    relay: Option<Arc<RelayEventBus>>,
-    events: &Arc<Mutex<ControlEventStore>>,
-    pubsub_policy: &Arc<Mutex<FipsPubsubPolicy>>,
-    #[cfg(feature = "updater")] update_events: &UpdateEventCache,
-    delivery: QueryEvent,
-) {
-    let verified = delivery.event;
-    if !is_control_event(
-        verified.as_event(),
-        #[cfg(feature = "updater")]
-        update_events,
-    ) {
-        return;
-    }
-    if !verified_event_is_admitted(pubsub_policy, &verified, &delivery.source).await {
-        return;
-    }
-    let event = verified.as_event().clone();
-    observe_policy_event(pubsub_policy, &event).await;
-    ingest_into_fips_discovery(endpoint, &event).await;
-    let inserted = events.lock().await.insert_memory(event.clone());
-    if inserted {
-        tracing::debug!(event_id = %event.id, "delivered new standard FIPS pubsub event");
-        if let Some(relay) = relay
-            && let Err(error) = relay.publish(verified, delivery.source).await
-        {
-            tracing::debug!(%error, event_id = %event.id, "configured Nostr pubsub relay publication deferred");
-        }
-    }
-}
-
-async fn process_relay_delivery(
-    endpoint: &FipsEndpoint,
-    fips_pubsub: &FipsPubsubClient,
-    events: &Arc<Mutex<ControlEventStore>>,
-    pubsub_policy: &Arc<Mutex<FipsPubsubPolicy>>,
-    #[cfg(feature = "updater")] update_events: &UpdateEventCache,
-    delivery: QueryEvent,
-) {
-    let verified = delivery.event;
-    if !is_control_event(
-        verified.as_event(),
-        #[cfg(feature = "updater")]
-        update_events,
-    ) || !verified_event_is_admitted(pubsub_policy, &verified, &delivery.source).await
-    {
-        return;
-    }
-    let event = verified.as_event().clone();
-    observe_policy_event(pubsub_policy, &event).await;
-    ingest_into_fips_discovery(endpoint, &event).await;
-    let inserted = events.lock().await.insert_memory(event.clone());
-    if !inserted {
-        return;
-    }
-    if let Err(error) = fips_pubsub.publish(verified, delivery.source).await {
-        tracing::debug!(%error, event_id = %event.id, "decentralized Nostr pubsub publication deferred");
-    }
-}
-
-async fn observe_policy_event(policy: &Arc<Mutex<FipsPubsubPolicy>>, event: &Event) {
-    if let Err(error) = policy.lock().await.observe_event(event) {
-        tracing::warn!(%error, event_id = %event.id, "failed to observe pubsub policy event");
-    }
-}
-
-async fn ingest_into_fips_discovery(endpoint: &FipsEndpoint, event: &Event) {
-    match endpoint.ingest_nostr_discovery_event(event.clone()).await {
-        Ok(true) => {}
-        Ok(false) => {
-            tracing::debug!(event_id = %event.id, "FIPS ignored non-discovery control event");
-        }
-        Err(error) => {
-            tracing::debug!(%error, event_id = %event.id, "failed to ingest pubsub event into FIPS discovery");
-        }
-    }
-}
-
-fn should_create_fips_subscription(subscription_exists: bool, connected_peer_count: usize) -> bool {
-    !subscription_exists && connected_peer_count > 0
-}
+include!("control_pubsub_runtime/delivery.rs");
 
 include!("control_pubsub_runtime/subscriptions.rs");
 
+#[cfg(test)]
 fn bounded_fips_replay(events: Vec<Event>, peer_ratings: &Filter) -> Vec<Event> {
     let mut events = scoped_fips_replay(events, peer_ratings);
     let drop_count = events.len().saturating_sub(FIPS_REPLAY_LIMIT);
     events.drain(..drop_count);
     events
-}
-
-async fn connected_peers(endpoint: &FipsEndpoint, peer_policy: &dyn MeshPeerPolicy) -> Vec<String> {
-    let peers = endpoint
-        .peers()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|peer| peer.connected)
-        .filter_map(|peer| {
-            peer_policy
-                .select_mesh_peer(&peer.npub)
-                .ok()
-                .flatten()
-                .map(|selected| (selected.id, peer.link_id))
-        })
-        .collect::<Vec<_>>();
-    subscription_peer_ids(peers)
-}
-
-fn subscription_peer_ids(peers: Vec<(String, u64)>) -> Vec<String> {
-    let mut peer_ids = peers
-        .into_iter()
-        .map(|(peer_id, _link_id)| peer_id)
-        .collect::<Vec<_>>();
-    peer_ids.sort();
-    peer_ids.dedup();
-    peer_ids
-}
-
-async fn verified_event_is_admitted(
-    policy: &Arc<Mutex<FipsPubsubPolicy>>,
-    event: &VerifiedEvent,
-    source: &EventSource,
-) -> bool {
-    match policy
-        .lock()
-        .await
-        .check_verified_event(event, source)
-        .await
-    {
-        Ok(PolicyDecision::Drop { reason }) => {
-            tracing::debug!(
-                event_id = %event.as_event().id,
-                author = %event.as_event().pubkey,
-                source = %source.id.as_str(),
-                %reason,
-                "dropped control pubsub event by author reputation"
-            );
-            false
-        }
-        Ok(PolicyDecision::Allow { .. } | PolicyDecision::Throttle { .. }) => true,
-        Err(error) => {
-            tracing::debug!(
-                %error,
-                event_id = %event.as_event().id,
-                source = %source.id.as_str(),
-                "ignored control pubsub event rejected by shared policy"
-            );
-            false
-        }
-    }
-}
-
-async fn relay_notification(relay: &mut Option<RelayProvider>) -> Option<QueryEvent> {
-    let Some(relay) = relay.as_mut() else {
-        return std::future::pending().await;
-    };
-    let delivery = relay.notifications.recv().await?;
-    relay
-        .queued_events
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .remove(&(delivery.event.as_event().id, delivery.source.clone()));
-    Some(delivery)
 }
 
 include!("control_pubsub_runtime/outbox.rs");

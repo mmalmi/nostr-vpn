@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "build": "rm -rf ./javascript && ncc build startos/index.ts -o ./javascript",
+    "test": "node --test scripts/startos-control-panel.test.cjs",
     "check": "tsc --noEmit",
     "prettier": "prettier --write startos"
   },

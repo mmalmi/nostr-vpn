@@ -182,7 +182,7 @@ async fn cached_root_without_live_peers_cannot_claim_current_version_is_latest()
         ..AppConfig::default()
     };
     let (endpoint, client) = update_pubsub(&app).await.expect("offline updater network");
-    let result = secure_selection_with_pubsub(
+    let result = secure_selection_with_pubsub_timeout(
         "9999.0.0",
         ProductUpdateMode::Cli,
         Arc::new(client.fresh_subscriber()),
@@ -192,6 +192,7 @@ async fn cached_root_without_live_peers_cannot_claim_current_version_is_latest()
             path: Some("latest".to_string()),
         },
         Some(&config_path),
+        Duration::from_millis(150),
     )
     .await;
     assert!(

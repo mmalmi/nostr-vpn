@@ -1,10 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Scheme
-   LastUpgradeVersion = "1430"
+   LastUpgradeVersion = "1600"
    version = "1.7">
    <BuildAction
       parallelizeBuildables = "YES"
       buildImplicitDependencies = "YES"
+      buildArchitectures = "Automatic"
       runPostActionsOnFailure = "NO">
       <BuildActionEntries>
          <BuildActionEntry
@@ -116,6 +117,11 @@
          <EnvironmentVariable
             key = "NVPN_XCUITEST_EXIT_DNS_SPEC_BASE64"
             value = "$(NVPN_XCUITEST_EXIT_DNS_SPEC_BASE64)"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH"
+            value = "$(NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH)"
             isEnabled = "YES">
          </EnvironmentVariable>
          <EnvironmentVariable

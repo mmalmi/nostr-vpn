@@ -174,14 +174,30 @@ impl PaidRouteStore {
             return Ok(next.clone());
         }
         ensure_open_buyer_channel(channel, lease)?;
+        let accepted = accepted_channel_terms(channel, PaidRouteChannelRole::Buyer)?;
         let offer_key = paid_route_offer_store_key(&channel.counterparty_npub, &channel.offer_id);
         let offer = &self.resolve_offer(&offer_key, now_unix)?.1.offer;
-        if manual
-            && accepted_channel_terms(channel, PaidRouteChannelRole::Buyer)?.pricing
-                != offer.pricing
+        if manual {
+            if accepted.pricing != offer.pricing {
+                return Err(anyhow!(
+                    "Seller price changed; a new manual purchase is required"
+                ));
+            }
+            if offer.channel.channel_expiry_secs < PAID_ROUTE_MIN_CHANNEL_EXPIRY_SECS
+                || offer.channel.free_probe_units < accepted.channel.free_probe_units
+                || offer.channel.grace_units < accepted.channel.grace_units
+            {
+                return Err(anyhow!(
+                    "Seller terms changed; a new manual purchase is required"
+                ));
+            }
+        } else if offer.pricing.price_msat_per_gb > accepted.pricing.price_msat_per_gb
+            || offer.channel.channel_expiry_secs < PAID_ROUTE_MIN_CHANNEL_EXPIRY_SECS
+            || offer.channel.free_probe_units < accepted.channel.free_probe_units
+            || offer.channel.grace_units < accepted.channel.grace_units
         {
             return Err(anyhow!(
-                "Seller price changed; a new manual purchase is required"
+                "Seller offer terms worsened since open; automatic renewal refused"
             ));
         }
         let balance = self

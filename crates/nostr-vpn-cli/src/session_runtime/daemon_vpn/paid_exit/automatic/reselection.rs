@@ -96,12 +96,7 @@ pub(super) fn stage(
         && still_requested(store, p)
         && p.network == app.effective_network_id()
     {
-        let before = app.fips_peer_endpoint_hints(&p.seller);
-        app.add_fips_peer_endpoint_hints(
-            &p.seller,
-            &store.buyer_session_seller_fips_endpoints(&p.session)?,
-        )?;
-        return Ok(before != app.fips_peer_endpoint_hints(&p.seller));
+        return Ok(false);
     }
     automatic.reselection.take();
     if automatic.funding.is_some() {
@@ -143,8 +138,6 @@ pub(super) fn stage(
     })?;
     let staged = load_paid_route_store(&store_path)?;
     let seller = normalize_nostr_pubkey(&staged.buyer_session_seller_npub(&session)?)?;
-    let endpoints = staged.buyer_session_seller_fips_endpoints(&session)?;
-    app.add_fips_peer_endpoint_hints(&seller, &endpoints)?;
     // Rebuild the incumbent's health/payment state after a daemon restart.
     if automatic.candidate.is_none() {
         let mut active = store.clone();

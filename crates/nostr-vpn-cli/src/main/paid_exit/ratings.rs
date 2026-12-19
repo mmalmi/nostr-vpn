@@ -180,53 +180,12 @@ fn paid_exit_rating_record_from_verified_fact_event(event: &Event) -> Result<ser
     Ok(serde_json::to_value(rating)?)
 }
 
-#[cfg(test)]
-fn paid_exit_fact_optional_scalar(event_value: &serde_json::Value, key: &str) -> Option<String> {
-    paid_exit_fact_values(event_value, key).into_iter().next()
-}
-
-#[cfg(test)]
-fn paid_exit_fact_values(event_value: &serde_json::Value, key: &str) -> Vec<String> {
-    paid_exit_fact_tags(event_value)
-        .into_iter()
-        .filter_map(|tag| {
-            let parts = tag.as_array()?;
-            if parts.first().and_then(|value| value.as_str()) != Some(key) {
-                return None;
-            }
-            parts.get(1).and_then(|value| value.as_str()).map(str::trim)
-        })
-        .filter(|value| !value.is_empty())
-        .map(ToOwned::to_owned)
-        .collect()
-}
-
-#[cfg(test)]
-fn paid_exit_fact_tags(event_value: &serde_json::Value) -> Vec<&serde_json::Value> {
-    event_value
-        .get("tags")
-        .and_then(|tags| tags.as_array())
-        .map(|tags| tags.iter().collect())
-        .unwrap_or_default()
-}
-
 fn paid_exit_rating_matches_scope(rating: &serde_json::Value, expected_scope: &str) -> bool {
     let expected_scope = expected_scope.trim();
     expected_scope.is_empty()
         || rating
             .get("scope")
             .and_then(|value| value.as_str())
-            .is_some_and(|scope| scope.trim() == expected_scope)
-}
-
-#[cfg(test)]
-fn paid_exit_rating_fact_matches_scope(
-    event_value: &serde_json::Value,
-    expected_scope: &str,
-) -> bool {
-    let expected_scope = expected_scope.trim();
-    expected_scope.is_empty()
-        || paid_exit_fact_optional_scalar(event_value, "scope")
             .is_some_and(|scope| scope.trim() == expected_scope)
 }
 
@@ -298,25 +257,6 @@ fn paid_exit_signed_offer_rating_score(
         .offer()
         .ok()
         .and_then(|offer| rating_scores.get(&offer.seller_npub).copied())
-}
-
-#[cfg(test)]
-fn paid_exit_rating_fact_filter(limit: usize, since_unix: Option<u64>, scope: &str) -> Filter {
-    let mut filter = Filter::new().kind(Kind::Custom(RATING_FACT_KIND as u16));
-    if limit > 0 {
-        filter = filter.limit(limit);
-    }
-    if let Some(since_unix) = since_unix {
-        filter = filter.since(Timestamp::from(since_unix));
-    }
-    let scope = scope.trim();
-    if !scope.is_empty() {
-        filter = filter.custom_tag(
-            SingleLetterTag::lowercase(Alphabet::I),
-            scope.to_lowercase(),
-        );
-    }
-    filter
 }
 
 fn paid_exit_offer_results_json(

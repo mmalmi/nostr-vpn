@@ -43,9 +43,25 @@ fn stop_and_delete_windows_native_wireguard_service(service_name: &str) -> Resul
 }
 
 #[cfg(target_os = "windows")]
+fn windows_native_identifier_is_safe(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+}
+
+#[cfg(target_os = "windows")]
 fn windows_native_wireguard_service_is_owned(
     cleanup: &WindowsNativeWireGuardCleanupState,
 ) -> Result<bool> {
+    if !windows_native_identifier_is_safe(&cleanup.name)
+        || !windows_native_identifier_is_safe(&cleanup.owner_token)
+    {
+        return Err(anyhow!(
+            "refusing native WireGuard service ownership check with invalid tunnel identifier"
+        ));
+    }
     let service_name = format!("WireGuardTunnel${}", cleanup.name);
     let escaped_service_name = service_name.replace('\'', "''");
     let service_filter =

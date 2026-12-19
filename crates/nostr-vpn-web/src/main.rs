@@ -213,7 +213,13 @@ async fn enforce_web_request_boundary(
         Ok(origin) if origins.next().is_none() => origin,
         _ => return (StatusCode::FORBIDDEN, "invalid origin rejected").into_response(),
     };
-    if !web_origin_allowed(origin, host) {
+    let require_https_origin = request
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .is_some_and(|proto| proto.trim().eq_ignore_ascii_case("https"));
+    if !web_origin_allowed_for_scheme(origin, host, require_https_origin) {
         return (StatusCode::FORBIDDEN, "cross-origin request rejected").into_response();
     }
 
@@ -250,17 +256,30 @@ fn web_host_allowed(host: Option<&str>, behind_trusted_proxy: bool) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
+#[cfg(test)]
 fn web_origin_allowed(origin: Option<&str>, host: Option<&str>) -> bool {
+    web_origin_allowed_for_scheme(origin, host, false)
+}
+
+fn web_origin_allowed_for_scheme(
+    origin: Option<&str>,
+    host: Option<&str>,
+    require_https: bool,
+) -> bool {
     let Some(origin) = origin.map(str::trim) else {
         return true;
     };
     let Some(host) = host.map(str::trim).filter(|host| !host.is_empty()) else {
         return false;
     };
-    let Some(authority) = origin
-        .strip_prefix("https://")
-        .or_else(|| origin.strip_prefix("http://"))
-    else {
+    let authority = if require_https {
+        origin.strip_prefix("https://")
+    } else {
+        origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))
+    };
+    let Some(authority) = authority else {
         return false;
     };
     !authority.contains('/') && authority.eq_ignore_ascii_case(host)
@@ -801,6 +820,16 @@ mod tests {
             Some("vpn.example")
         ));
         assert!(!web_origin_allowed(Some("null"), Some("vpn.example")));
+        assert!(web_origin_allowed_for_scheme(
+            Some("https://vpn.example"),
+            Some("vpn.example"),
+            true
+        ));
+        assert!(!web_origin_allowed_for_scheme(
+            Some("http://vpn.example"),
+            Some("vpn.example"),
+            true
+        ));
     }
 
     #[test]

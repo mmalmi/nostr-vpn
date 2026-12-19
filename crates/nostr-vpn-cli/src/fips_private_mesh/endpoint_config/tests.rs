@@ -34,6 +34,7 @@ mod endpoint_config_tests {
             advertise_public_endpoint: false,
             nostr_discovery_enabled,
             advertise_on_nostr: true,
+            nostr_relays: vec!["wss://relay.example.org".to_string()],
             webrtc_enabled,
             stun_servers: vec!["stun:stun.example.org:3478".to_string()],
             websocket: WebSocketConfig {
@@ -99,34 +100,37 @@ mod endpoint_config_tests {
 
         assert_eq!(
             config.node.limits.max_connections,
-            FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
         );
         assert_eq!(
             config.node.limits.max_peers,
-            FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
         );
         assert_eq!(
             config.node.limits.max_links,
-            FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
+        );
+        assert_eq!(
+            config.node.limits.max_sessions,
+            FIPS_PUBLIC_SEED_MAX_PEERS,
         );
         assert_eq!(
             config.node.discovery.nostr.open_discovery_max_pending,
-            480,
+            FIPS_WEBSOCKET_LISTENER_OPEN_DISCOVERY_MAX_PENDING,
         );
         assert!(
             config.node.discovery.nostr.open_discovery_max_pending
-                < FIPS_PUBLIC_WEBSOCKET_MAX_INBOUND_CONNECTIONS,
-            "public unaffiliated admission must remain bounded below socket capacity",
+                < config.node.limits.max_peers,
+            "public unaffiliated admission must remain bounded below node peer capacity",
         );
-        assert_eq!(
-            FIPS_PUBLIC_WEBSOCKET_MAX_INBOUND_CONNECTIONS
-                - config.node.discovery.nostr.open_discovery_max_pending,
-            32,
+        assert!(
+            config.node.limits.max_peers >= FIPS_PUBLIC_WEBSOCKET_MAX_CONNECTIONS,
+            "public seed node capacity must cover WebSocket socket capacity plus UDP peers",
         );
         assert_eq!(
             config.node.limits.max_peers
                 - config.node.discovery.nostr.open_discovery_max_pending,
-            160,
+            512,
         );
     }
 
@@ -393,7 +397,14 @@ mod endpoint_config_tests {
             FIPS_NOSTR_OPEN_DISCOVERY_MAX_PENDING,
         );
 
+        config
+            .validate()
+            .expect("in-FIPS WebRTC config without Nostr discovery should validate");
         assert!(!config.node.discovery.nostr.enabled);
+        assert_eq!(
+            config.node.discovery.nostr.stun_servers,
+            Vec::<String>::new()
+        );
         let TransportInstances::Single(webrtc) = &config.transports.webrtc else {
             panic!("expected one WebRTC transport");
         };
@@ -404,7 +415,67 @@ mod endpoint_config_tests {
             Some(true),
             "authenticated in-FIPS offers must not depend on relay discovery"
         );
+        assert_eq!(webrtc.stun_servers, Some(Vec::new()));
         assert!(!config.transports.websocket.is_empty());
+    }
+
+    #[test]
+    fn endpoint_config_gates_nostr_advert_and_stun_when_relays_empty() {
+        let peer = test_peer();
+        let endpoint_peers = fips_endpoint_peers_from_mesh(&[peer], Vec::new(), Vec::new());
+        let mut transport = test_transport(true, true);
+        transport.nostr_relays.clear();
+        let config = fips_endpoint_config_with_open_discovery_limit(
+            &endpoint_peers,
+            Some(&transport),
+            resolve_private_mesh_mtu(None, None, None),
+            NostrDiscoveryPolicy::Open,
+            FIPS_NOSTR_OPEN_DISCOVERY_MAX_PENDING,
+        );
+
+        config
+            .validate()
+            .expect("relay-free desktop FIPS config should validate");
+        assert!(config.node.discovery.nostr.enabled);
+        assert!(!config.node.discovery.nostr.advertise);
+        assert!(
+            config.node.discovery.nostr.stun_servers.is_empty(),
+            "0-relay mode must not leak external STUN servers"
+        );
+        assert!(
+            udp_carriers(&config)
+                .values()
+                .all(|udp| !udp.advertise_on_nostr())
+        );
+        let TransportInstances::Single(webrtc) = &config.transports.webrtc else {
+            panic!("expected one WebRTC transport");
+        };
+        assert_eq!(webrtc.advertise_on_nostr, Some(false));
+        assert_eq!(webrtc.auto_connect, Some(false));
+        assert_eq!(webrtc.accept_connections, Some(true));
+        assert_eq!(webrtc.stun_servers, Some(Vec::new()));
+    }
+
+    #[test]
+    fn outbound_only_endpoint_config_clears_default_external_stun_servers() {
+        let peer = test_peer();
+        let endpoint_peers = fips_endpoint_peers_from_mesh(&[peer], Vec::new(), Vec::new());
+        let config = fips_endpoint_config_with_open_discovery_limit(
+            &endpoint_peers,
+            None,
+            resolve_private_mesh_mtu(None, None, None),
+            NostrDiscoveryPolicy::Open,
+            FIPS_NOSTR_OPEN_DISCOVERY_MAX_PENDING,
+        );
+
+        config
+            .validate()
+            .expect("outbound-only endpoint config should validate");
+        assert!(!config.node.discovery.nostr.advertise);
+        assert_eq!(
+            config.node.discovery.nostr.stun_servers,
+            Vec::<String>::new()
+        );
     }
 
     #[test]

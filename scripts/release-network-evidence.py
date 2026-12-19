@@ -1188,6 +1188,49 @@ def desktop_dns_matrix(path: pathlib.Path) -> dict[str, Any]:
     return cases
 
 
+def prove_unchanged_linux_inputs(
+    receipt_sha: Any,
+    receipt_tree: Any,
+    app_sha: str,
+    app_tree: str,
+) -> bool:
+    if not (
+        isinstance(receipt_sha, str)
+        and isinstance(receipt_tree, str)
+        and re.fullmatch(r"[0-9a-f]{40}", receipt_sha)
+        and re.fullmatch(r"[0-9a-f]{40}", receipt_tree)
+    ):
+        return False
+    module = pathlib.Path(__file__).with_name("release-component-source.mjs").resolve()
+    repo_root = module.parent.parent
+    if not module.is_file() or not (repo_root / ".git").exists():
+        return False
+    program = """
+import { pathToFileURL } from 'node:url';
+const [modulePath, root, receiptCommit, receiptTree, candidateCommit, candidateTree] = process.argv.slice(1);
+const { proveUnchangedPlatformInputs } = await import(pathToFileURL(modulePath));
+proveUnchangedPlatformInputs({ candidateRoot: root, platform: 'linux', receiptCommit, receiptTree, candidateCommit, candidateTree });
+"""
+    result = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            program,
+            str(module),
+            str(repo_root),
+            receipt_sha,
+            receipt_tree,
+            app_sha,
+            app_tree,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return result.returncode == 0
+
+
 def validate_desktop_dns_ui_receipts(
     root: pathlib.Path,
     platform: str,
@@ -1236,72 +1279,82 @@ def validate_desktop_dns_ui_receipts(
         for receipt in receipts.values()
     }
     if receipt_sources != {permitted_source}:
-        require(
-            platform == "macos" and len(receipt_sources) == 1,
-            f"{platform} desktop DNS UI receipts are not source-bound",
-        )
-        receipt_source = next(iter(receipt_sources))
-        artifact_path = root.parent / "app-artifact.json"
-        driver_path = root.parent / "driver-receipt.json"
-        require(
-            artifact_path.is_file()
-            and not artifact_path.is_symlink()
-            and driver_path.is_file()
-            and not driver_path.is_symlink(),
-            "macos reused DNS UI artifact provenance is missing",
-        )
-        artifact = load_json(artifact_path)
-        driver = load_json(driver_path)
-        proof = artifact.get("componentInputProof")
-        artifact_receipt_hash = sha256(artifact_path)
-        expected_proof_keys = {
-            "policy",
-            "platform",
-            "receipt_app_git_sha",
-            "receipt_app_git_tree",
-            "candidate_app_git_sha",
-            "candidate_app_git_tree",
-            "changed_paths_sha256",
-        }
-        require(
-            artifact.get("receiptSchema") == 1
-            and artifact.get("appGitSha") == receipt_source[0]
-            and artifact.get("appGitTree") == receipt_source[1]
-            and isinstance(proof, dict)
-            and set(proof) == expected_proof_keys
-            and proof.get("policy") == "unchanged-platform-product-inputs-v1"
-            and proof.get("platform") == "macos"
-            and proof.get("receipt_app_git_sha") == receipt_source[0]
-            and proof.get("receipt_app_git_tree") == receipt_source[1]
-            and proof.get("candidate_app_git_sha") == app_sha
-            and proof.get("candidate_app_git_tree") == app_tree
-            and re.fullmatch(
-                r"[0-9a-f]{64}", str(proof.get("changed_paths_sha256", ""))
+        if platform == "linux" and len(receipt_sources) == 1:
+            receipt_source = next(iter(receipt_sources))
+            require(
+                prove_unchanged_linux_inputs(
+                    receipt_source[0], receipt_source[1], app_sha, app_tree
+                ),
+                f"{platform} desktop DNS UI receipts are not source-bound",
             )
-            is not None
-            and re.fullmatch(
-                r"[0-9a-f]{64}",
-                str(artifact.get("componentInputProofSha256", "")),
+            permitted_source = receipt_source
+        else:
+            require(
+                platform == "macos" and len(receipt_sources) == 1,
+                f"{platform} desktop DNS UI receipts are not source-bound",
             )
-            is not None
-            and driver.get("receiptSchema") == 1
-            and driver.get("appGitSha") == receipt_source[0]
-            and driver.get("appGitTree") == receipt_source[1]
-            and driver.get("harnessGitSha") == app_sha
-            and driver.get("harnessGitTree") == app_tree
-            and driver.get("appArtifactReceiptSha256") == artifact_receipt_hash
-            and all(
-                receipt.get("appArtifactReceiptSha256") == artifact_receipt_hash
-                and receipt.get("appExecutableSha256")
-                == artifact.get("appExecutableSha256")
-                and receipt.get("cliExecutableSha256")
-                == artifact.get("cliExecutableSha256")
-                for receipt in receipts.values()
-            ),
-            "macos reused DNS UI artifact provenance is invalid",
-        )
-        permitted_source = receipt_source
-        reused_artifact_receipt_hash = artifact_receipt_hash
+            receipt_source = next(iter(receipt_sources))
+            artifact_path = root.parent / "app-artifact.json"
+            driver_path = root.parent / "driver-receipt.json"
+            require(
+                artifact_path.is_file()
+                and not artifact_path.is_symlink()
+                and driver_path.is_file()
+                and not driver_path.is_symlink(),
+                "macos reused DNS UI artifact provenance is missing",
+            )
+            artifact = load_json(artifact_path)
+            driver = load_json(driver_path)
+            proof = artifact.get("componentInputProof")
+            artifact_receipt_hash = sha256(artifact_path)
+            expected_proof_keys = {
+                "policy",
+                "platform",
+                "receipt_app_git_sha",
+                "receipt_app_git_tree",
+                "candidate_app_git_sha",
+                "candidate_app_git_tree",
+                "changed_paths_sha256",
+            }
+            require(
+                artifact.get("receiptSchema") == 1
+                and artifact.get("appGitSha") == receipt_source[0]
+                and artifact.get("appGitTree") == receipt_source[1]
+                and isinstance(proof, dict)
+                and set(proof) == expected_proof_keys
+                and proof.get("policy") == "unchanged-platform-product-inputs-v1"
+                and proof.get("platform") == "macos"
+                and proof.get("receipt_app_git_sha") == receipt_source[0]
+                and proof.get("receipt_app_git_tree") == receipt_source[1]
+                and proof.get("candidate_app_git_sha") == app_sha
+                and proof.get("candidate_app_git_tree") == app_tree
+                and re.fullmatch(
+                    r"[0-9a-f]{64}", str(proof.get("changed_paths_sha256", ""))
+                )
+                is not None
+                and re.fullmatch(
+                    r"[0-9a-f]{64}",
+                    str(artifact.get("componentInputProofSha256", "")),
+                )
+                is not None
+                and driver.get("receiptSchema") == 1
+                and driver.get("appGitSha") == receipt_source[0]
+                and driver.get("appGitTree") == receipt_source[1]
+                and driver.get("harnessGitSha") == app_sha
+                and driver.get("harnessGitTree") == app_tree
+                and driver.get("appArtifactReceiptSha256") == artifact_receipt_hash
+                and all(
+                    receipt.get("appArtifactReceiptSha256") == artifact_receipt_hash
+                    and receipt.get("appExecutableSha256")
+                    == artifact.get("appExecutableSha256")
+                    and receipt.get("cliExecutableSha256")
+                    == artifact.get("cliExecutableSha256")
+                    for receipt in receipts.values()
+                ),
+                "macos reused DNS UI artifact provenance is invalid",
+            )
+            permitted_source = receipt_source
+            reused_artifact_receipt_hash = artifact_receipt_hash
     for path in receipt_paths:
         receipt = receipts[path]
         case = receipt.get("case")
@@ -1463,6 +1516,15 @@ def build_desktop(args: argparse.Namespace) -> None:
                 and tested_receipt.get("builderHostOs") == "Linux"
                 and tested_receipt.get("builderHostArchitecture") == "x86_64"
             )
+            linux_source_ok = (
+                tested_receipt.get("appGitSha") == app_sha
+                and tested_receipt.get("appGitTree") == app_tree
+            ) or prove_unchanged_linux_inputs(
+                tested_receipt.get("appGitSha"),
+                tested_receipt.get("appGitTree"),
+                app_sha,
+                app_tree,
+            )
             require(
                 tested_receipt.get("schema") == 2
                 and builder_valid
@@ -1481,8 +1543,7 @@ def build_desktop(args: argparse.Namespace) -> None:
                     tested_receipt.get("containerPayloadSha256", ""),
                 )
                 is not None
-                and tested_receipt.get("appGitSha") == app_sha
-                and tested_receipt.get("appGitTree") == app_tree
+                and linux_source_ok
                 and cli.get("sha256") == tested_cli_sha
                 and cli.get("size") == tested_cli_size
                 and tested.get("artifactReceiptSha256")

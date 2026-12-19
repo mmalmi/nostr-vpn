@@ -92,6 +92,7 @@ build_rust_target() {
   fi
 
   env \
+    CARGO_PROFILE_RELEASE_STRIP=none \
     SDKROOT="$sdkroot" \
     IPHONEOS_DEPLOYMENT_TARGET="$MIN_VERSION" \
     CC="$toolchain_bin/clang" \

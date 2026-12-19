@@ -206,14 +206,16 @@ class AndroidSelfUpdateManager(
         if (assetUrl.isNullOrBlank() || stateFlow.value.downloading) return
         checkMutex.withLock {
             stateFlow.update { it.copy(downloading = true, status = "Downloading ${it.version}") }
+            var file: File? = null
             try {
-                val file = downloadApk(assetUrl, stateFlow.value.version)
+                file = downloadApk(assetUrl, stateFlow.value.version)
                 verifyDownloadedApk(file)
                 downloadedApk = file
                 stateFlow.update {
                     it.copy(downloading = false, downloaded = true, status = "Ready to install")
                 }
             } catch (error: Exception) {
+                file?.delete()
                 downloadedApk = null
                 stateFlow.update {
                     it.copy(
@@ -250,13 +252,24 @@ class AndroidSelfUpdateManager(
             downloadDir.listFiles()?.forEach { file ->
                 if (file.extension.equals("apk", ignoreCase = true)) file.delete()
             }
-            val fileName =
+            val rawName =
                 assetUrl
                     .substringAfterLast('/')
                     .substringBefore('?')
                     .takeIf { it.endsWith(".apk", ignoreCase = true) }
                     ?: "nostr-vpn-$version.apk"
-            val destination = File(downloadDir, fileName)
+            val sanitizedBase =
+                rawName
+                    .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    .trimStart('.')
+                    .takeIf { it.isNotEmpty() && !it.contains("..") && it.endsWith(".apk", ignoreCase = true) }
+                    ?: "nostr-vpn-update.apk"
+            val destination = File(downloadDir, sanitizedBase)
+            val canonicalDir = downloadDir.canonicalFile
+            val canonicalDest = destination.canonicalFile
+            if (canonicalDest.parentFile != canonicalDir) {
+                throw IOException("Refusing invalid update download path")
+            }
             if (destination.exists()) destination.delete()
             copyUrlToFile(assetUrl, destination)
             destination
@@ -281,13 +294,21 @@ class AndroidSelfUpdateManager(
 
     private fun readBytes(url: String): ByteArray {
         val uri = URI(url)
-        if (uri.scheme.equals("file", ignoreCase = true)) return File(uri).readBytes()
+        if (uri.scheme.equals("file", ignoreCase = true)) {
+            if (!BuildConfig.DEBUG) {
+                throw IOException("Unsupported update URL scheme")
+            }
+            return File(uri).readBytes()
+        }
         return openConnection(url).use { it.inputStream.readBytes() }
     }
 
     private fun copyUrlToFile(url: String, destination: File) {
         val uri = URI(url)
         if (uri.scheme.equals("file", ignoreCase = true)) {
+            if (!BuildConfig.DEBUG) {
+                throw IOException("Unsupported update URL scheme")
+            }
             File(uri).copyTo(destination, overwrite = true)
             return
         }
@@ -299,21 +320,38 @@ class AndroidSelfUpdateManager(
     }
 
     private fun openConnection(url: String): HttpConnection {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = HTTP_CONNECT_TIMEOUT_MS
-            readTimeout = HTTP_READ_TIMEOUT_MS
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "nostrvpn-android-updater")
-            if (URI(url).host.equals("api.github.com", ignoreCase = true)) {
-                setRequestProperty("Accept", "application/vnd.github+json")
+        var currentUrl = url
+        for (redirect in 0..5) {
+            val uri = URI(currentUrl)
+            if (!uri.scheme.equals("https", ignoreCase = true)) {
+                throw IOException("Update downloads must use https")
             }
-        }
-        if (connection.responseCode !in 200..299) {
+            val connection = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = HTTP_CONNECT_TIMEOUT_MS
+                readTimeout = HTTP_READ_TIMEOUT_MS
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "nostrvpn-android-updater")
+                if (uri.host.equals("api.github.com", ignoreCase = true)) {
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                }
+            }
             val code = connection.responseCode
-            connection.disconnect()
-            throw IOException("Update server returned $code")
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) {
+                    throw IOException("Update server returned redirect without Location")
+                }
+                currentUrl = uri.resolve(location).toString()
+                continue
+            }
+            if (code !in 200..299) {
+                connection.disconnect()
+                throw IOException("Update server returned $code")
+            }
+            return HttpConnection(connection)
         }
-        return HttpConnection(connection)
+        throw IOException("Too many update redirects")
     }
 
     private fun supportsSelfUpdate(): Boolean =
@@ -430,8 +468,18 @@ private fun updatePollIntervalMs(): Long =
         ?.let { it * 1_000L }
         ?: (6 * 60 * 60 * 1_000L)
 
-internal fun resolveAssetUrl(manifestUrl: String, assetPath: String): String =
-    URI(manifestUrl).resolve(assetPath).toString()
+internal fun resolveAssetUrl(manifestUrl: String, assetPath: String): String {
+    val manifestUri = URI(manifestUrl)
+    val resolved = manifestUri.resolve(assetPath)
+    val scheme = resolved.scheme?.lowercase()
+    val allowed =
+        scheme == "https" ||
+            (scheme == "file" && manifestUri.scheme.equals("file", ignoreCase = true) && BuildConfig.DEBUG)
+    if (!allowed) {
+        throw IllegalArgumentException("Update asset URL must use https")
+    }
+    return resolved.toString()
+}
 
 internal fun versionIsNewer(candidate: String, current: String): Boolean {
     if (isDevPlaceholderVersion(current)) return false

@@ -1,4 +1,7 @@
+#[cfg(target_os = "macos")]
+use crate::macos_file_io as fs;
 use std::collections::HashMap;
+#[cfg(not(target_os = "macos"))]
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -130,7 +133,7 @@ pub fn signed_rosters_file_path(config_path: &Path) -> PathBuf {
 }
 
 pub fn load_signed_rosters(path: &Path) -> Result<SignedRosterStore> {
-    let raw = match fs::read_to_string(path) {
+    let raw = match read_signed_rosters_file(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == ErrorKind::NotFound => {
             return Ok(SignedRosterStore::default());
@@ -153,6 +156,36 @@ pub fn load_signed_rosters(path: &Path) -> Result<SignedRosterStore> {
     };
     store.retain_valid();
     Ok(store)
+}
+
+fn read_signed_rosters_file(path: &Path) -> std::io::Result<String> {
+    #[cfg(target_os = "macos")]
+    {
+        fs::read_to_string(path)
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::io::Read as _;
+        use std::os::unix::fs::OpenOptionsExt as _;
+
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)?;
+        if !file.metadata()?.file_type().is_file() {
+            return Err(std::io::Error::new(
+                ErrorKind::InvalidInput,
+                "signed roster store path is not a regular file",
+            ));
+        }
+        let mut raw = String::new();
+        file.read_to_string(&mut raw)?;
+        Ok(raw)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::read_to_string(path)
+    }
 }
 
 pub fn write_signed_rosters(path: &Path, store: &SignedRosterStore) -> Result<()> {

@@ -112,6 +112,7 @@
             advertise_public_endpoint: true,
             nostr_discovery_enabled: false,
             advertise_on_nostr: false,
+            nostr_relays: Vec::new(),
             webrtc_enabled: false,
             stun_servers: Vec::new(),
             websocket: Default::default(),

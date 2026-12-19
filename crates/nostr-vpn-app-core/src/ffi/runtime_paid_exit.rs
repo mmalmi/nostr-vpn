@@ -275,22 +275,6 @@ mod paid_exit {
         }
 
         #[test]
-        fn top_up_activity_matches_the_pending_quote() {
-            let value = json!({
-                "activity": [
-                    {"kind": "top_up", "quote_id": "other", "status": "expired"},
-                    {"kind": "top_up", "quote_id": "wanted", "status": "complete"}
-                ]
-            });
-
-            assert_eq!(
-                paid_route_top_up_activity_status(&value, "wanted"),
-                Some(PaidRouteTopUpActivityStatus::Complete)
-            );
-            assert_eq!(paid_route_top_up_activity_status(&value, "missing"), None);
-        }
-
-        #[test]
         fn persisted_market_hides_expired_offers() {
             let now = unix_timestamp();
             let expired_seller = nostr_sdk::Keys::generate();

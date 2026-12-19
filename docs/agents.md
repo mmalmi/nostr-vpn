@@ -11,17 +11,18 @@ or follow this guide with the `nvpn` CLI. The plugin uses the same CLI.
 
 Use a matching CLI archive from the [releases](https://github.com/mmalmi/nostr-vpn/releases/latest),
 or `cargo install nvpn`. Check `nvpn --version` and `nvpn join-requests --help`.
-The headless approval commands and `join-request --json` are currently available
-in source and have not yet shipped in a release. If your
-release does not expose them yet, approve the link in an admin app, or build the
-current source with `cargo install --locked --path crates/nostr-vpn-cli`.
+If an older CLI lacks `join-requests` or `join-request --json`, use the
+interactive `nvpn join-request` and approve the link in an admin app.
 
 For a Linux host tunnel, the environment needs root or the appropriate network
 permissions, `/dev/net/tun`, and `iproute2`. Containers need `NET_ADMIN` and an
 explicitly supplied TUN device. macOS and Windows require their platform's
 elevated networking/service setup. A hosted agent's terminal does not imply it
 has these privileges. Use an authorized host when its cloud environment cannot
-create a tunnel; a plugin cannot grant those permissions.
+create a tunnel. If you already have an approved profile, the
+[userspace proxy](../README.md#userspace-proxy) gives proxy-aware applications
+TCP access without those privileges. Run it on a trusted host because other
+local processes can use the listener.
 
 This walkthrough creates a private mesh. Paid exits are a separate, experimental
 feature that needs funds and provider selection; they are not needed here.
@@ -97,8 +98,9 @@ paused admin daemon resumes to deliver it. `"delivery": "queued"` means the
 approval is saved, not that the joiner has received it. Start the admin daemon
 if it is stopped and keep both devices connected until receipt.
 
-For requests received through `join-manual`, list the pending devices, then
-explicitly choose one public ID from the list:
+For requests received by the admin daemon, choose a verified device ID from
+the pending list. Shared links can be inspected and approved directly even
+when the list is empty.
 
 ```sh
 nvpn join-requests list --config "$NVPN_CONFIG" --json
@@ -106,10 +108,28 @@ nvpn join-requests approve --config "$NVPN_CONFIG" \
   --device "$JOINING_DEVICE_ID" --json
 ```
 
-`list` shows requests received by the daemon; shared links are inspected directly
-and do not have to appear there. `--device` rejects an ID without a pending
-request. The native app's **Devices → Add Join Request** remains another way to
-review and approve the same link.
+## Join manually with exchanged IDs
+
+Use this alternative when exchanging IDs directly. The admin runs
+`nvpn status --config "$NVPN_CONFIG" --json` and shares the public `device_id`
+and `network_id`. On the joining host, use those two values with the joining
+device's own config.
+
+```sh
+nvpn join-manual --config "$NVPN_CONFIG" --admin-device-id "$ADMIN_DEVICE_ID" \
+  --network-id "$NETWORK_ID" --json
+```
+
+Send the resulting public `device_id` to the admin. A manual join creates no
+pending request, so `join-requests approve --device` will reject that ID.
+On the admin host, verify the ID and the active network before adding it.
+
+```sh
+nvpn add-device --config "$NVPN_CONFIG" --device "$JOINING_DEVICE_ID" --json
+```
+
+Keep both daemons connected. The admin's roster change alone does not confirm
+that the joining device received it.
 
 ## Verify a useful connection
 

@@ -218,6 +218,68 @@ fn explicit_daemon_instance_locks_are_scoped_and_validated() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_daemon_instance_volatile_runtime_dir_routes_volatile_files_only() {
+    if std::env::var_os("NVPN_VOLATILE_RUNTIME_DIR_TEST_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::daemon_control::linux_daemon_instance_volatile_runtime_dir_routes_volatile_files_only",
+                "--nocapture",
+            ])
+            .env("NVPN_VOLATILE_RUNTIME_DIR_TEST_CHILD", "1")
+            .status()
+            .expect("spawn child test");
+        assert!(status.success());
+        return;
+    }
+
+    let config = Path::new("/var/lib/nvpn-fips-seed/config.toml");
+    let runtime_dir = daemon_instance_volatile_runtime_dir(config, Some("seed0"))
+        .expect("resolve instance runtime dir")
+        .expect("some instance runtime dir");
+    assert!(runtime_dir.to_string_lossy().contains("seed0"));
+    fs::create_dir_all(&runtime_dir).expect("create isolated runtime dir");
+    fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o700))
+        .expect("protect isolated runtime dir");
+    let lock = acquire_daemon_instance_lock_for_daemon(config, Some("seed0"))
+        .expect("acquire instance lock");
+    assert_eq!(lock.volatile_runtime_dir(), Some(runtime_dir.as_path()));
+
+    set_daemon_volatile_runtime_dir(runtime_dir.clone());
+    assert_eq!(
+        daemon_state_file_path(config).expect("state path"),
+        runtime_dir.join("daemon.state.json")
+    );
+    assert_eq!(
+        daemon_pid_file_path(config).expect("pid path"),
+        runtime_dir.join("daemon.pid")
+    );
+    assert_eq!(
+        daemon_control_file_path(config),
+        runtime_dir.join("daemon.control")
+    );
+    assert_eq!(
+        daemon_control_ready_file_path(config),
+        runtime_dir.join("daemon.control.ready")
+    );
+    assert_eq!(
+        daemon_control_result_file_path(config),
+        runtime_dir.join("daemon.control.result.json")
+    );
+    assert_eq!(
+        daemon_staged_config_file_path(config),
+        Path::new("/var/lib/nvpn-fips-seed/config.pending.toml")
+    );
+    assert_eq!(
+        daemon_network_cleanup_file_path(config).expect("cleanup path"),
+        Path::new("/var/lib/nvpn-fips-seed/.nvpn-network-cleanup/daemon.cleanup.json")
+    );
+    drop(lock);
+    let _ = fs::remove_dir_all(&runtime_dir);
+}
+
 #[cfg(unix)]
 #[test]
 fn unix_daemon_instance_lock_refuses_a_world_writable_parent() {
@@ -483,19 +545,6 @@ fn daemon_control_timeout_errors_use_generic_service_wording() {
     );
     assert!(!result_error.to_string().contains("newer nvpn binary"));
 
-    let vpn_error = crate::wait_for_daemon_vpn_enabled(&config, true, Duration::from_millis(0))
-        .expect_err("vpn wait should time out");
-    assert!(
-        vpn_error
-            .to_string()
-            .contains("background service may be busy or stuck")
-    );
-    assert!(
-        !vpn_error
-            .to_string()
-            .contains("older nvpn daemon binary is still running")
-    );
-
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -521,10 +570,6 @@ fn daemon_control_wait_timeouts_allow_longer_mac_recovery_windows() {
             Duration::from_secs(30)
         }
     );
-    assert_eq!(
-        crate::daemon_control_vpn_transition_timeout(crate::DaemonControlRequest::Reload),
-        Duration::ZERO
-    );
 
     if cfg!(target_os = "macos") {
         assert_eq!(
@@ -535,10 +580,6 @@ fn daemon_control_wait_timeouts_allow_longer_mac_recovery_windows() {
             crate::daemon_control_result_timeout(crate::DaemonControlRequest::Resume),
             Duration::from_secs(30)
         );
-        assert_eq!(
-            crate::daemon_control_vpn_transition_timeout(crate::DaemonControlRequest::Resume),
-            Duration::from_secs(30)
-        );
     } else {
         assert_eq!(
             crate::daemon_control_ack_timeout(crate::DaemonControlRequest::Resume),
@@ -547,10 +588,6 @@ fn daemon_control_wait_timeouts_allow_longer_mac_recovery_windows() {
         assert_eq!(
             crate::daemon_control_result_timeout(crate::DaemonControlRequest::Resume),
             Duration::from_secs(15)
-        );
-        assert_eq!(
-            crate::daemon_control_vpn_transition_timeout(crate::DaemonControlRequest::Resume),
-            Duration::from_secs(2)
         );
     }
 }

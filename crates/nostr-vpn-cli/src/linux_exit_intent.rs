@@ -25,6 +25,7 @@ struct SavedIntent {
 
 struct Policy {
     path: PathBuf,
+    persisted_file_present: bool,
     saved: SavedIntent,
     routes: Vec<GuardRoute>,
     forwarded: Option<ForwardedExit>,
@@ -58,13 +59,16 @@ impl Policy {
         if let Some(parent) = path.parent().filter(|parent| parent.exists()) {
             crate::set_daemon_cleanup_directory_permissions(parent)?;
         }
-        let saved = read_saved(&path)?.unwrap_or_else(|| SavedIntent {
+        let saved_from_disk = read_saved(&path)?;
+        let persisted_file_present = saved_from_disk.is_some();
+        let saved = saved_from_disk.unwrap_or_else(|| SavedIntent {
             version: 1,
             owner: hex::encode(rand::random::<[u8; 16]>()),
             protection: None,
         });
         Ok(Self {
             path,
+            persisted_file_present,
             saved,
             routes: Vec::new(),
             forwarded: None,
@@ -102,7 +106,10 @@ impl Policy {
     fn reconcile(&mut self, force: bool) -> Result<()> {
         // A Direct-only process can still refresh or stop its mesh interface.
         // Those lifecycle calls must not invoke nft for policy it never owned.
-        if self.saved.protection.is_none() && self.forwarded.is_none() && !self.path.exists() {
+        if self.saved.protection.is_none()
+            && self.forwarded.is_none()
+            && !self.persisted_file_present
+        {
             self.applied = None;
             return Ok(());
         }
@@ -141,7 +148,7 @@ impl Policy {
     fn set_desired(&mut self, protection: Option<bool>) -> Result<()> {
         // A new Direct-only configuration has never owned kernel policy. Do
         // not require firewall tooling or create a cleanup obligation for it.
-        if protection.is_none() && self.forwarded.is_none() && !self.path.exists() {
+        if protection.is_none() && self.forwarded.is_none() && !self.persisted_file_present {
             self.saved.protection = None;
             self.routes.clear();
             self.forwarded = None;
@@ -150,11 +157,12 @@ impl Policy {
         }
         let mut next = self.saved.clone();
         next.protection = protection;
-        if next != self.saved || !self.path.exists() {
+        if next != self.saved || !self.persisted_file_present {
             let parent = self.path.parent().expect("intent has parent");
             std::fs::create_dir_all(parent)?;
             crate::set_daemon_cleanup_directory_permissions(parent)?;
             crate::write_private_runtime_file_durably(&self.path, &serde_json::to_vec(&next)?)?;
+            self.persisted_file_present = true;
             self.saved = next;
             self.applied = None;
         }
@@ -452,6 +460,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("nvpn-no-intent-{}", rand::random::<u64>()));
         let mut policy = Policy {
             path: path.clone(),
+            persisted_file_present: false,
             // A kernel operation would reject this owner before invoking any
             // system command, making this test safe even on a privileged host.
             saved: SavedIntent {

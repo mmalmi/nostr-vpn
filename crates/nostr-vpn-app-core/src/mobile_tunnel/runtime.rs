@@ -34,9 +34,12 @@ impl MobileTunnel {
         };
         mobile_debug_log("MobileTunnel::start building tokio runtime");
         let mut runtime = RuntimeBuilder::new_multi_thread();
-        // Keep iOS async I/O on one worker; FIPS crypto has its own worker pool.
+        // Keep mobile async I/O bounded; FIPS crypto has its own worker pool
+        // and Android TUN uses dedicated native read/write threads.
         #[cfg(target_os = "ios")]
         runtime.worker_threads(1);
+        #[cfg(target_os = "android")]
+        runtime.worker_threads(2);
         let runtime = runtime
             .enable_all()
             .thread_name("nvpn-mobile-fips")
@@ -71,14 +74,14 @@ impl MobileTunnel {
             secure_dns: started.secure_dns,
             #[cfg(any(target_os = "android", target_os = "ios"))]
             outbound_tx: started.outbound_tx,
-            inbound_rx: Some(started.inbound_rx),
+            inbound_rx: Mutex::new(Some(started.inbound_rx)),
             tasks: started.tasks,
             runtime_state_path: started.runtime_state_path,
             wg_upstream: started.wg_upstream,
             #[cfg(target_os = "android")]
-            native_tun: None,
+            native_tun: Mutex::new(None),
             #[cfg(target_os = "ios")]
-            ios_packet_flow: None,
+            ios_packet_flow: Mutex::new(None),
             #[cfg(target_os = "android")]
             wg_upstream_socket_fd: started.wg_upstream_socket_fd,
         })
@@ -182,11 +185,12 @@ impl MobileTunnel {
         )?);
         let tun_counters = Arc::new(MobileTunAtomicCounters::default());
         let (outbound_tx, mut outbound_rx) =
-            tokio_mpsc::channel::<Vec<Vec<u8>>>(MOBILE_TUN_OUTBOUND_BATCH_CHANNEL_CAPACITY);
+            tokio_mpsc::channel::<Vec<FipsEndpointData>>(MOBILE_TUN_OUTBOUND_BATCH_CHANNEL_CAPACITY);
         #[cfg(not(any(test, target_os = "android", target_os = "ios")))]
         let _outbound_tx = outbound_tx;
-        let (inbound_tx, inbound_rx) =
-            tokio_mpsc::channel::<Vec<Vec<u8>>>(MOBILE_TUN_INBOUND_BATCH_CHANNEL_CAPACITY);
+        let (inbound_tx, inbound_rx) = tokio_mpsc::channel::<Vec<MobileInboundPacket>>(
+            MOBILE_TUN_INBOUND_BATCH_CHANNEL_CAPACITY,
+        );
 
         // If the user has WG upstream enabled, stand up the boringtun
         // pump alongside the FIPS endpoint. The WG runtime is fed via
@@ -230,7 +234,7 @@ impl MobileTunnel {
         }
 
         let mut wg_runtime: Option<WgUpstreamRuntime> = None;
-        let mut wg_send_tx: Option<tokio_mpsc::Sender<Vec<Vec<u8>>>> = None;
+        let mut wg_send_tx: Option<tokio_mpsc::Sender<Vec<FipsEndpointData>>> = None;
         #[cfg(target_os = "android")]
         let mut wg_socket_fd: c_int = -1;
         let mut wg_address_ipv4: Option<Ipv4Addr> = None;
@@ -252,13 +256,32 @@ impl MobileTunnel {
             .map(Arc::new);
         if let Some(wg_config) = config.wireguard_exit.as_ref() {
             wg_address_ipv4 = parse_ipv4(&wg_config.address);
-            let (send_tx, send_rx) =
-                tokio_mpsc::channel::<Vec<Vec<u8>>>(MOBILE_TUN_OUTBOUND_BATCH_CHANNEL_CAPACITY);
-            let (recv_tx, mut recv_rx) =
-                tokio_mpsc::channel::<Vec<Vec<u8>>>(MOBILE_TUN_INBOUND_BATCH_CHANNEL_CAPACITY);
-            let runtime = WgUpstreamRuntime::start_with_channels(wg_config, send_rx, recv_tx)
-                .await
-                .context("failed to start mobile WG runtime")?;
+            let (send_tx, send_rx) = tokio_mpsc::channel::<Vec<FipsEndpointData>>(
+                MOBILE_TUN_OUTBOUND_BATCH_CHANNEL_CAPACITY,
+            );
+            let alloc_endpoint = Arc::clone(&endpoint);
+            let wg_addr = wg_address_ipv4;
+            let mesh_addr = mesh_ipv4;
+            let inbound_exit_dns_nat = exit_dns_nat.clone();
+            // Decrypted WG packets are filtered, DNAT'd into a pooled FIPS
+            // buffer, and pushed straight to `inbound_tx`, avoiding an extra
+            // relay task and channel hop on the mobile inbound hot path.
+            let runtime = WgUpstreamRuntime::start_with_packet_channels(
+                wg_config,
+                send_rx,
+                inbound_tx.clone(),
+                move |packet| {
+                    map_mobile_wg_inbound_packet(
+                        &alloc_endpoint,
+                        packet,
+                        wg_addr,
+                        mesh_addr,
+                        inbound_exit_dns_nat.as_deref(),
+                    )
+                },
+            )
+            .await
+            .context("failed to start mobile WG runtime")?;
             #[cfg(target_os = "android")]
             {
                 wg_socket_fd = runtime.udp_socket_fd();
@@ -267,54 +290,6 @@ impl MobileTunnel {
             let handshake = runtime.handshake_observer();
             wg_runtime = Some(runtime);
             wg_send_tx = Some(send_tx);
-            // Forward decrypted WG packets back to the OS as
-            // inbound traffic. DNAT: rewrite the WG-side
-            // destination IP back to the mesh tun address so
-            // the OS routes the reply to the local app stack.
-            let inbound_tx_for_wg = inbound_tx.clone();
-            let wg_addr = wg_address_ipv4;
-            let mesh_addr = mesh_ipv4;
-            let inbound_exit_dns_nat = exit_dns_nat.clone();
-            tasks.push(tokio::spawn(async move {
-                let mut packets = Vec::with_capacity(MOBILE_FIPS_RECV_BATCH);
-                while let Some(batch) = recv_rx.recv().await {
-                    if !push_mobile_wg_inbound_batch(
-                        batch,
-                        &mut packets,
-                        &inbound_tx_for_wg,
-                        wg_addr,
-                        mesh_addr,
-                        inbound_exit_dns_nat.as_deref(),
-                    )
-                    .await
-                    {
-                        return;
-                    }
-                    for _ in 1..MOBILE_TUN_INBOUND_BATCH_CHANNEL_CAPACITY {
-                        let Ok(batch) = recv_rx.try_recv() else {
-                            break;
-                        };
-                        if !push_mobile_wg_inbound_batch(
-                            batch,
-                            &mut packets,
-                            &inbound_tx_for_wg,
-                            wg_addr,
-                            mesh_addr,
-                            inbound_exit_dns_nat.as_deref(),
-                        )
-                        .await
-                        {
-                            return;
-                        }
-                    }
-
-                    if !packets.is_empty()
-                        && !flush_mobile_inbound_packets(&inbound_tx_for_wg, &mut packets).await
-                    {
-                        break;
-                    }
-                }
-            }));
             // Watchdog: log if the handshake doesn't complete
             // promptly, but do not block mobile tunnel startup.
             // Android must receive the native handle first so it can
@@ -354,7 +329,13 @@ impl MobileTunnel {
             let outbound_exit_dns_nat = exit_dns_nat.clone();
             let mut secure_dns_dispatch = secure_dns_dispatch;
             tokio::spawn(async move {
-                while let Some(packets) = outbound_rx.recv().await {
+                while let Some(mut packets) = outbound_rx.recv().await {
+                    while packets.len() < MOBILE_FIPS_SEND_BATCH {
+                        match outbound_rx.try_recv() {
+                            Ok(more) => packets.extend(more),
+                            Err(_) => break,
+                        }
+                    }
                     if !dispatch_mobile_outbound_packets(
                         &endpoint,
                         &mesh,
@@ -434,51 +415,39 @@ impl MobileTunnel {
             }));
         }
 
-        if let Some(status_path) = runtime_state_path.clone() {
+        // Coalesce periodic ping, roster sync, and runtime-state persistence
+        // onto a single maintenance timer so mobile CPUs wake once per cycle
+        // and share one FIPS peer snapshot instead of three unsynchronized loops.
+        {
+            let status_path = runtime_state_path.clone();
             let pubsub = control_pubsub.as_ref().map(|runtime| runtime.client.clone());
             let endpoint = Arc::clone(&endpoint);
             let mesh = Arc::clone(&mesh);
+            let peer_identities = Arc::clone(&peer_identities);
             let presence = Arc::clone(&presence);
-            let status_config = Arc::clone(&config_state);
+            let maintenance_config = Arc::clone(&config_state);
             let status_tun_counters = Arc::clone(&tun_counters);
             let status_secure_dns = secure_dns.clone();
             let status_wireguard_handshake = wg_runtime
                 .as_ref()
                 .map(WgUpstreamRuntime::handshake_observer);
-            tasks.push(tokio::spawn(async move {
-                loop {
-                    if let Err(error) = persist_mobile_runtime_state(
-                        &status_path,
-                        &endpoint,
-                        &mesh,
-                        &presence,
-                        &status_config,
-                        &status_tun_counters,
-                        MobileRuntimeDiagnostics {
-                            pubsub: pubsub.as_ref(),
-                            secure_dns: status_secure_dns.as_ref(),
-                            wireguard_handshake: status_wireguard_handshake.as_ref(),
-                        },
-                    )
-                    .await
-                    {
-                        tracing::warn!(?error, "mobile: failed to persist runtime state");
+            let roster_sync_context =
+                (config_path.is_some() || launch_signed_roster.is_some()).then(|| {
+                    MobileRosterSyncContext {
+                        state_control: state_control_sender.clone(),
+                        mesh: Arc::clone(&mesh),
+                        peer_identities: Arc::clone(&peer_identities),
+                        presence: Arc::clone(&presence),
+                        app_config: Arc::clone(&app_config),
+                        config_path: config_path.clone(),
+                        launch_signed_roster,
                     }
-                    tokio::time::sleep(Duration::from_secs(MOBILE_RUNTIME_STATE_REFRESH_SECS))
-                        .await;
-                }
-            }));
-        }
-
-        {
-            let endpoint = Arc::clone(&endpoint);
-            let mesh = Arc::clone(&mesh);
-            let peer_identities = Arc::clone(&peer_identities);
-            let presence = Arc::clone(&presence);
-            let ping_config = Arc::clone(&config_state);
+                });
             tasks.push(tokio::spawn(async move {
+                let mut roster_sync = MobileRosterSyncState::default();
                 loop {
-                    let (network_id, bootstrap_peers) = ping_config
+                    let mut cached_endpoint_peers = None;
+                    let (network_id, bootstrap_peers) = maintenance_config
                         .read()
                         .map(|config| {
                             let network_id = if config.network_id.trim().is_empty() {
@@ -489,53 +458,45 @@ impl MobileTunnel {
                             (network_id, config.bootstrap_peers.clone())
                         })
                         .unwrap_or_default();
-                    if network_id.trim().is_empty() {
-                        tokio::time::sleep(Duration::from_secs(MOBILE_RUNTIME_STATE_REFRESH_SECS))
-                            .await;
-                        continue;
-                    }
-                    if let Err(error) = mobile_ping_peers(
-                        &endpoint,
-                        &mesh,
-                        &peer_identities,
-                        &presence,
-                        &network_id,
-                        &bootstrap_peers,
-                    )
-                    .await
+                    if !network_id.trim().is_empty()
+                        && let Err(error) = mobile_ping_peers_with_cached_links(
+                            &endpoint,
+                            &mesh,
+                            &peer_identities,
+                            &presence,
+                            &network_id,
+                            &bootstrap_peers,
+                            &mut cached_endpoint_peers,
+                        )
+                        .await
                     {
                         tracing::warn!(?error, "mobile: failed to ping FIPS peers");
                     }
-                    tokio::time::sleep(Duration::from_secs(MOBILE_RUNTIME_STATE_REFRESH_SECS))
-                        .await;
-                }
-            }));
-        }
-
-        if config_path.is_some() || launch_signed_roster.is_some() {
-            let state_control = state_control_sender.clone();
-            let mesh = Arc::clone(&mesh);
-            let peer_identities = Arc::clone(&peer_identities);
-            let presence = Arc::clone(&presence);
-            let app_config = Arc::clone(&app_config);
-            let config_path = config_path.clone();
-            tasks.push(tokio::spawn(async move {
-                let context = MobileRosterSyncContext {
-                    state_control,
-                    mesh,
-                    peer_identities,
-                    presence,
-                    app_config,
-                    config_path,
-                    launch_signed_roster,
-                };
-                let mut roster_sync = MobileRosterSyncState::default();
-                loop {
-                    if let Err(error) =
-                        sync_mobile_signed_roster_with_connected_peers(&context, &mut roster_sync)
-                            .await
+                    if let Some(context) = roster_sync_context.as_ref()
+                        && let Err(error) =
+                            sync_mobile_signed_roster_with_connected_peers(context, &mut roster_sync)
+                                .await
                     {
                         tracing::warn!(?error, "mobile: failed to sync signed roster");
+                    }
+                    if let Some(status_path) = status_path.as_deref()
+                        && let Err(error) = persist_mobile_runtime_state_with_peers(
+                            status_path,
+                            &endpoint,
+                            cached_endpoint_peers,
+                            &mesh,
+                            &presence,
+                            &maintenance_config,
+                            &status_tun_counters,
+                            MobileRuntimeDiagnostics {
+                                pubsub: pubsub.as_ref(),
+                                secure_dns: status_secure_dns.as_ref(),
+                                wireguard_handshake: status_wireguard_handshake.as_ref(),
+                            },
+                        )
+                        .await
+                    {
+                        tracing::warn!(?error, "mobile: failed to persist runtime state");
                     }
                     tokio::time::sleep(Duration::from_secs(MOBILE_RUNTIME_STATE_REFRESH_SECS))
                         .await;
@@ -588,19 +549,11 @@ impl MobileTunnel {
                         received = endpoint.recv_batch_into(&mut messages, MOBILE_FIPS_RECV_BATCH) => {
                             let Some(_) = received else { break; };
                             inbound_packets.clear();
-                            for message in messages.drain(..) {
-                                match handle_mobile_endpoint_message(
-                                    &control,
-                                    &mut inbound_packets,
-                                    message,
-                                ).await {
-                                    Ok(true) => {}
-                                    Ok(false) => break 'recv,
-                                    Err(error) => {
-                                        tracing::warn!(?error, "mobile: failed to handle FIPS datagram");
-                                    }
-                                }
-                            }
+                            handle_mobile_endpoint_message_batch(
+                                &control,
+                                &mut inbound_packets,
+                                messages.drain(..),
+                            ).await;
                             if let Some(exit_dns_nat) = inbound_exit_dns_nat.as_deref() {
                                 for packet in &mut inbound_packets {
                                     exit_dns_nat.rewrite_response(packet);
@@ -654,28 +607,45 @@ impl MobileTunnel {
     }
 
     #[cfg(target_os = "android")]
-    pub(crate) fn attach_tun_fd(&mut self, fd: c_int) -> Result<()> {
+    pub(crate) fn attach_tun_fd(&self, fd: c_int) -> Result<()> {
         if fd < 0 {
             return Err(anyhow!("invalid native tun fd"));
         }
-        if self.native_tun.is_some() {
+        let mut native_tun = self
+            .native_tun
+            .lock()
+            .map_err(|_| anyhow!("mobile native tun lock poisoned"))?;
+        if native_tun.is_some() {
             reject_unattached_mobile_tun_fd(fd);
             return Err(anyhow!("native tun fd already attached"));
         }
-        let Some(inbound_rx) = self.inbound_rx.take() else {
+        let endpoint = match self.endpoint.clone() {
+            Some(endpoint) => endpoint,
+            None => {
+                reject_unattached_mobile_tun_fd(fd);
+                return Err(anyhow!("mobile tunnel stopped"));
+            }
+        };
+        let mut inbound_rx_guard = self
+            .inbound_rx
+            .lock()
+            .map_err(|_| anyhow!("mobile inbound receiver lock poisoned"))?;
+        let Some(inbound_rx) = inbound_rx_guard.take() else {
             reject_unattached_mobile_tun_fd(fd);
             return Err(anyhow!("mobile tunnel inbound packet receiver stopped"));
         };
         let mtu = match self.config.read() {
             Ok(config) => config.mtu,
             Err(_) => {
-                self.inbound_rx = Some(inbound_rx);
+                *inbound_rx_guard = Some(inbound_rx);
                 reject_unattached_mobile_tun_fd(fd);
                 return Err(anyhow!("mobile FIPS config lock poisoned"));
             }
         };
-        self.native_tun = Some(NativeTunRuntime::start(
+        *native_tun = Some(NativeTunRuntime::start(
             fd,
+            self.runtime.handle(),
+            Some(endpoint),
             self.outbound_tx.clone(),
             inbound_rx,
             native_tun_packet_capacity(mtu),
@@ -685,15 +655,21 @@ impl MobileTunnel {
     }
 
     #[cfg(target_os = "ios")]
-    pub(crate) fn attach_packet_flow(&mut self, callbacks: IosPacketFlowCallbacks) -> Result<()> {
-        if self.ios_packet_flow.is_some() {
+    pub(crate) fn attach_packet_flow(&self, callbacks: IosPacketFlowCallbacks) -> Result<()> {
+        let mut ios_packet_flow = self
+            .ios_packet_flow
+            .lock()
+            .map_err(|_| anyhow!("mobile iOS packet flow lock poisoned"))?;
+        if ios_packet_flow.is_some() {
             return Err(anyhow!("iOS packet flow already attached"));
         }
         let inbound_rx = self
             .inbound_rx
+            .lock()
+            .map_err(|_| anyhow!("mobile inbound receiver lock poisoned"))?
             .take()
             .ok_or_else(|| anyhow!("mobile tunnel inbound packet receiver stopped"))?;
-        self.ios_packet_flow = Some(IosPacketFlowRuntime::start(
+        *ios_packet_flow = Some(IosPacketFlowRuntime::start(
             &self.runtime,
             inbound_rx,
             callbacks,
@@ -704,7 +680,17 @@ impl MobileTunnel {
 
     #[cfg(target_os = "ios")]
     pub(crate) fn send_packet_flow_batch(&self, bytes: &[u8], lengths: &[usize]) -> Result<()> {
-        send_ios_packet_flow_batch(&self.outbound_tx, &self.tun_counters, bytes, lengths)
+        let endpoint = self
+            .endpoint
+            .as_deref()
+            .ok_or_else(|| anyhow!("mobile tunnel stopped"))?;
+        send_ios_packet_flow_batch(
+            Some(endpoint),
+            &self.outbound_tx,
+            &self.tun_counters,
+            bytes,
+            lengths,
+        )
     }
 
     pub(crate) fn handle_underlay_network_change(&self) -> Result<MobileNetworkChangeOutcome> {
@@ -763,12 +749,14 @@ impl MobileTunnel {
         Ok(())
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn wg_upstream_excluded_route(&self) -> Option<String> {
         self.wg_upstream
             .as_ref()
             .and_then(|runtime| wg_upstream_excluded_route_for_addr(runtime.upstream()))
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn runtime_state_json(&self) -> Result<String> {
         let tun_counters = self.tun_counters.snapshot();
         let secure_dns_counters = self.secure_dns.as_ref().map(SecureDnsResolver::counters);
@@ -834,10 +822,12 @@ impl MobileTunnel {
         self.pending_join_roster_receipts.has_pending_receipts()
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn take_app_config_toml(&self) -> Result<String> {
         pending_app_config_toml(&self.app_config, &self.config, &self.app_config_dirty)
     }
 
+    #[cfg(any(target_os = "ios", test))]
     pub(crate) fn acknowledge_app_config_toml(&self, expected_toml: &str) -> Result<bool> {
         acknowledge_pending_app_config_toml(
             &self.app_config,

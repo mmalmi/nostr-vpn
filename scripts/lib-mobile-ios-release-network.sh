@@ -38,10 +38,14 @@ ios_release_network_require_unlocked() {
   local device="$1"
   python3 - "$device" <<'PY'
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+preflight_timeout = float(os.environ.get("NVPN_IOS_PREFLIGHT_TIMEOUT_SECS", "8"))
+devicectl_timeout = str(max(1, min(5, int(preflight_timeout))))
 
 # Xcode's devicectl launcher installs pending components before dispatching
 # even read-only queries. A blocked Mac authorization prompt is not evidence
@@ -49,7 +53,7 @@ import tempfile
 try:
     setup = subprocess.run(
         ["xcodebuild", "-checkFirstLaunchStatus"],
-        capture_output=True, timeout=8,
+        capture_output=True, timeout=preflight_timeout,
     )
 except (OSError, subprocess.SubprocessError):
     raise SystemExit("Xcode setup status unavailable on this Mac; no device query or UI automation session started.") from None
@@ -63,9 +67,9 @@ try:
     with tempfile.TemporaryDirectory(prefix="nvpn-ios-lock-") as directory:
         output = Path(directory) / "state.json"
         subprocess.run(
-            ["xcrun", "devicectl", "--timeout", "5", "device", "info",
+            ["xcrun", "devicectl", "--timeout", devicectl_timeout, "device", "info",
              "lockState", "--device", sys.argv[1], "--json-output", str(output)],
-            capture_output=True, timeout=8, check=True,
+            capture_output=True, timeout=preflight_timeout, check=True,
         )
         locked = json.loads(output.read_text()).get("result", {}).get("passcodeRequired")
         if locked is True:

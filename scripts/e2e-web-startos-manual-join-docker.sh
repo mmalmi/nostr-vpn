@@ -298,15 +298,19 @@ grep -Fq "'--paused'," "$ROOT_DIR/startos/main.ts" || {
 mkdir -p "$ARTIFACT_DIR"
 rm -rf "$ARTIFACT_DIR/node-a-admin" "$ARTIFACT_DIR/node-b-admin"
 
-CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
-  cargo build --quiet --manifest-path "$ROOT_DIR/Cargo.toml" \
-    -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
-TARGET_DIR="$(
+if [[ -n "${NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN:-}" && -x "${NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN}" ]]; then
+  FIXTURE="$NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN"
+else
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
-    cargo metadata --manifest-path "$ROOT_DIR/Cargo.toml" --no-deps --format-version 1 \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
-)"
-FIXTURE="$TARGET_DIR/debug/examples/desktop_manual_join_e2e_fixture"
+    cargo build --quiet --manifest-path "$ROOT_DIR/Cargo.toml" \
+      -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
+  TARGET_DIR="$(
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
+      cargo metadata --manifest-path "$ROOT_DIR/Cargo.toml" --no-deps --format-version 1 \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
+  )"
+  FIXTURE="$TARGET_DIR/debug/examples/desktop_manual_join_e2e_fixture"
+fi
 
 export NVPN_WEB_STARTOS_JOIN_NODE_A_DATA="$TMP_ROOT/build-node-a"
 export NVPN_WEB_STARTOS_JOIN_NODE_B_DATA="$TMP_ROOT/build-node-b"

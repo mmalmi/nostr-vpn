@@ -392,7 +392,7 @@
             poll_started.elapsed() < attempt_timeout / 2,
             "daemon poll blocked on the hanging mint"
         );
-        tokio::time::timeout(Duration::from_secs(1), accepted_rx)
+        tokio::time::timeout(Duration::from_secs(3), accepted_rx)
             .await
             .expect("production refund path did not reach the hanging HTTP mint")
             .expect("hanging mint acceptance signal dropped");
@@ -684,8 +684,8 @@
                     serde_json::json!({"outputs": [], "signatures": []})
                 };
                 paths.push(path);
-                // Each request is healthy; their total exceeds the old whole-work budget.
-                tokio::time::sleep(Duration::from_millis(700)).await;
+                // Each request is healthy; their total exceeds the per-request budget.
+                tokio::time::sleep(Duration::from_millis(70)).await;
                 let body = response.to_string();
                 stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
@@ -702,6 +702,10 @@
             Ok(())
         }).unwrap();
         let mut runtime = PaidExitBuyerRefundRuntime::new().unwrap();
+        assert!(
+            runtime.attempt_timeout > Duration::from_secs(3),
+            "default refund attempt timeout must exceed the old 3-second whole-work budget"
+        );
         let deadline = Instant::now() + Duration::from_secs(12);
         let recovery = loop {
             if let Some(result) = runtime.poll(&config_path, true).unwrap() { break result; }

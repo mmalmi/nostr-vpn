@@ -77,6 +77,7 @@ loop {
                     RecentPeerRefresh {
                         recent_peers: &mut recent_peers,
                         recent_peers_path: &recent_peers_path,
+                        state_persister: Some(&state_persister),
                         last_endpoint_peer_signature: &mut last_fips_endpoint_peer_signature,
                         last_refresh_signature: &mut last_recent_peer_refresh_signature,
                         last_cache_persisted_at: &mut last_recent_peer_cache_persisted_at,
@@ -120,8 +121,7 @@ loop {
                     ethernet_underlay: ethernet_underlay.as_ref(),
                     expected_peers,
                     last_endpoint_peer_signature: &mut last_fips_endpoint_peer_signature,
-                    last_stale_participant_restart_at:
-                        &mut last_fips_stale_participant_restart_at,
+                    recovery_cooldowns: &mut fips_recovery_cooldowns,
                     pending_roster_restart_state: &mut fips_pending_roster_restart_state,
                     roster_sync_state: &mut fips_roster_sync_state,
                     pending_roster_recipients: &mut pending_fips_roster_recipients,
@@ -133,7 +133,7 @@ loop {
                     break;
                 }
                 if let Some(runtime) = fips_tunnel_runtime.as_ref() {
-                    drop(start_queued_join_roster_deliveries(runtime, &config_path));
+                    drop(start_queued_join_roster_deliveries_async(runtime, &config_path).await);
                 }
             }
             if !vpn_active {
@@ -154,9 +154,6 @@ loop {
             );
             let now = unix_timestamp();
             let resumed_after_sleep = std::mem::take(&mut intervals.runtime_resume_pending);
-            if resumed_after_sleep {
-                eprintln!("daemon: sleep/wake detected; refreshing FIPS endpoint state");
-            }
             let wireguard_exit_interface =
                 (app.wireguard_exit.enabled && app.wireguard_exit.configured())
                     .then_some(app.wireguard_exit.interface.trim());
@@ -192,16 +189,13 @@ loop {
                 &network_snapshot,
                 sampled_network.snapshot,
             );
-            if network_refresh_attempt.as_ref().is_some_and(|attempt| {
-                attempt.is_superseded_by(
+            network_refresh_attempt = network_refresh_attempt.take().and_then(|attempt| {
+                attempt.pending_after_sample(
                     &latest_snapshot,
                     resumed_after_sleep,
                     wireguard_network_state_drift,
                 )
-            }) {
-                eprintln!("daemon: physical route changed during staged refresh");
-                network_refresh_attempt = None;
-            }
+            });
             let network_changed = latest_snapshot.changed_since(&network_snapshot);
             let platform_network_event = network_event_pending;
             network_event_pending = false;
@@ -351,6 +345,7 @@ loop {
                 own_pubkey: own_pubkey.as_deref(),
                 recent_peers: &mut recent_peers,
                 recent_peers_path: &recent_peers_path,
+                state_persister: Some(&state_persister),
                 last_endpoint_peer_signature: &mut last_fips_endpoint_peer_signature,
                 last_refresh_signature: &mut last_recent_peer_refresh_signature,
                 last_cache_persisted_at: &mut last_recent_peer_cache_persisted_at,

@@ -4,6 +4,9 @@ mod config_bootstrap;
 use nvpn::control_pubsub_runtime;
 mod daemon_runtime;
 mod diagnostics;
+#[cfg(feature = "paid-exit")]
+#[allow(dead_code, clippy::all, clippy::pedantic)]
+mod fips_credit_link;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod fips_host_tunnel;
 mod fips_private_mesh;
@@ -88,8 +91,6 @@ use cashu_service::{
     spilman_client_store_path,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
-#[cfg(all(feature = "paid-exit", test))]
-use nostr_sdk::prelude::{Alphabet, Filter, SingleLetterTag, Timestamp};
 #[cfg(feature = "paid-exit")]
 use nostr_sdk::prelude::{Event, Keys, Kind};
 use nostr_sdk::prelude::{PublicKey, ToBech32};

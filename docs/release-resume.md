@@ -16,9 +16,14 @@
    `node scripts/local-release.mjs --stage-dir <dir>`. Use
    `--reuse-gate-receipts` only after composing a complete artifact-bound receipt
    set, as described below.
-5. Publish with `--publish-staged-draft`, then
-   `scripts/publish-release-refs.mjs`, then `--promote-draft --require-zapstore`.
-   Direct `--publish` and `--final` modes are disabled.
+5. Publish locally with `--publish-staged-draft`, then
+   `scripts/publish-release-refs.mjs` (pushes the exact lightweight tag to
+   canonical `htree://self/nostr-vpn` without requiring GitHub or GitHub
+   Actions), then `--promote-draft --require-zapstore` (publishes Hashtree/Haps,
+   Apple TestFlight/App Store, Umbrel, crates.io, and Zapstore). GitHub is an
+   optional mirror only: pass `--mirror-github` to `publish-release-refs.mjs`
+   and `--promote-draft` if you also want to mirror the tag and release assets
+   to GitHub Releases. Direct `--publish` and `--final` modes are disabled.
 
 App Store availability and metadata must follow [the project requirements](../AGENTS.md).
 

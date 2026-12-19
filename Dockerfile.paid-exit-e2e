@@ -36,8 +36,13 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/app/nostr-vpn/target \
     --mount=type=cache,target=/app/cashu_spilman_channels/target \
-    cargo build --release --features paid-exit -p nvpn \
-    && cargo build --release --manifest-path /app/cashu_spilman_channels/Cargo.toml -p cdk-spilman-test-mint \
+    CARGO_PROFILE_RELEASE_LTO=thin \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=2 \
+    cargo build --release -p nvpn \
+    && CARGO_PROFILE_RELEASE_LTO=thin \
+       CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+       cargo build --release --manifest-path /app/cashu_spilman_channels/Cargo.toml -p cdk-spilman-test-mint \
     && cp target/release/nvpn /tmp/nvpn \
     && cp /app/cashu_spilman_channels/target/release/cdk-spilman-test-mintd /tmp/cdk-spilman-test-mintd
 

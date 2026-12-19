@@ -13,10 +13,12 @@ mod exchange_rate;
 mod ffi;
 pub mod join_approval;
 pub mod join_request_link;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 mod mobile_tunnel;
 pub mod native_state;
 pub mod platform;
 pub mod state;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
 mod wg_upstream_nat;
 
 pub use actions::NativeAppAction;

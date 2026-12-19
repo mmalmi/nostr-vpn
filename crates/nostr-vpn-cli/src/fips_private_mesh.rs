@@ -32,12 +32,10 @@ use nostr_vpn_core::fips_control_tcp::{
 #[cfg(test)]
 use nostr_vpn_core::fips_discovery::FIPS_LAN_DISCOVERY_SCOPE_PREFIX;
 use nostr_vpn_core::fips_discovery::fips_lan_discovery_scope;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use nostr_vpn_core::fips_mesh::RoutedFipsPeer;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-use nostr_vpn_core::fips_mesh::packet_endpoints;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use nostr_vpn_core::fips_mesh::{FipsEndpointAdmissionCache, FipsEndpointSourceAdmitter};
+use nostr_vpn_core::fips_mesh::{
+    FipsEndpointAdmissionCache, FipsEndpointSourceAdmitter, RoutedFipsPeer, packet_endpoints,
+};
 use nostr_vpn_core::fips_mesh::{FipsMeshPeerConfig, FipsMeshRuntime, FipsPaidRouteAdmission};
 use nostr_vpn_core::join_requests::MeshJoinRequest;
 use nostr_vpn_core::magic_dns::build_magic_dns_records;
@@ -90,11 +88,12 @@ const FIPS_NOSTR_EXIT_OPEN_DISCOVERY_MAX_PENDING: usize = 8;
 const FIPS_NOSTR_PAID_EXIT_OPEN_DISCOVERY_MAX_PENDING: usize = 64;
 // Public WebSocket listeners are explicit FIPS bootstrap routers. Keep their
 // unaffiliated authenticated-adjacency budget bounded, but large enough that
-// the established public client population cannot deny all fresh clients.
-// UDP adjacencies share this budget without consuming WebSocket sockets.
-// Keep 32 inbound socket slots and 160 total slots outside open admission for
-// configured peers and in-flight transports.
-const FIPS_WEBSOCKET_LISTENER_OPEN_DISCOVERY_MAX_PENDING: usize = 480;
+// the established public UDP + WebSocket + WebRTC client population cannot
+// deny fresh clients. UDP adjacencies share node peer capacity without
+// consuming WebSocket sockets; keep 512 total peer slots reserved above open
+// discovery for configured peers, seed-to-seed links, and in-flight handshakes.
+const FIPS_PUBLIC_SEED_MAX_PEERS: usize = 2048;
+const FIPS_WEBSOCKET_LISTENER_OPEN_DISCOVERY_MAX_PENDING: usize = 1536;
 // Public bootstrap routers need more physical sockets than an ordinary client
 // listener. Keep spare total slots for their configured upstream seeds, and
 // evict peers that do not answer transport pings before they consume the
@@ -241,6 +240,10 @@ pub(crate) struct FipsPrivateMeshRuntime {
     local_tunnel_ips: HashSet<IpAddr>,
     mesh: ArcSwap<FipsMeshRuntime>,
     mesh_generation: AtomicU64,
+    #[cfg(feature = "paid-exit")]
+    credit: std::sync::OnceLock<Arc<credit::Node>>,
+    #[cfg(feature = "paid-exit")]
+    credit_policy: Mutex<Option<credit::ExitPolicy>>,
     peer_activity: ArcSwap<FipsPeerActivityMap>,
     peer_identities: ArcSwap<FipsPeerIdentityMap>,
     presence: RwLock<HashMap<String, FipsPeerPresence>>,
@@ -248,7 +251,7 @@ pub(crate) struct FipsPrivateMeshRuntime {
     other_link_status: RwLock<HashMap<String, FipsEndpointPeer>>,
     peer_capabilities: RwLock<HashMap<String, PeerCapabilitiesEntry>>,
     #[cfg(feature = "paid-exit")]
-    paid_route_accounting: Mutex<FipsPaidRouteAccounting>,
+    paid_route_accounting: FipsPaidRouteAccountingCell,
     #[cfg(feature = "paid-exit")]
     candidate_probe: arc_swap::ArcSwapOption<exit_probe::ProbeFlow>,
 }
@@ -274,6 +277,11 @@ include!("fips_private_mesh/control_frame.rs");
 include!("fips_private_mesh/endpoint_config.rs");
 include!("fips_private_mesh/tunnel_config.rs");
 include!("fips_private_mesh/mesh_bind.rs");
+#[cfg(feature = "paid-exit")]
+#[path = "fips_private_mesh/credit.rs"]
+pub(crate) mod credit;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+pub(crate) mod userspace;
 include!("fips_private_mesh/macos_bypass_reconcile.rs");
 include!("fips_private_mesh/macos_wg_runtime.rs");
 include!("fips_private_mesh/tunnel_runtime_unix_core.rs");

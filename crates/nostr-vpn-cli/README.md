@@ -14,6 +14,11 @@ cargo install nvpn
 
 Run `nvpn --help` for the current command set.
 
+For TCP access without a system tunnel, run `nvpn userspace --config "$CONFIG"`
+with an approved profile. Point a client at `socks5h://127.0.0.1:1055` or use
+HTTP CONNECT on the same port. Use a trusted host because all local processes
+can connect. The proxy accepts mesh IPv4 routes and profile MagicDNS names.
+
 ## Endpoint recovery under a service manager
 
 If local FIPS endpoint recovery fails after removing the old runtime, the daemon

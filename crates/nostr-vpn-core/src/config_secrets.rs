@@ -1,6 +1,4 @@
-#[cfg(target_os = "macos")]
-use crate::macos_file_io as fs;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(target_os = "ios", target_os = "android"))]
 use std::fs;
 use std::path::Path;
 
@@ -67,8 +65,8 @@ pub(crate) fn delete_config_secrets(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn config_file_needs_secret_migration(path: &Path) -> Result<bool> {
-    let raw =
-        fs::read_to_string(path).with_context(|| format!("failed to read {}", path.display()))?;
+    let raw = crate::config::read_config_file_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?;
     let value: toml::Value = toml::from_str(&raw).context("failed to parse config TOML")?;
 
     if nostr_secret_needs_migration(&value) {

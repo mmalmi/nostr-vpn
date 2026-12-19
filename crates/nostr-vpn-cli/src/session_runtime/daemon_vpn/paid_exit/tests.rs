@@ -205,6 +205,7 @@ fn seller_trial_uses_authenticated_carrier_ip_across_buyer_keys() {
     };
     let mut peer = fips_endpoint::FipsEndpointPeer {
         npub: first.public_key().to_bech32().unwrap(),
+        identity: fips_core::PeerIdentity::from_bytes(&first.public_key().to_bytes()).unwrap(),
         node_addr: fips_core::NodeAddr::from_bytes([7; 16]),
         connected: true,
         transport_addr: Some("203.0.113.9:2122".into()),
@@ -239,6 +240,7 @@ fn seller_trial_uses_authenticated_carrier_ip_across_buyer_keys() {
     .unwrap();
     assert_eq!(result.applied_count, 1);
     peer.npub = second.public_key().to_bech32().unwrap();
+    peer.identity = fips_core::PeerIdentity::from_bytes(&second.public_key().to_bytes()).unwrap();
     let result = apply_paid_exit_session_opens(
         &app,
         &config_path,
@@ -249,6 +251,7 @@ fn seller_trial_uses_authenticated_carrier_ip_across_buyer_keys() {
     assert_eq!(result.applied_count, 1);
     // An authenticated relay connection is not evidence of the buyer's IP.
     peer.npub = third.public_key().to_bech32().unwrap();
+    peer.identity = fips_core::PeerIdentity::from_bytes(&third.public_key().to_bytes()).unwrap();
     peer.transport_type = Some("websocket".into());
     peer.transport_addr = Some("203.0.113.10:443".into());
     let result = apply_paid_exit_session_opens(
@@ -261,6 +264,7 @@ fn seller_trial_uses_authenticated_carrier_ip_across_buyer_keys() {
     assert_eq!(result.error_count, 1);
     peer.transport_type = Some("udp".into());
     peer.npub = first.public_key().to_bech32().unwrap();
+    peer.identity = fips_core::PeerIdentity::from_bytes(&first.public_key().to_bytes()).unwrap();
     let result = apply_paid_exit_session_opens(
         &app,
         &config_path,

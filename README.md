@@ -6,7 +6,7 @@
 
 `nostr-vpn` is a Tailscale-style private mesh VPN with a data plane powered by [our independently evolved FIPS implementation](https://github.com/mmalmi/fips), based on the [original FIPS project](https://github.com/jmcorgan/fips). It also includes an experimental marketplace for byte-metered public exit nodes paid in Bitcoin through Cashu.
 
-Nostr identities and signed rosters control enrollment; peers connect directly when possible and route through FIPS neighbors when direct UDP is unavailable. MagicDNS, subnet routes, exit nodes, and WireGuard upstream egress are built in. The project includes the `nvpn` CLI and daemon plus native apps for macOS, Linux, Windows, Android, and iOS.
+Nostr identities and signed rosters control enrollment. Peers connect directly when possible and route through FIPS neighbors when direct UDP is unavailable. MagicDNS, exit nodes, and WireGuard upstream egress are built in. Devices can advertise subnets, but other members [do not automatically install those routes](https://github.com/mmalmi/nostr-vpn/issues/191). The project includes the `nvpn` CLI and daemon plus native apps for macOS, Linux, Windows, Android, and iOS.
 
 Connect people, servers, and agent hosts without an email, phone number, or VPN
 provider account. See [agent onboarding and headless approval](docs/agents.md)
@@ -78,6 +78,39 @@ On Windows, run `nvpn service install` from an elevated shell and check it with
 
 Linux update checks select packages for your distribution and architecture. Automatic downloads stay in the background and are remembered across app restarts. Choose **Show download** to open the folder and install the package; the app never opens an installer or browser automatically.
 
+On Debian, the package updates `/usr/bin/nvpn`. A separate copy installed by
+`service install` or `install-cli` in `/usr/local/bin` can stay on an older
+version. After an upgrade, compare `/usr/bin/nvpn version` with `nvpn version`.
+For a system service, run `/usr/bin/nvpn service status --config <path>` with
+the service's config path. Check `service_binary` and `service_binary_version`
+for the executable on disk. Restarting loads that copy, even if it is stale.
+
+## Userspace proxy
+
+On Linux, macOS, or Windows, use an approved, user-readable profile to reach
+mesh services without administrator privileges, a TUN device, or changes to
+host routes and DNS. Run the proxy in the foreground on a trusted host.
+Any local process can use the listener without authentication.
+
+```bash
+nvpn userspace --config "$CONFIG" --listen 127.0.0.1:1055
+```
+
+In another terminal, substitute a peer's MagicDNS name or mesh IPv4 address
+and service port. Both protocols use the same loopback port.
+
+```bash
+curl --proxy socks5h://127.0.0.1:1055 http://peer:8080/
+curl --proxy http://127.0.0.1:1055 --proxytunnel http://peer:8080/
+```
+
+Only applications configured to use the proxy send traffic through it.
+`socks5h` passes names to nvpn for lookup in the profile's MagicDNS records.
+Unknown names and destinations without a mesh route fail locally. A configured
+private peer exit can carry other IPv4 destinations. The proxy supports TCP
+CONNECT only. UDP, IPv6, public DNS, paid exits, and WireGuard upstreams are
+unavailable in this mode. Stop with Ctrl+C and restart after profile changes.
+
 ## Containers and headless nodes
 
 Use a Linux CLI archive matching the container architecture. Persist the config
@@ -85,7 +118,7 @@ directory, including its key sidecars, and pass the same `--config` path to ever
 command. The [Umbrel image and Compose files](umbrel) provide an existing packaged
 daemon and web interface; `Dockerfile.e2e` is a source-built test fixture.
 
-- Run with root, `/dev/net/tun`, `NET_ADMIN`, and `iproute2`. Include `nftables`
+- For a system tunnel, run with root, `/dev/net/tun`, `NET_ADMIN`, and `iproute2`. Include `nftables`
   for exit protection and `iptables` for exit forwarding and legacy-rule cleanup.
   Version 4.1.18 also requires `iptables` for plain mesh startup. Current source
   skips the optional legacy sweep with a warning if the tool is missing; cleanup
@@ -132,6 +165,20 @@ Buy or sell VPN bandwidth for Bitcoin. Providers can sell their own internet con
 Automatic mode renews channels before their credit or service time runs out. Manual purchases are one-time by default. Use `nvpn paid-exit buy <offer> --auto-renew` to authorize renewal with the same seller, mint, price per GB, and channel spending limit. Use `nvpn paid-exit stop-renewal` to turn it off, even while disconnected. Providers begin automatic collection at the 12-hour service cutoff. Buyers can reclaim uncollected funds after 24 hours, leaving a 12-hour window for collection retries. Existing funded refund deadlines are preserved.
 
 DNS is encrypted by default, but exits still see destination IPs and unencrypted traffic. Use HTTPS for sensitive data. See [payment and privacy details](docs/protocol.md#paid-exits).
+
+### Private peer credit
+
+Peer credit uses FIPS service port **44748** inside the encrypted mesh. Your existing FIPS peer settings handle connectivity, including configured peers, LAN discovery and optional Nostr-assisted discovery. No extra firewall rule is needed for the credit service. Once you have earned credit, your node can ask the connected peer that owes you for a quote. That peer can forward the request along its own credit relationships. Payout peers can also send private offers directly to their creditors.
+
+A desktop or server node can buy upload bytes from a connected VPN exit using signed credit. Enable an account with `nvpn paid-exit wallet enable-credit --trust <peer>` and restart the tunnel. The optional `--trial-peer-sat` and `--trial-pool-sat` flags allow small automatic trials for unfamiliar peers within a shared exposure limit. Trusted peers still share the account-wide ceiling. Both flags default to disabled.
+
+Select the connected peer as the VPN exit using the usual internet-source settings. The seller must enable paid exit service and have working egress. Open a capped window with `nvpn paid-exit wallet buy-credit-exit <peer> --bytes <bytes> --price-msat-per-gb <price> --max-amount-sat <cap>`. The seller checks its own tariff and both endpoints meter public uploads. A window closes automatically at its cap or expiry while the tunnel is running. To close earlier, use `nvpn paid-exit wallet settle-credit-exit <agreement-id>`. A lost live meter before the final receipt leaves its reservation outstanding.
+
+In the macOS wallet choose **Send → Earned credit**, scan or paste an invoice, review the cost and confirm. In the CLI, `nvpn paid-exit wallet withdraw <invoice> --credit` returns a quote. Confirm its exact JSON object with `--confirm-credit '<quote>'`. Check an uncertain payment using `nvpn paid-exit wallet payment-status <payment-hash>`. A payable path requires sufficient earned credit and a connected peer with a funded Lightning wallet willing to pay. Neighbours exchange requests privately, and the terminal receives the invoice when payment is confirmed.
+
+To receive earnings automatically, open **Wallet → Earned credit → Connect my Lightning node** or run `nvpn paid-exit wallet connect-lightning`. This checks local Core Lightning without moving funds. Choose minimum, maximum, fee limit and interval, then enable automatic cash-out. In the CLI, use `nvpn paid-exit wallet auto-cashout --min-sat <min> --max-sat <max> --max-fee-sat <fee> --interval-secs <seconds>`. To stop, use `stop-auto-cashout`. A fixed `receiving_rpc_socket` in the private policy can select a particular wallet.
+
+To operate a payout or forwarding node, place a private `peer-credit-policy.json` alongside the account with the same owner as the journal, and restart the tunnel. Set `forward_existing_credit` to allow forwarding against existing debts. The optional `lightning` object requires `rpc_socket`, `max_amount_sat`, `max_fee_msat`, `max_lifetime_payout_sat` and `max_lifetime_fees_msat`. The terminal pays Lightning routing fees. Optional `market.forward_fee_sat`, `market.payout_fee_sat` and `market.max_invoice_fee_sat` set the credit fees charged and the maximum total fee accepted for an invoice. The default is zero. It can privately signal availability with `nvpn paid-exit wallet offer-payout <creditor>`. For an invoice issued by your own Core Lightning wallet, configure `receiving_rpc_socket` and pass `--own-wallet` on confirmation and status checks to verify repayment at the receiver. Back up the account journal and its owner file as part of your node's state.
 
 ## Build and Verify
 

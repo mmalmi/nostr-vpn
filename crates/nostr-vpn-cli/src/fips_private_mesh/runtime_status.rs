@@ -163,8 +163,8 @@ impl FipsPrivateMeshRuntime {
                 mesh.participant_for_endpoint_node_addr(peer.node_addr.as_bytes())
             {
                 link_status.insert(participant, peer);
-            } else if let Some(pubkey) = endpoint_peer_status_pubkey(&peer) {
-                other_link_status.insert(pubkey, peer);
+            } else {
+                other_link_status.insert(peer.pubkey_hex(), peer);
             }
         }
         *self
@@ -284,12 +284,34 @@ impl FipsPrivateMeshRuntime {
         Ok(hosts)
     }
 
+    #[cfg(any(test, target_os = "windows"))]
     pub(crate) fn replace_peers(
         &self,
         peers: Vec<FipsMeshPeerConfig>,
         local_allowed_ips: Vec<String>,
         paid_route_admissions: Vec<FipsPaidRouteAdmission>,
     ) -> Result<()> {
+        self.replace_peers_with_policy(
+            peers,
+            local_allowed_ips,
+            paid_route_admissions,
+            #[cfg(feature = "paid-exit")]
+            None,
+        )
+    }
+
+    fn replace_peers_with_policy(
+        &self,
+        peers: Vec<FipsMeshPeerConfig>,
+        local_allowed_ips: Vec<String>,
+        paid_route_admissions: Vec<FipsPaidRouteAdmission>,
+        #[cfg(feature = "paid-exit")] policy: Option<credit::ExitPolicy>,
+    ) -> Result<()> {
+        #[cfg(feature = "paid-exit")]
+        let mut live_policy = self
+            .credit_policy
+            .lock()
+            .map_err(|_| anyhow!("credit policy unavailable"))?;
         let peer_identities = peer_identity_map(&peers);
         let previous_mesh = self.mesh.load_full();
         let mut mesh = FipsMeshRuntime::with_local_routes_and_paid_route_admissions(
@@ -297,10 +319,46 @@ impl FipsPrivateMeshRuntime {
             local_allowed_ips,
             paid_route_admissions,
         );
+        mesh.set_local_host_ips(local_host_interface_ips());
         mesh.inherit_exit_flows(&previous_mesh);
+        #[cfg(feature = "paid-exit")]
+        {
+            if let Some(node) = self.credit.get() {
+                mesh.reconcile_credit_exits(
+                    &node.owner,
+                    policy.is_some(),
+                    policy.as_ref().and_then(|p| p.upstream_peer.as_deref()),
+                    unix_timestamp(),
+                );
+            }
+            *live_policy = policy;
+        }
         let configured = mesh.peer_pubkeys();
         let previous_activity = self.peer_activity.load();
         let peer_activity = peer_activity_map(&configured, Some(&**previous_activity));
+        self.publish_mesh(mesh);
+        self.peer_activity.store(Arc::new(peer_activity));
+        self.peer_identities.store(Arc::new(peer_identities));
+        self.presence
+            .write()
+            .map_err(|_| anyhow!("FIPS mesh presence lock poisoned"))?
+            .retain(|participant, _| configured.iter().any(|value| value == participant));
+        self.link_status
+            .write()
+            .map_err(|_| anyhow!("FIPS mesh link status lock poisoned"))?
+            .retain(|participant, _| configured.iter().any(|value| value == participant));
+        self.other_link_status
+            .write()
+            .map_err(|_| anyhow!("FIPS mesh other link status lock poisoned"))?
+            .clear();
+        self.peer_capabilities
+            .write()
+            .map_err(|_| anyhow!("FIPS mesh peer capabilities lock poisoned"))?
+            .retain(|participant, _| configured.iter().any(|value| value == participant));
+        Ok(())
+    }
+
+    fn publish_mesh(&self, mesh: FipsMeshRuntime) {
         let mesh = Arc::new(mesh);
         let next_generation = loop {
             let generation = self.mesh_generation.load(Ordering::Acquire);
@@ -322,25 +380,6 @@ impl FipsPrivateMeshRuntime {
         self.mesh.store(mesh);
         self.mesh_generation
             .store(next_generation, Ordering::Release);
-        self.peer_activity.store(Arc::new(peer_activity));
-        self.peer_identities.store(Arc::new(peer_identities));
-        self.presence
-            .write()
-            .map_err(|_| anyhow!("FIPS mesh presence lock poisoned"))?
-            .retain(|participant, _| configured.iter().any(|value| value == participant));
-        self.link_status
-            .write()
-            .map_err(|_| anyhow!("FIPS mesh link status lock poisoned"))?
-            .retain(|participant, _| configured.iter().any(|value| value == participant));
-        self.other_link_status
-            .write()
-            .map_err(|_| anyhow!("FIPS mesh other link status lock poisoned"))?
-            .clear();
-        self.peer_capabilities
-            .write()
-            .map_err(|_| anyhow!("FIPS mesh peer capabilities lock poisoned"))?
-            .retain(|participant, _| configured.iter().any(|value| value == participant));
-        Ok(())
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -411,30 +450,61 @@ impl FipsPrivateMeshRuntime {
         participant: &str,
         capabilities: &PeerCapabilities,
         now: u64,
-    ) -> Result<bool> {
+    ) -> Result<(bool, bool)> {
         let normalized = normalize_nostr_pubkey(participant)?;
         let mut caps = self
             .peer_capabilities
             .write()
             .map_err(|_| anyhow!("FIPS mesh peer capabilities lock poisoned"))?;
-        match caps.get(&normalized) {
+        let endpoint_hints_changed = match caps.get(&normalized) {
             Some(existing) if existing.capabilities.signed_at > capabilities.signed_at => {
-                return Ok(false);
+                return Ok((false, false));
             }
-            _ => {}
-        }
+            Some(existing) => {
+                let incoming_hints =
+                    &capabilities.endpoint_hints[..capabilities.endpoint_hints.len().min(16)];
+                existing.capabilities.endpoint_hints.as_slice() != incoming_hints
+            }
+            None => !capabilities.endpoint_hints.is_empty(),
+        };
+        let mut bounded = capabilities.clone();
+        bounded.endpoint_hints.truncate(16);
+        bounded.advertised_routes.truncate(64);
+        let direct_link_connected = self
+            .link_status
+            .read()
+            .ok()
+            .and_then(|links| links.get(&normalized).map(|peer| peer.connected))
+            .unwrap_or(false);
+        let endpoint_hints_refresh_needed =
+            !bounded.endpoint_hints.is_empty() && (endpoint_hints_changed || !direct_link_connected);
         let first_received = caps
             .insert(
                 normalized,
                 PeerCapabilitiesEntry {
-                    capabilities: capabilities.clone(),
+                    capabilities: bounded,
                     received_at: now,
                 },
             )
             .is_none();
-        Ok(first_received)
+        Ok((first_received, endpoint_hints_refresh_needed))
     }
 
+}
+
+fn local_host_interface_ips() -> Vec<IpAddr> {
+    let mut ips = Vec::new();
+    for interface in netdev::get_interfaces() {
+        for network in interface.ipv4 {
+            ips.push(IpAddr::V4(network.addr()));
+        }
+        for network in interface.ipv6 {
+            ips.push(IpAddr::V6(network.addr()));
+        }
+    }
+    ips.sort_unstable();
+    ips.dedup();
+    ips
 }
 
 fn prioritize_fips_peer_pings(due: &mut [(String, Option<u64>)]) {

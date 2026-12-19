@@ -10,7 +10,7 @@ pub fn legacy_config_path_from_dirs_config_dir(dirs_config_dir: Option<&Path>) -
 
 /// Both Linux clients use the same identity. An explicit app data directory
 /// still isolates tests and named profiles from the installed service.
-#[cfg(target_os = "linux")]
+#[must_use]
 pub fn linux_user_config_path() -> PathBuf {
     if let Some(dir) = std::env::var_os("NVPN_APP_DATA_DIR").filter(|dir| !dir.is_empty()) {
         return PathBuf::from(dir).join("config.toml");
@@ -32,7 +32,6 @@ pub fn linux_user_config_path() -> PathBuf {
     linux_user_config_for_paths(cli, desktop, &unit)
 }
 
-#[cfg(any(target_os = "linux", test))]
 fn linux_user_config_for_paths(cli: PathBuf, desktop: PathBuf, unit: &str) -> PathBuf {
     // Only adopt a service tied to this user's conventional config locations.
     // A system daemon can belong to a different user or an explicit profile.

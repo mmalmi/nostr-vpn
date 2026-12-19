@@ -35,7 +35,7 @@ pub unsafe extern "C" fn nostr_vpn_mobile_tunnel_packet_flow_start(
         drop(callbacks);
         return false;
     }
-    let tunnel = unsafe { &mut *handle };
+    let tunnel = unsafe { &*handle };
     match tunnel.tunnel.attach_packet_flow(callbacks) {
         Ok(()) => true,
         Err(error) => {

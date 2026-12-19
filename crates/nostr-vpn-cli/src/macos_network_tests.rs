@@ -352,3 +352,48 @@ fn underlay_restore_adds_without_changing_a_foreign_default() {
         vec!["-n", "add", "default", "192.168.64.1"]
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires root in an isolated macOS VM"]
+fn endpoint_bypass_survives_dhcp_renumbering_on_the_same_interface() -> Result<()> {
+    // Destroying a cloned interface also removes the test routes that use it.
+    struct TestEthernet(String);
+    impl TestEthernet {
+        fn create() -> Result<Self> {
+            let name =
+                command_stdout_checked(ProcessCommand::new("ifconfig").args(["feth", "create"]))?;
+            Ok(Self(name.trim().to_owned()))
+        }
+
+        fn configure(&self, args: &[&str]) -> Result<()> {
+            run_checked(ProcessCommand::new("ifconfig").arg(&self.0).args(args))
+        }
+    }
+    impl Drop for TestEthernet {
+        fn drop(&mut self) {
+            let _ = self.configure(&["destroy"]);
+        }
+    }
+
+    let link = TestEthernet::create()?;
+    let peer = TestEthernet::create()?;
+    link.configure(&["peer", &peer.0])?;
+    peer.configure(&["up"])?;
+    link.configure(&["inet", "192.0.2.20", "netmask", "255.255.255.0", "up"])?;
+    let target = "198.51.100.191/32";
+    let gateway = Some("192.0.2.1");
+    let install = || apply_macos_route_spec(target, gateway, Some(&link.0));
+    install()?;
+    let socket = std::net::UdpSocket::bind("0.0.0.0:0")?;
+    let send = || socket.send_to(b"test", "198.51.100.191:12345");
+    assert_eq!(send()?, 4);
+    link.configure(&["inet", "192.0.2.21", "netmask", "255.255.255.0"])?;
+    assert_eq!(
+        send().unwrap_err().raw_os_error(),
+        Some(libc::EADDRNOTAVAIL)
+    );
+    install()?;
+    assert_eq!(send()?, 4);
+    Ok(())
+}

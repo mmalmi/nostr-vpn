@@ -65,6 +65,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return false
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        updateWindowVisibility()
+    }
+
+    private func updateWindowVisibility() {
+        manager?.mainWindowVisible = NSApp.windows.contains {
+            $0.title == "Nostr VPN" && $0.isVisible && $0.occlusionState.contains(.visible)
+        }
+    }
+
     func showMainWindow() {
         startsHidden = false
         manager?.refresh()
@@ -119,6 +129,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             window.delegate = self
             configureMainWindow(window)
         }
+        updateWindowVisibility()
     }
 
     private func configureMainWindow(_ window: NSWindow) {
@@ -172,14 +183,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 
 final class SingleInstanceCoordinator: NSObject {
-    private let notificationName = Notification.Name("fi.siriusbusiness.nvpn.open")
     private var lockFds: [Int32] = []
     var onOpen: (([URL], Bool) -> Void)?
 
     func claimOrNotifyCurrentLaunch() -> Bool {
         var acquiredFds: [Int32] = []
         for lockPath in Self.lockFilePaths() {
-            let fd = open(lockPath, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
+            let fd = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
             guard fd >= 0 else {
                 continue
             }
@@ -190,50 +200,23 @@ final class SingleInstanceCoordinator: NSObject {
 
             close(fd)
             Self.release(fds: acquiredFds)
-            notifyCurrentLaunch()
+            _ = Self.activateRunningCopy(activate: Self.shouldActivateCurrentLaunch)
             return false
         }
 
         if acquiredFds.isEmpty {
             if Self.activateRunningCopy(activate: Self.shouldActivateCurrentLaunch) {
-                notifyCurrentLaunch()
                 return false
             }
         }
 
         lockFds = acquiredFds
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(receiveOpenNotification(_:)),
-            name: notificationName,
-            object: nil
-        )
         return true
     }
 
     func release() {
-        DistributedNotificationCenter.default().removeObserver(self)
         Self.release(fds: lockFds)
         lockFds = []
-    }
-
-    @objc private func receiveOpenNotification(_ notification: Notification) {
-        let urls = (notification.userInfo?["urls"] as? [String] ?? [])
-            .compactMap(URL.init(string:))
-        let activate = notification.userInfo?["activate"] as? Bool ?? true
-        onOpen?(urls, activate)
-    }
-
-    private func notifyCurrentLaunch() {
-        DistributedNotificationCenter.default().postNotificationName(
-            notificationName,
-            object: nil,
-            userInfo: [
-                "urls": Self.startupUrls().map(\.absoluteString),
-                "activate": Self.shouldActivateCurrentLaunch,
-            ],
-            deliverImmediately: true
-        )
     }
 
     private static func lockFilePaths() -> [String] {
@@ -244,15 +227,14 @@ final class SingleInstanceCoordinator: NSObject {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             return [dir.appendingPathComponent("NostrVpnMac.lock").path]
         }
-        var paths = ["/tmp/fi.siriusbusiness.nvpn.gui.\(getuid()).lock"]
         if let dir = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first?
             .appendingPathComponent("nvpn", isDirectory: true) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            paths.append(dir.appendingPathComponent("NostrVpnMac.lock").path)
+            return [dir.appendingPathComponent("NostrVpnMac.lock").path]
         }
-        return paths
+        return []
     }
 
     private static func release(fds: [Int32]) {

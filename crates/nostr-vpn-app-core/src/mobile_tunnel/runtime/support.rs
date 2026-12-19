@@ -147,30 +147,54 @@ fn mobile_lan_discovery_scope(network_id: &str) -> String {
     nostr_vpn_core::fips_discovery::fips_lan_discovery_scope(network_id)
 }
 
-async fn push_mobile_wg_inbound_batch(
-    batch: Vec<Vec<u8>>,
-    packets: &mut Vec<Vec<u8>>,
-    inbound_tx: &tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    wg_addr: Option<Ipv4Addr>,
+fn mobile_wg_inbound_source_allowed(
+    packet: &[u8],
     mesh_addr: Option<Ipv4Addr>,
     exit_dns_nat: Option<&MobileExitDnsNat>,
 ) -> bool {
-    for mut packet in batch {
-        if let Some(exit_dns_nat) = exit_dns_nat {
-            exit_dns_nat.rewrite_response(&mut packet);
-        }
-        if let (Some(wg), Some(mesh)) = (wg_addr, mesh_addr) {
-            rewrite_ipv4_destination(&mut packet, wg, mesh);
-            nostr_vpn_core::packet_checksums::finalize_ipv4_transport_checksum(&mut packet);
-        }
-        packets.push(packet);
-        if packets.len() == MOBILE_FIPS_RECV_BATCH
-            && !flush_mobile_inbound_packets(inbound_tx, packets).await
-        {
-            return false;
-        }
+    if packet.len() < 20 || packet[0] >> 4 != 4 {
+        return false;
+    }
+    let src = Ipv4Addr::new(packet[12], packet[13], packet[14], packet[15]);
+    if ipv4_is_mesh_tunnel_ip(src)
+        || Some(src) == mesh_addr
+        || exit_dns_nat.is_some_and(|nat| src == nat.local_dns_server)
+        || src.is_loopback()
+        || src.is_link_local()
+        || src.is_unspecified()
+        || src.is_multicast()
+        || src.is_broadcast()
+    {
+        return false;
     }
     true
+}
+
+fn map_mobile_wg_inbound_packet(
+    endpoint: &FipsEndpoint,
+    packet: &[u8],
+    wg_addr: Option<Ipv4Addr>,
+    mesh_addr: Option<Ipv4Addr>,
+    exit_dns_nat: Option<&MobileExitDnsNat>,
+) -> Option<MobileInboundPacket> {
+    if !mobile_wg_inbound_source_allowed(packet, mesh_addr, exit_dns_nat) {
+        return None;
+    }
+    let mut buf = endpoint.alloc_send_buffer(packet.len());
+    buf.extend_from_slice(packet);
+    if let (Some(wg), Some(mesh)) = (wg_addr, mesh_addr) {
+        // `rewrite_ipv4_destination` updates IPv4 header and TCP/UDP
+        // checksums incrementally (RFC 1624) without rescanning payload.
+        if !rewrite_ipv4_destination(buf.as_mut_slice(), wg, mesh) {
+            return None;
+        }
+        if let Some(exit_dns_nat) = exit_dns_nat {
+            exit_dns_nat.rewrite_response(buf.as_mut_slice());
+        }
+    } else if let Some(exit_dns_nat) = exit_dns_nat {
+        exit_dns_nat.rewrite_response(buf.as_mut_slice());
+    }
+    Some(MobileInboundPacket::Fips(buf))
 }
 
 struct MobileTunnelStarted {
@@ -191,8 +215,8 @@ struct MobileTunnelStarted {
     tun_counters: Arc<MobileTunAtomicCounters>,
     secure_dns: Option<SecureDnsResolver>,
     #[cfg(any(test, target_os = "android", target_os = "ios"))]
-    outbound_tx: tokio_mpsc::Sender<Vec<Vec<u8>>>,
-    inbound_rx: tokio_mpsc::Receiver<Vec<Vec<u8>>>,
+    outbound_tx: tokio_mpsc::Sender<Vec<FipsEndpointData>>,
+    inbound_rx: tokio_mpsc::Receiver<Vec<MobileInboundPacket>>,
     tasks: Vec<JoinHandle<()>>,
     runtime_state_path: Option<PathBuf>,
     wg_upstream: Option<WgUpstreamRuntime>,
@@ -320,6 +344,7 @@ async fn run_pending_join_roster_receipt_delivery(
     }
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn pending_app_config_toml(
     app_config: &Arc<RwLock<AppConfig>>,
     config: &Arc<RwLock<MobileTunnelConfig>>,
@@ -340,6 +365,7 @@ fn pending_app_config_toml(
     persisted_app_config_toml(&app, &config_path)
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn acknowledge_pending_app_config_toml(
     app_config: &Arc<RwLock<AppConfig>>,
     config: &Arc<RwLock<MobileTunnelConfig>>,
@@ -377,14 +403,22 @@ fn acknowledge_pending_app_config_toml(
 impl Drop for MobileTunnel {
     fn drop(&mut self) {
         #[cfg(target_os = "android")]
-        let mut native_tun = self.native_tun.take();
+        let mut native_tun = self
+            .native_tun
+            .get_mut()
+            .ok()
+            .and_then(Option::take);
         #[cfg(target_os = "android")]
         if let Some(tun) = native_tun.as_mut() {
             tun.stop();
         }
         #[cfg(target_os = "ios")]
-        let packet_flow = self.ios_packet_flow.take();
-        let _ = self.inbound_rx.take();
+        let packet_flow = self
+            .ios_packet_flow
+            .get_mut()
+            .ok()
+            .and_then(Option::take);
+        let _ = self.inbound_rx.get_mut().ok().and_then(Option::take);
         for task in &self.tasks {
             task.abort();
         }
@@ -421,4 +455,92 @@ impl Drop for MobileTunnel {
             tracing::warn!(?error, "mobile: failed to remove runtime state");
         }
     }
+}
+
+fn mobile_current_signed_roster(
+    app_config: &Arc<RwLock<AppConfig>>,
+    config_path: Option<&Path>,
+    launch_signed_roster: Option<&SignedRoster>,
+) -> Result<Option<SignedRoster>> {
+    let app = app_config
+        .read()
+        .map_err(|_| anyhow!("mobile app config lock poisoned"))?;
+    let Some(network) = app.active_network_opt() else {
+        return Ok(None);
+    };
+    let network_id = normalize_runtime_network_id(&network.network_id);
+    let signed_by = normalize_nostr_pubkey(&network.shared_roster_signed_by).unwrap_or_default();
+    if network_id.is_empty() || signed_by.is_empty() || network.shared_roster_updated_at == 0 {
+        return Ok(None);
+    }
+    if let Some(signed_roster) = launch_signed_roster
+        && signed_roster.verify().is_ok()
+        && signed_roster.network_id()? == network_id
+        && signed_roster.signed_at() == network.shared_roster_updated_at
+        && signed_roster.signer_pubkey_hex()? == signed_by
+    {
+        return Ok(Some(signed_roster.clone()));
+    }
+    let Some(config_path) = config_path else {
+        return Ok(None);
+    };
+    let store = nostr_vpn_core::signed_rosters::load_signed_rosters(&signed_rosters_file_path(
+        config_path,
+    ))?;
+    let Some(signed_roster) = store.latest_for(&network_id).cloned() else {
+        return Ok(None);
+    };
+    if signed_roster.signed_at() != network.shared_roster_updated_at {
+        return Ok(None);
+    }
+    if signed_roster.signer_pubkey_hex()? != signed_by {
+        return Ok(None);
+    }
+    Ok(Some(signed_roster))
+}
+
+fn mobile_connected_roster_peers(
+    mesh: &MobileMesh,
+    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
+) -> Result<HashSet<String>> {
+    let now = unix_timestamp();
+    let peers = mobile_mesh_snapshot(mesh)?.peer_pubkeys();
+    let presence = presence
+        .read()
+        .map_err(|_| anyhow!("mobile FIPS presence lock poisoned"))?;
+    Ok(peers
+        .into_iter()
+        .filter(|participant| {
+            presence
+                .get(participant)
+                .and_then(|entry| entry.last_seen_at)
+                .is_some_and(|last_seen_at| {
+                    mobile_timestamp_within_grace(now, last_seen_at, MOBILE_PEER_ONLINE_GRACE_SECS)
+                })
+        })
+        .collect())
+}
+
+fn pending_mobile_join_request_frame(
+    config: &MobileTunnelConfig,
+) -> Result<Option<(String, FipsControlFrame)>> {
+    if config.pending_join_request_recipient.trim().is_empty()
+        || config.pending_join_requested_at == 0
+        || config.network_id.trim().is_empty()
+    {
+        return Ok(None);
+    }
+    let recipient = FipsMeshPeerConfig::from_participant_pubkey(
+        &config.pending_join_request_recipient,
+        Vec::new(),
+    )?;
+    let frame = FipsControlFrame::JoinRequest {
+        requested_at: config.pending_join_requested_at,
+        request: MeshJoinRequest {
+            network_id: normalize_runtime_network_id(&config.network_id),
+            join_secret: config.pending_join_secret.trim().to_string(),
+            requester_node_name: config.node_name.trim().to_string(),
+        },
+    };
+    Ok(Some((recipient.endpoint_npub, frame)))
 }

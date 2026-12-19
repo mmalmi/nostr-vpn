@@ -355,6 +355,7 @@ async fn drain_fips_mesh_events(
                 network_id,
                 capabilities,
                 first_received,
+                endpoint_hints_refresh_needed,
             } => {
                 // An exit's initial advert may have arrived before this peer
                 // installed the roster and been rejected as an unknown sender.
@@ -370,16 +371,18 @@ async fn drain_fips_mesh_events(
                     eprintln!("fips: initial capabilities reply failed: {error}");
                 }
                 // The FIPS receive path records capabilities before queuing
-                // this event. Apply fresh direct endpoint hints promptly so
-                // peers that roam between LAN/NAT paths do not stay on stale
-                // direct-probe state until the generic liveness repair fires.
-                if let Some(participant) = endpoint_hint_refresh_participant(
-                    active_network_id.as_deref(),
-                    &roster_participants,
-                    &sender_pubkey,
-                    &network_id,
-                    &capabilities,
-                ) {
+                // this event. Apply fresh direct endpoint hints promptly when
+                // hints changed or the peer lacks a live direct link; skip
+                // unchanged periodic heartbeats from already-direct peers.
+                if endpoint_hints_refresh_needed
+                    && let Some(participant) = endpoint_hint_refresh_participant(
+                        active_network_id.as_deref(),
+                        &roster_participants,
+                        &sender_pubkey,
+                        &network_id,
+                        &capabilities,
+                    )
+                {
                     drained.endpoint_hint_participants.push(participant);
                 }
             }
@@ -519,6 +522,46 @@ fn fips_tunnel_config_from_app(
             config.local_exit_forwarding_routes = runtime_local_exit_forwarding_routes(app);
         }
         config.paid_route_store_path = paid_route_store_file_path(config_path);
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut loaded_paid_route_store = load_paid_route_store(&config.paid_route_store_path);
+        if let Ok(store) = loaded_paid_route_store.as_ref() {
+            let now_ms = unix_timestamp().saturating_mul(1_000).max(1);
+            let mut active_sessions = Vec::new();
+            if !store.selected_buyer_session_id.is_empty() {
+                active_sessions.push(store.selected_buyer_session_id.as_str());
+            }
+            if !store.automatic_reselect_session_id.is_empty() {
+                active_sessions.push(store.automatic_reselect_session_id.as_str());
+            }
+            for session_id in active_sessions {
+                if let (Ok(seller), Ok(endpoints)) = (
+                    store.buyer_session_seller_npub(session_id),
+                    store.buyer_session_seller_fips_endpoints(session_id),
+                ) {
+                    config.add_ephemeral_peer_endpoints(&seller, &endpoints, now_ms);
+                }
+            }
+            for seller_pubkey in [
+                app.public_paid_exit_node_pubkey_hex(),
+                app.manual_paid_exit_provider_pubkey_hex(),
+                pending_control_recipients.probe_seller.clone(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let mut endpoints = Vec::new();
+                for record in store.offers.values() {
+                    if normalize_nostr_pubkey(&record.offer.seller_npub).ok().as_deref()
+                        == Some(seller_pubkey.as_str())
+                    {
+                        endpoints.extend(record.offer.fips_endpoints.iter().cloned());
+                    }
+                }
+                if !endpoints.is_empty() {
+                    config.add_ephemeral_peer_endpoints(&seller_pubkey, &endpoints, now_ms);
+                }
+            }
+        }
         #[cfg(target_os = "macos")]
         if (ethernet_underlay.is_none() || underlay_interface.is_some())
             && matches!(
@@ -529,8 +572,12 @@ fn fips_tunnel_config_from_app(
             // Payment must remain possible when the purchased route has no
             // credit or its provider cannot reach a mint. Only locally added
             // wallet mints qualify; public offers cannot add bypass routes.
-            let store = load_paid_route_store(&config.paid_route_store_path)?;
-            for mint in &store.wallet.mints {
+            let mints = match loaded_paid_route_store.as_ref() {
+                Ok(store) => store.wallet.mints.clone(),
+                Err(_) => load_paid_route_store(&config.paid_route_store_path)?.wallet.mints,
+            };
+            let mut mint_retry_updated = false;
+            for mint in &mints {
                 let url = reqwest::Url::parse(&mint.url)?;
                 let addresses = match url.socket_addrs(|| None) {
                     Ok(addresses) => addresses,
@@ -544,6 +591,7 @@ fn fips_tunnel_config_from_app(
                             }
                             Ok(())
                         })?;
+                        mint_retry_updated = true;
                         // A mint outage must not prevent applying the user's
                         // configuration or connecting through a different mint.
                         continue;
@@ -556,18 +604,29 @@ fn fips_tunnel_config_from_app(
                         std::net::IpAddr::V6(_) => None,
                     }));
             }
+            if mint_retry_updated {
+                loaded_paid_route_store = load_paid_route_store(&config.paid_route_store_path);
+            }
             config.control_plane_bypass_hosts.sort_unstable();
             config.control_plane_bypass_hosts.dedup();
         }
         if let Some(seller_pubkey) = app.public_paid_exit_node_pubkey_hex() {
-            let store = load_paid_route_store(&config.paid_route_store_path)?;
-            config.require_public_paid_exit_admission(
-                store.buyer_has_seller_admission(&seller_pubkey, unix_timestamp())?,
-            );
+            let admitted = match loaded_paid_route_store.as_ref() {
+                Ok(store) => store.buyer_has_seller_admission(&seller_pubkey, unix_timestamp())?,
+                Err(_) => load_paid_route_store(&config.paid_route_store_path)?
+                    .buyer_has_seller_admission(&seller_pubkey, unix_timestamp())?,
+            };
+            config.require_public_paid_exit_admission(admitted);
         }
         config.paid_route_wallet_data_dir = paid_exit_wallet_data_dir(config_path);
         config.paid_route_payment_relays = paid_exit_relay_urls(app, &[]);
-        config.paid_route_admissions = fips_paid_route_admissions_from_store(app, config_path)?;
+        config.paid_route_admissions = if !app.paid_exit.enabled {
+            Vec::new()
+        } else if let Ok(store) = loaded_paid_route_store.as_ref() {
+            fips_paid_route_admissions_from_loaded_store(app, store)
+        } else {
+            fips_paid_route_admissions_from_store(app, config_path)?
+        };
         config.endpoint_peers =
             crate::fips_private_mesh::fips_endpoint_peers_with_paid_route_admissions(
                 config.endpoint_peers,
@@ -683,7 +742,15 @@ fn fips_paid_route_admissions_from_store(
     }
     let store_path = paid_route_store_file_path(config_path);
     let store = load_paid_route_store(&store_path)?;
-    Ok(store
+    Ok(fips_paid_route_admissions_from_loaded_store(app, &store))
+}
+
+#[cfg(feature = "paid-exit")]
+fn fips_paid_route_admissions_from_loaded_store(
+    app: &AppConfig,
+    store: &nostr_vpn_core::paid_route_store::PaidRouteStore,
+) -> Vec<FipsPaidRouteAdmission> {
+    store
         .seller_admissions(&app.paid_exit, unix_timestamp())
         .into_iter()
         .filter_map(|admission| {
@@ -701,7 +768,7 @@ fn fips_paid_route_admissions_from_store(
                 admission,
             ))
         })
-        .collect())
+        .collect()
 }
 fn enqueue_pending_fips_join_requests(
     runtime: &crate::fips_private_mesh::FipsPrivateTunnelRuntime,
@@ -878,79 +945,4 @@ async fn runtime_signal_ipv4_candidates_async(tunnel_ip: &str) -> Vec<Ipv4Addr> 
             Vec::new()
         }
     }
-}
-fn endpoint_is_gossipable_direct_hint(endpoint: &str, allow_local: bool) -> bool {
-    let trimmed = endpoint.trim();
-    if let Ok(parsed) = trimmed.parse::<SocketAddr>() {
-        if parsed.port() == 0 || endpoint_hint_ip_is_unusable(parsed.ip()) {
-            return false;
-        }
-        return allow_local || !endpoint_is_local_only(&parsed.to_string());
-    }
-
-    let Some((host, port)) = trimmed.rsplit_once(':') else {
-        return false;
-    };
-    let host = host.trim();
-    let Ok(port) = port.trim().parse::<u16>() else {
-        return false;
-    };
-    if host.is_empty() || port == 0 || host.eq_ignore_ascii_case("localhost") {
-        return false;
-    }
-    if host.contains(':') {
-        return false;
-    }
-    if let Ok(ip) = host.parse::<IpAddr>()
-        && endpoint_hint_ip_is_unusable(ip)
-    {
-        return false;
-    }
-    allow_local || !endpoint_is_local_only(trimmed)
-}
-fn endpoint_uses_tunnel_ip(endpoint: &str, tunnel_ip: &str) -> bool {
-    let Ok(tunnel_ip) = strip_cidr(tunnel_ip).parse::<IpAddr>() else {
-        return false;
-    };
-    endpoint_addr_ip(endpoint).is_some_and(|ip| ip == tunnel_ip)
-}
-fn endpoint_addr_ip(endpoint: &str) -> Option<IpAddr> {
-    let trimmed = endpoint.trim();
-    if let Ok(parsed) = trimmed.parse::<SocketAddr>() {
-        return Some(parsed.ip());
-    }
-
-    let (host, _) = trimmed.rsplit_once(':')?;
-    host.trim().parse::<IpAddr>().ok()
-}
-fn endpoint_hint_ip_is_unusable(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_multicast()
-                || ipv4_is_cgnat(ip)
-        }
-        IpAddr::V6(ip) => {
-            ip.is_unspecified()
-                || ip.is_loopback()
-                || ip.is_unicast_link_local()
-                || ip.is_multicast()
-        }
-    }
-}
-fn ipv4_is_lan_endpoint_hint(ip: Ipv4Addr) -> bool {
-    ip.is_private()
-}
-fn ipv4_is_cgnat(ip: Ipv4Addr) -> bool {
-    let octets = ip.octets();
-    octets[0] == 100 && (64..=127).contains(&octets[1])
-}
-fn desired_fips_endpoint_hint_recipients(app: &AppConfig) -> HashSet<String> {
-    let own_pubkey = app.own_nostr_pubkey_hex().ok();
-    app.participant_pubkeys_hex()
-        .into_iter()
-        .filter(|participant| own_pubkey.as_deref() != Some(participant.as_str()))
-        .collect()
 }

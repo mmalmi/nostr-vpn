@@ -554,15 +554,46 @@ fn paid_exit_buy_and_use_select_public_exit_route() {
     assert_eq!(buy.selected_exit_node.as_deref(), Some(seller_hex.as_str()));
     assert!(!buy.daemon_reload_attempted);
     let saved = AppConfig::load(&config_path).expect("load selected config");
-    assert_eq!(saved.exit_node, seller_hex);
-    assert_eq!(saved.internet_source, InternetSource::PaidManual);
-    assert!(saved.connect_to_non_roster_fips_peers);
-    assert!(!saved.fips_nostr_discovery_enabled);
-    assert!(!saved.wireguard_exit.enabled);
-    assert_eq!(
-        saved.fips_peer_endpoint_hints(&offer.seller_npub),
-        vec![seller_endpoint.clone()]
-    );
+    let assert_ephemeral_endpoint = |saved: &AppConfig| {
+        assert_eq!(saved.exit_node, seller_hex);
+        assert_eq!(saved.internet_source, InternetSource::PaidManual);
+        assert!(saved.connect_to_non_roster_fips_peers);
+        assert!(!saved.fips_nostr_discovery_enabled && !saved.wireguard_exit.enabled);
+        assert!(
+            saved
+                .fips_peer_endpoint_hints(&offer.seller_npub)
+                .is_empty()
+        );
+        let buyer_pubkey = saved.own_nostr_pubkey_hex().expect("buyer pubkey");
+        let network_id = saved.effective_network_id();
+        let tunnel = crate::fips_tunnel_config_from_app(crate::FipsTunnelConfigInput {
+            app: saved,
+            config_path: &config_path,
+            network_id: &network_id,
+            iface: "utun-test".to_string(),
+            underlay_interface: None,
+            underlay_interface_mtu: None,
+            own_pubkey: Some(&buyer_pubkey),
+            recent_peers: None,
+            live_peer_endpoints: &[],
+            ethernet_underlay: None,
+        })
+        .expect("manual paid exit tunnel config");
+        let seller_peer = tunnel
+            .endpoint_peers
+            .iter()
+            .find(|peer| peer.npub == offer.seller_npub)
+            .expect("seller endpoint peer");
+        assert!(
+            seller_peer
+                .addresses
+                .iter()
+                .any(|h| h.addr == seller_endpoint)
+                && seller_peer.addresses.iter().all(|h| h.seen_at_ms.is_some()),
+            "manual paid exit must dial the offer endpoint ephemerally"
+        );
+    };
+    assert_ephemeral_endpoint(&saved);
 
     let mut reset = saved;
     reset.exit_node.clear();
@@ -593,15 +624,7 @@ fn paid_exit_buy_and_use_select_public_exit_route() {
     assert_eq!(selected.selected_exit_node, seller_hex);
     assert!(!selected.daemon_reload_attempted);
     let saved = AppConfig::load(&config_path).expect("load used config");
-    assert_eq!(saved.exit_node, seller_hex);
-    assert_eq!(saved.internet_source, InternetSource::PaidManual);
-    assert!(saved.connect_to_non_roster_fips_peers);
-    assert!(!saved.fips_nostr_discovery_enabled);
-    assert!(!saved.wireguard_exit.enabled);
-    assert_eq!(
-        saved.fips_peer_endpoint_hints(&offer.seller_npub),
-        vec![seller_endpoint]
-    );
+    assert_ephemeral_endpoint(&saved);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

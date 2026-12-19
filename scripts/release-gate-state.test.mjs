@@ -50,6 +50,7 @@ function attempt(root, late = 'false') {
   `, '_', library, timing, parallel, root], { encoding: 'utf8' })
 }
 
+test.describe('isolated state lifecycle checks', { concurrency: true }, () => {
 test('a late failure resumes without executing the validated earlier check again', t => {
   const { root } = fixture(t)
   const first = attempt(root)
@@ -67,7 +68,7 @@ test('candidate preflight checks StartOS once and packages Cargo even when sourc
   const { root, git } = fixture(t)
   mkdirSync(join(root, 'scripts'))
   writeFileSync(join(root, 'scripts/sync-versions.mjs'), '')
-  for (const name of ['check-source-file-lines.sh', 'test-release-gate-orchestration.sh']) {
+  for (const name of ['check-source-file-lines.sh']) {
     writeFileSync(join(root, 'scripts', name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
   }
   writeFileSync(join(root, 'scripts/publish.sh'), '#!/bin/sh\nprintf "packaged\\n" >> count\n', { mode: 0o755 })
@@ -84,6 +85,7 @@ test('candidate preflight checks StartOS once and packages Cargo even when sourc
       release_gate_state_init "$2"
       trap 's=$?; node "$RELEASE_GATE_STATE_TOOL" finish "$RELEASE_GATE_STATE_DIR" "$s"; exit "$s"' EXIT
       cd "$2"
+      unset NVPN_RELEASE_GATE_REQUIRE_COMPLETE
       bool_is_true() { [[ "$1" == 1 ]]; }
       npm() { printf 'npm:%s\\n' "$*" >> count; }
       uname() { echo Linux; }
@@ -105,7 +107,7 @@ for (const failedCommand of ['ci', 'run check', 'run build']) {
     const { root } = fixture(t)
     mkdirSync(join(root, 'scripts'))
     writeFileSync(join(root, 'scripts/sync-versions.mjs'), '')
-    for (const name of ['check-source-file-lines.sh', 'test-release-gate-orchestration.sh', 'publish.sh']) {
+    for (const name of ['check-source-file-lines.sh', 'publish.sh']) {
       writeFileSync(join(root, 'scripts', name), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
     }
     const preflight = readFileSync(resolve('scripts/release-gate.sh'), 'utf8')
@@ -113,6 +115,7 @@ for (const failedCommand of ['ci', 'run check', 'run build']) {
     const result = spawnSync('/bin/bash', ['-c', `
       set -euo pipefail
       cd "$1"
+      unset NVPN_RELEASE_GATE_REQUIRE_COMPLETE
       bool_is_true() { [[ "$1" == 1 ]]; }
       npm() { echo "npm:$*"; [[ "$*" != "$failed" ]] || return 73; }
       release_gate_checkpoint_run() { echo expensive-compilation; }
@@ -189,6 +192,7 @@ test('a failed check function cannot continue and manufacture a success checkpoi
   const dir = initialize(root, process.pid)
   assert.equal(checkpoint(dir, 'Source quality', 'begin'), 'run')
   finish(dir, 1)
+})
 })
 
 test('environment and tool version changes invalidate an otherwise successful check', t => {

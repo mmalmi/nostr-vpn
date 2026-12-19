@@ -279,7 +279,19 @@ async fn flush_paid_exit_payment_outbox(
     config_path: &Path,
 ) -> PaidExitPaymentOutboxFlushResult {
     let mut result = PaidExitPaymentOutboxFlushResult::default();
-    for queued in load_paid_exit_payment_outbox(config_path) {
+    let config_path_owned = config_path.to_path_buf();
+    let queued_entries = match tokio::task::spawn_blocking(move || {
+        load_paid_exit_payment_outbox(&config_path_owned)
+    })
+    .await
+    {
+        Ok(entries) => entries,
+        Err(error) => {
+            eprintln!("paid-exit: payment outbox scan task failed: {error}");
+            return result;
+        }
+    };
+    for queued in queued_entries {
         let seller = queued.envelope.seller.clone();
         match runtime.enqueue_paid_route_payment(&seller, queued.id, queued.envelope) {
             Ok(()) => result.queued += 1,

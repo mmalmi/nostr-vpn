@@ -104,18 +104,6 @@ fn paid_exit_offer_retention_policy(
     )
 }
 
-#[cfg(test)]
-fn paid_exit_rating_retention_policy(
-    limit: usize,
-    since_unix: Option<u64>,
-    scope: &str,
-) -> nostr_pubsub::EventRetentionPolicy {
-    nostr_pubsub::EventRetentionPolicy::new(
-        paid_exit_retention_event_limit(limit, PAID_EXIT_RATING_EVENT_LOOKUP_LIMIT),
-        vec![paid_exit_rating_fact_filter(limit, since_unix, scope)],
-    )
-}
-
 fn persist_paid_exit_offer_snapshot(
     store_path: &Path,
     signed: &SignedPaidRouteOffer,

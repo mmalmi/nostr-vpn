@@ -4,6 +4,70 @@ use std::{
     path::Path,
 };
 
+#[allow(dead_code)]
+pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            if meta.file_type().is_dir() {
+                fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn prepare_private_sqlite_file(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        let mut options = OpenOptions::new();
+        options
+            .create(true)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW);
+        let file = options.open(path)?;
+        ensure_regular_nofollow(&file, path)?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn tighten_private_sqlite_sidecars(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let candidate = if suffix.is_empty() {
+                path.to_path_buf()
+            } else {
+                let mut os = path.as_os_str().to_os_string();
+                os.push(suffix);
+                std::path::PathBuf::from(os)
+            };
+            let mut options = OpenOptions::new();
+            options
+                .read(true)
+                .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            if let Ok(file) = options.open(&candidate) {
+                if file.metadata().is_ok_and(|meta| meta.file_type().is_file()) {
+                    let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 pub(crate) fn read_private_regular_to_string(path: &Path) -> io::Result<String> {
     let mut file = open_regular_nofollow(path)?;
     #[cfg(unix)]

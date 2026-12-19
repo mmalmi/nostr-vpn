@@ -94,7 +94,9 @@ extension RootView {
 
     func paidRouteOfferDiscoverySection(_ market: NativePaidRouteMarketState) -> some View {
         let visibleOffers = paidRouteVisibleOffers(market)
-        let openingProvider = manager.pendingPaidExitLink != nil || manager.openingPaidExitLink != nil
+        let openingProvider =
+            (manager.pendingPaidExitLink != nil && manager.pendingPaidExitLinkConfirmed)
+                || manager.openingPaidExitLink != nil
         return surface {
             HStack(spacing: 12) {
                 sectionHeader("Find Internet", systemImage: "cart.fill")

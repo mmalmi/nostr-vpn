@@ -79,6 +79,7 @@ impl Default for UpdateSnapshot {
 }
 
 /// What a shell renders. Shells never compose update wording themselves.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopUpdateView {
@@ -86,6 +87,9 @@ pub struct DesktopUpdateView {
     /// The update banner must stay visible (busy, failed, done).
     pub active: bool,
     pub busy: bool,
+    /// The user can close the banner from the shell.
+    #[serde(default)]
+    pub dismissible: bool,
     pub title: String,
     pub detail: String,
     /// 0.0 to 1.0 while the size is known.
@@ -98,6 +102,9 @@ pub struct DesktopUpdateView {
     pub quit: bool,
     /// The verified download, once there is one.
     pub download_path: String,
+    /// Milliseconds until a transient notice clears on its own, if any.
+    #[serde(default)]
+    pub auto_dismiss_ms: Option<u64>,
 }
 
 pub const ACTION_INSTALL: &str = "install";
@@ -105,6 +112,8 @@ pub const ACTION_RETRY: &str = "retry";
 pub const ACTION_OPEN_INSTALLER: &str = "open_installer";
 pub const ACTION_SHOW_FILE: &str = "show_file";
 pub const ACTION_OPEN_WEBSITE: &str = "open_website";
+pub const ACTION_DISMISS: &str = "dismiss";
+pub const UPDATED_NOTICE_MS: u64 = 20_000;
 
 #[must_use]
 pub fn install_label(platform: DesktopPlatform) -> &'static str {
@@ -173,16 +182,22 @@ pub fn desktop_update_view(
         }
         UpdateStep::Downloaded => {
             view.title = format!("{version} is downloaded. Install it from the file.");
+            view.dismissible = true;
             set_primary(&mut view, ACTION_SHOW_FILE, "Show download");
         }
         UpdateStep::UpToDate => {
             view.title = "Nostr VPN is up to date".to_string();
+            view.dismissible = true;
+            view.auto_dismiss_ms = Some(UPDATED_NOTICE_MS);
         }
         UpdateStep::Updated => {
             view.title = format!("Updated to {version}");
+            view.dismissible = true;
+            view.auto_dismiss_ms = Some(UPDATED_NOTICE_MS);
         }
         UpdateStep::Failed(failure) => {
             view.title = failure_title(*failure, &version);
+            view.dismissible = true;
             set_primary(&mut view, ACTION_RETRY, "Retry");
             let (action, label) = fallback(*failure, platform, snapshot.download.is_some());
             view.secondary_action = action.to_string();

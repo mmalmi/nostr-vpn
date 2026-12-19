@@ -26,9 +26,27 @@ impl Drop for Server {
 
 impl Server {
     async fn start() -> Self {
-        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = tcp.local_addr().unwrap();
-        let udp = UdpSocket::bind(address).await.unwrap();
+        let mut last_error = None;
+        let mut bound = None;
+        for _ in 0..32 {
+            let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = tcp.local_addr().unwrap();
+            match UdpSocket::bind(address).await {
+                Ok(udp) => {
+                    bound = Some((tcp, address, udp));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                    last_error = Some(error);
+                }
+                Err(error) => panic!("failed to bind test UDP DNS socket on {address}: {error}"),
+            }
+        }
+        let (tcp, address, udp) = bound.unwrap_or_else(|| {
+            panic!(
+                "failed to bind matching TCP/UDP test DNS port after 32 attempts: {last_error:?}"
+            )
+        });
         let seen = Arc::new(Mutex::new(Vec::new()));
         let observed = seen.clone();
         let udp_task = tokio::spawn(async move {
@@ -180,6 +198,37 @@ async fn split_dns_keeps_private_queries_on_the_selected_link_and_protects_tcp_r
         public.seen.lock().unwrap().is_empty(),
         "private name leaked to default DNS"
     );
+}
+
+#[tokio::test]
+async fn native_loopback_resolver_remains_usable_beside_the_vpn_stub() {
+    let server = Server::start().await;
+    let mut snapshot = config::direct(b"nameserver 127.0.0.1\noptions no-aaaa\n").unwrap();
+    for connection in &mut snapshot.links[0].servers[0].connections {
+        connection.port = server.address.port();
+    }
+    let (policy, count) = protector(false);
+    assert_eq!(
+        snapshot
+            .resolve("mint.example.", 443, policy)
+            .await
+            .unwrap(),
+        vec!["10.4.0.7:443".parse::<SocketAddr>().unwrap()]
+    );
+    assert_eq!(*server.seen.lock().unwrap(), ["mint.example."]);
+    assert!(count.load(Ordering::SeqCst) >= 2);
+    assert!(config::direct(b"nameserver ::1\n").is_ok());
+    for server in ["127.0.0.55", "127.0.0.53", "127.0.0.54"] {
+        assert!(config::direct(format!("nameserver {server}\n").as_bytes()).is_err());
+    }
+    for server in ["127.0.0.1", "127.0.0.55"] {
+        assert!(
+            config::direct(
+                format!("# Managed by nvpn secure DNS\nnameserver {server}\n").as_bytes()
+            )
+            .is_err()
+        );
+    }
 }
 
 #[tokio::test]

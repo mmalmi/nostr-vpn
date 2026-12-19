@@ -101,6 +101,9 @@ fn service_install(args: ServiceInstallArgs) -> Result<()> {
 }
 
 pub(crate) fn ensure_service_config_exists(config_path: &Path) -> Result<()> {
+    #[cfg(target_os = "windows")]
+    nostr_vpn_core::windows_file_security::ensure_windows_service_config_path_safe(config_path)?;
+
     if config_path
         .try_exists()
         .with_context(|| format!("failed to inspect config {}", config_path.display()))?

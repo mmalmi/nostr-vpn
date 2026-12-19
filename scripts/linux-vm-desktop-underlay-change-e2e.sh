@@ -34,7 +34,7 @@ SECONDARY_PREFIX="${NVPN_LINUX_UNDERLAY_SECONDARY_PREFIX:-24}"
 FIXTURE_DNS_NAME="${NVPN_DESKTOP_UNDERLAY_FIXTURE_DNS_NAME:-underlay-gate.nvpn.test}"
 PROBE_URL="${NVPN_DESKTOP_UNDERLAY_PROBE_URL:-https://example.com/}"
 NETWORK_NAME="nvpn-underlay-$RUN_TOKEN"
-PEER_STATE_DIR="/tmp/nvpn-underlay-peer-$RUN_TOKEN"
+PEER_STATE_DIR="/var/tmp/nvpn-underlay-peer-$RUN_TOKEN"
 GUEST_STATE_DIR="/tmp/nvpn-underlay-target-$RUN_TOKEN"
 PEER_TUN_IFACE="nvup${RANDOM}"
 TARGET_TUN_IFACE="nvut${RANDOM}"
@@ -167,14 +167,16 @@ sync_and_import_candidates() {
     "$TARGET_RELEASE_BINARY" \
     "$app_sha" \
     "$expected_tree" \
-    "$FIPS_SOURCE_REVISION" <<'PY'
+    "$FIPS_SOURCE_REVISION" \
+    "$ROOT" <<'PY'
 import hashlib
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
-receipt_path, binary_path, app_sha, app_tree, fips_sha = sys.argv[1:]
+receipt_path, binary_path, app_sha, app_tree, fips_sha, repo_root = sys.argv[1:]
 receipt_file = pathlib.Path(receipt_path)
 binary = pathlib.Path(binary_path)
 receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
@@ -194,6 +196,35 @@ builder_valid = (
     and receipt.get("builderHostOs") == "Linux"
     and receipt.get("builderHostArchitecture") == "x86_64"
 )
+source_matches = (
+    receipt.get("appGitSha") == app_sha and receipt.get("appGitTree") == app_tree
+)
+if not source_matches:
+    module = pathlib.Path(repo_root) / "scripts" / "release-component-source.mjs"
+    program = """
+import { pathToFileURL } from 'node:url';
+const [modulePath, root, receiptCommit, receiptTree, candidateCommit, candidateTree] = process.argv.slice(1);
+const { proveUnchangedPlatformInputs } = await import(pathToFileURL(modulePath));
+proveUnchangedPlatformInputs({ candidateRoot: root, platform: 'linux', receiptCommit, receiptTree, candidateCommit, candidateTree });
+"""
+    proof = subprocess.run(
+        [
+            "node",
+            "--input-type=module",
+            "-e",
+            program,
+            str(module.resolve()),
+            repo_root,
+            str(receipt.get("appGitSha", "")),
+            str(receipt.get("appGitTree", "")),
+            app_sha,
+            app_tree,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    source_matches = proof.returncode == 0
 if (
     receipt.get("schema") != 2
     or not builder_valid
@@ -207,8 +238,7 @@ if (
         r"[0-9a-f]{64}", receipt.get("containerPayloadSha256", "")
     )
     is None
-    or receipt.get("appGitSha") != app_sha
-    or receipt.get("appGitTree") != app_tree
+    or not source_matches
     or receipt.get("fipsGitSha") != fips_sha
     or cli.get("sha256") != digest
     or cli.get("size") != binary.stat().st_size
@@ -400,7 +430,7 @@ network="$2"
 gateway="$3"
 netmask="$4"
 mac="$5"
-xml="$(mktemp)"
+xml="$(mktemp /var/tmp/nvpn-underlay-net.XXXXXX)"
 created=0
 cleanup_remote() {
   status="$?"
@@ -974,7 +1004,7 @@ trap cleanup_state EXIT
   || { echo "Linux guest cleanup audit failed: nvpn process remains" >&2; exit 1; }
 ! ip link show dev "$tun" >/dev/null 2>&1 \
   || { echo "Linux guest cleanup audit failed: nvpn tunnel remains" >&2; exit 1; }
-! resolvectl dns "$tun" 2>/dev/null | grep -Fq 127.0.0.1 \
+! resolvectl dns "$tun" 2>/dev/null | grep -Eq '127\.0\.0\.(1|55)([[:space:]]|$)' \
   || { echo "Linux guest cleanup audit failed: nvpn DNS remains" >&2; exit 1; }
 if [[ -n "$profile_uuid" ]]; then
   ! nmcli -t -f UUID connection show | grep -Fxq "$profile_uuid" \

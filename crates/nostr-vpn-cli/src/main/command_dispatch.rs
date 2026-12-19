@@ -102,6 +102,10 @@ async fn run_command(command: Command) -> Result<()> {
         Command::Connect(args) => {
             connect_vpn(args).await?;
         }
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        Command::Userspace { config, listen } => {
+            fips_private_mesh::userspace::run(config.unwrap_or_else(default_config_path), listen).await?;
+        }
         Command::JoinRequest(args) => {
             pairing_qr::run_join_request(args).await?;
         }
@@ -142,6 +146,13 @@ async fn run_command(command: Command) -> Result<()> {
         Command::Status(args) => {
             let include_join_request = args.include_join_request;
             let config_path = args.config.unwrap_or_else(default_config_path);
+            #[cfg(target_os = "linux")]
+            activate_daemon_instance_volatile_runtime_dir(
+                &config_path,
+                args.daemon_instance.as_deref(),
+            )?;
+            #[cfg(not(target_os = "linux"))]
+            let _ = &args.daemon_instance;
             let (app, network_id) = load_config_with_overrides(
                 &config_path,
                 args.network_id,

@@ -65,14 +65,20 @@ function exactJson(text, label) {
   return value
 }
 
-function inspectRemoteRefs(runCommand, tag, commit) {
-  return inspectReleaseTagRefs({ repoRoot, tag, commit, runCommand })
+function inspectRemoteRefs(runCommand, tag, commit, { includeGithub = false } = {}) {
+  return inspectReleaseTagRefs({
+    repoRoot,
+    tag,
+    commit,
+    includeGithub,
+    runCommand,
+  })
 }
 
-function assertPublishedRefsExact(refs, commit) {
+function assertPublishedRefsExact(refs, commit, { includeGithub = false } = {}) {
   if (
-    refs.githubTag !== commit
-    || refs.htreeTag !== commit
+    refs.htreeTag !== commit
+    || (includeGithub && refs.githubTag !== commit)
   ) {
     fail('published release refs do not all resolve to the staged commit')
   }
@@ -96,17 +102,7 @@ function exactConfiguredRemoteUrl(runCommand, name, { push = false } = {}) {
   return urls[0]
 }
 
-function assertRemotePins(runCommand) {
-  const githubRemote = exactConfiguredRemoteUrl(runCommand, 'github')
-  const githubPushRemote = exactConfiguredRemoteUrl(
-    runCommand,
-    'github',
-    { push: true },
-  )
-  if (githubPushRemote !== githubRemote) {
-    fail('github push URL differs from its validated fetch URL')
-  }
-  const repository = githubRepositoryFromRemote(githubRemote)
+function assertOriginRemotePin(runCommand) {
   const origin = exactConfiguredRemoteUrl(runCommand, 'origin')
   const originPush = exactConfiguredRemoteUrl(
     runCommand,
@@ -119,23 +115,45 @@ function assertRemotePins(runCommand) {
   if (origin !== canonicalHtreeRemote) {
     fail(`origin must remain ${canonicalHtreeRemote}`)
   }
-  run(runCommand, 'gh', ['auth', 'status'], { cwd: repoRoot })
-  const viewed = run(
+}
+
+function assertRemotePins(
+  runCommand,
+  { mirrorGithub = false, withGithubWorkflow = false } = {},
+) {
+  assertOriginRemotePin(runCommand)
+  if (!mirrorGithub && !withGithubWorkflow) {
+    return null
+  }
+  const githubRemote = exactConfiguredRemoteUrl(runCommand, 'github')
+  const githubPushRemote = exactConfiguredRemoteUrl(
     runCommand,
-    'gh',
-    [
-      'repo',
-      'view',
-      repository,
-      '--json',
-      'nameWithOwner',
-      '--jq',
-      '.nameWithOwner',
-    ],
-    { cwd: repoRoot },
+    'github',
+    { push: true },
   )
-  if (viewed !== repository) {
-    fail('GitHub CLI repository differs from the exact github remote')
+  if (githubPushRemote !== githubRemote) {
+    fail('github push URL differs from its validated fetch URL')
+  }
+  const repository = githubRepositoryFromRemote(githubRemote)
+  if (withGithubWorkflow) {
+    run(runCommand, 'gh', ['auth', 'status'], { cwd: repoRoot })
+    const viewed = run(
+      runCommand,
+      'gh',
+      [
+        'repo',
+        'view',
+        repository,
+        '--json',
+        'nameWithOwner',
+        '--jq',
+        '.nameWithOwner',
+      ],
+      { cwd: repoRoot },
+    )
+    if (viewed !== repository) {
+      fail('GitHub CLI repository differs from the exact github remote')
+    }
   }
   return repository
 }
@@ -419,8 +437,15 @@ export function publishReleaseRefs(options, dependencies = {}) {
     tree,
     cid,
   })
-  const repository = assertRemotePins(runCommand)
-  let refs = inspectRemoteRefs(runCommand, tag, commit)
+  const withGithubWorkflow = Boolean(options.withGithubWorkflow)
+  const mirrorGithub = Boolean(options.mirrorGithub || withGithubWorkflow)
+  const repository = assertRemotePins(runCommand, {
+    mirrorGithub,
+    withGithubWorkflow,
+  })
+  let refs = inspectRemoteRefs(runCommand, tag, commit, {
+    includeGithub: mirrorGithub,
+  })
   ensureLightweightTag(runCommand, tag, commit)
 
   const replayGate = () => {
@@ -431,31 +456,12 @@ export function publishReleaseRefs(options, dependencies = {}) {
     })
   }
 
-  if (refs.githubTag !== commit) {
-    replayGate()
-    assertRemotePins(runCommand)
-    inspectRemoteRefs(runCommand, tag, commit)
-    run(
-      runCommand,
-      'git',
-      [
-        'push',
-        '--no-follow-tags',
-        'github',
-        `${commit}:refs/tags/${tag}`,
-      ],
-      { cwd: repoRoot },
-    )
-  }
-  refs = inspectRemoteRefs(runCommand, tag, commit)
-  if (refs.githubTag !== commit) {
-    fail('GitHub refs differ after exact publication')
-  }
-
   if (refs.htreeTag !== commit) {
     replayGate()
-    assertRemotePins(runCommand)
-    inspectRemoteRefs(runCommand, tag, commit)
+    assertRemotePins(runCommand, { mirrorGithub, withGithubWorkflow })
+    inspectRemoteRefs(runCommand, tag, commit, {
+      includeGithub: mirrorGithub,
+    })
     run(
       runCommand,
       'git',
@@ -468,8 +474,49 @@ export function publishReleaseRefs(options, dependencies = {}) {
       { cwd: repoRoot },
     )
   }
-  refs = inspectRemoteRefs(runCommand, tag, commit)
-  assertPublishedRefsExact(refs, commit)
+  refs = inspectRemoteRefs(runCommand, tag, commit, {
+    includeGithub: mirrorGithub,
+  })
+  if (refs.htreeTag !== commit) {
+    fail('htree refs differ after exact publication')
+  }
+
+  if (mirrorGithub) {
+    if (refs.githubTag !== commit) {
+      replayGate()
+      assertRemotePins(runCommand, { mirrorGithub, withGithubWorkflow })
+      inspectRemoteRefs(runCommand, tag, commit, { includeGithub: true })
+      run(
+        runCommand,
+        'git',
+        [
+          'push',
+          '--no-follow-tags',
+          'github',
+          `${commit}:refs/tags/${tag}`,
+        ],
+        { cwd: repoRoot },
+      )
+    }
+    refs = inspectRemoteRefs(runCommand, tag, commit, { includeGithub: true })
+    if (refs.githubTag !== commit) {
+      fail('GitHub refs differ after exact publication')
+    }
+  }
+  assertPublishedRefsExact(refs, commit, { includeGithub: mirrorGithub })
+
+  if (!withGithubWorkflow) {
+    return {
+      cid,
+      commit,
+      githubMirrored: mirrorGithub,
+      repository,
+      runId: null,
+      status: 'passed',
+      tag,
+      tree,
+    }
+  }
 
   let workflow = exactWorkflowRun({
     runCommand,
@@ -480,8 +527,8 @@ export function publishReleaseRefs(options, dependencies = {}) {
   })
   if (!workflow) {
     replayGate()
-    assertRemotePins(runCommand)
-    refs = inspectRemoteRefs(runCommand, tag, commit)
+    assertRemotePins(runCommand, { mirrorGithub: true, withGithubWorkflow: true })
+    refs = inspectRemoteRefs(runCommand, tag, commit, { includeGithub: true })
     if (
       refs.githubTag !== commit
       || refs.htreeTag !== commit
@@ -559,12 +606,14 @@ export function publishReleaseRefs(options, dependencies = {}) {
     cid,
   })
   assertPublishedRefsExact(
-    inspectRemoteRefs(runCommand, tag, commit),
+    inspectRemoteRefs(runCommand, tag, commit, { includeGithub: true }),
     commit,
+    { includeGithub: true },
   )
   return {
     cid,
     commit,
+    githubMirrored: true,
     repository,
     runId: verified.databaseId,
     status: 'passed',
@@ -578,6 +627,8 @@ function parseArgs(argv) {
     stageDir: process.env.NVPN_RELEASE_STAGE_DIR || '',
     tag: process.env.NVPN_RELEASE_TAG || '',
     cid: process.env.NVPN_RELEASE_DRAFT_CID || '',
+    mirrorGithub: false,
+    withGithubWorkflow: false,
   }
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index]
@@ -591,18 +642,27 @@ function parseArgs(argv) {
       case '--draft-cid':
         values.cid = argv[++index] ?? ''
         break
+      case '--mirror-github':
+        values.mirrorGithub = true
+        break
+      case '--with-github-workflow':
+        values.mirrorGithub = true
+        values.withGithubWorkflow = true
+        break
       case '--help':
       case '-h':
         console.log(`Usage: node scripts/publish-release-refs.mjs [options]
 
-Publishes the exact staged release tag to GitHub and htree without changing
-branches or replacing tags, dispatches the exact immutable-draft workflow,
-and waits for that workflow to succeed.
+Publishes the exact staged release tag to canonical htree without changing
+branches or replacing tags. Optionally mirrors the tag to GitHub or runs the
+optional hosted GitHub workflow when explicitly requested.
 
 Options:
   --stage-dir DIR
   --tag TAG
-  --draft-cid CID`)
+  --draft-cid CID
+  --mirror-github           Also mirror the exact lightweight tag to the github remote
+  --with-github-workflow    Also mirror the tag to github and wait for release.yml`)
         process.exit(0)
         break
       default:

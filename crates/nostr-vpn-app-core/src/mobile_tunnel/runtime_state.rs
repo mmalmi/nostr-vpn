@@ -181,19 +181,24 @@ struct MobileRuntimeDiagnostics<'a> {
         Option<&'a nostr_vpn_core::wg_upstream::WgUpstreamHandshakeObserver>,
 }
 
-async fn persist_mobile_runtime_state(
+#[allow(clippy::too_many_arguments)]
+async fn persist_mobile_runtime_state_with_peers(
     path: &Path,
     endpoint: &FipsEndpoint,
+    cached_endpoint_peers: Option<Vec<FipsEndpointPeer>>,
     mesh: &MobileMesh,
     presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     config: &Arc<RwLock<MobileTunnelConfig>>,
     tun_counters: &MobileTunAtomicCounters,
     diagnostics: MobileRuntimeDiagnostics<'_>,
 ) -> Result<()> {
-    let endpoint_peers = endpoint
-        .peers()
-        .await
-        .context("mobile FIPS peer snapshot")?;
+    let endpoint_peers = match cached_endpoint_peers {
+        Some(peers) => peers,
+        None => endpoint
+            .peers()
+            .await
+            .context("mobile FIPS peer snapshot")?,
+    };
     let relay_statuses = match diagnostics.pubsub {
         Some(pubsub) => pubsub.relay_statuses().await,
         None => Vec::new(),
@@ -402,17 +407,25 @@ fn mobile_runtime_state_with_tun_counters(
     }
 }
 
-fn note_mobile_peer_rx(
-    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
+fn presence_entry_mut<'a>(
+    presence: &'a mut HashMap<String, MobilePeerPresence>,
+    participant: &str,
+) -> &'a mut MobilePeerPresence {
+    if presence.contains_key(participant) {
+        presence.get_mut(participant).expect("checked participant")
+    } else {
+        presence.entry(participant.to_string()).or_default()
+    }
+}
+
+fn apply_mobile_peer_rx(
+    presence: &mut HashMap<String, MobilePeerPresence>,
     participant: &str,
     len: usize,
     kind: MobilePeerRxKind,
+    now: u64,
 ) {
-    let now = unix_timestamp();
-    let Ok(mut presence) = presence.write() else {
-        return;
-    };
-    let entry = presence.entry(participant.to_string()).or_default();
+    let entry = presence_entry_mut(presence, participant);
     entry.last_seen_at = Some(now);
     match kind {
         MobilePeerRxKind::Control => entry.last_control_seen_at = Some(now),
@@ -421,16 +434,42 @@ fn note_mobile_peer_rx(
     entry.rx_bytes = entry.rx_bytes.saturating_add(len as u64);
 }
 
+fn note_mobile_peer_rx(
+    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
+    participant: &str,
+    len: usize,
+    kind: MobilePeerRxKind,
+) {
+    note_mobile_peer_rx_batch(presence, Some((participant, len)), &[], kind);
+}
+
+fn note_mobile_peer_rx_batch(
+    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
+    first: Option<(&str, usize)>,
+    extra: &[(&str, usize)],
+    kind: MobilePeerRxKind,
+) {
+    if first.is_none() && extra.is_empty() {
+        return;
+    }
+    let now = unix_timestamp();
+    let Ok(mut presence) = presence.write() else {
+        return;
+    };
+    for &(participant, len) in first.iter().chain(extra.iter()) {
+        apply_mobile_peer_rx(&mut presence, participant, len, kind, now);
+    }
+}
+
 fn note_mobile_peer_tx(
     presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     participant: &str,
     len: usize,
 ) {
-    let Ok(mut presence) = presence.write() else {
-        return;
-    };
-    let entry = presence.entry(participant.to_string()).or_default();
-    entry.tx_bytes = entry.tx_bytes.saturating_add(len as u64);
+    if let Ok(mut presence) = presence.write() {
+        let entry = presence_entry_mut(&mut presence, participant);
+        entry.tx_bytes = entry.tx_bytes.saturating_add(len as u64);
+    }
 }
 
 fn note_mobile_peer_ping_attempt(
@@ -438,12 +477,11 @@ fn note_mobile_peer_ping_attempt(
     participant: &str,
     now: u64,
 ) {
-    let Ok(mut presence) = presence.write() else {
-        return;
-    };
-    let entry = presence.entry(participant.to_string()).or_default();
-    entry.last_ping_sent_at = Some(now);
-    entry.last_ping_started_at = Some(Instant::now());
+    if let Ok(mut presence) = presence.write() {
+        let entry = presence_entry_mut(&mut presence, participant);
+        entry.last_ping_sent_at = Some(now);
+        entry.last_ping_started_at = Some(Instant::now());
+    }
 }
 
 fn note_mobile_peer_pong(
@@ -511,6 +549,7 @@ fn mobile_ping_participants(
         .collect()
 }
 
+#[cfg(test)]
 async fn mobile_ping_peers(
     endpoint: &FipsEndpoint,
     mesh: &MobileMesh,
@@ -518,6 +557,28 @@ async fn mobile_ping_peers(
     presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
     network_id: &str,
     bootstrap_peers: &HashMap<String, Vec<FipsPeerAddressHint>>,
+) -> Result<usize> {
+    let mut cached_links = None;
+    mobile_ping_peers_with_cached_links(
+        endpoint,
+        mesh,
+        peer_identities,
+        presence,
+        network_id,
+        bootstrap_peers,
+        &mut cached_links,
+    )
+    .await
+}
+
+async fn mobile_ping_peers_with_cached_links(
+    endpoint: &FipsEndpoint,
+    mesh: &MobileMesh,
+    peer_identities: &Arc<RwLock<MobilePeerIdentityMap>>,
+    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
+    network_id: &str,
+    bootstrap_peers: &HashMap<String, Vec<FipsPeerAddressHint>>,
+    cached_links: &mut Option<Vec<FipsEndpointPeer>>,
 ) -> Result<usize> {
     let now = unix_timestamp();
     let peers = {
@@ -548,7 +609,10 @@ async fn mobile_ping_peers(
     }
     // Mobile disables permanent FIPS auto-reconnect. A datagram cannot re-arm
     // an exhausted path, so retry it at the existing offline discovery cadence.
-    let links = endpoint.peers().await?;
+    let links = match cached_links.as_ref() {
+        Some(links) => links,
+        None => cached_links.insert(endpoint.peers().await?),
+    };
     let refresh = {
         let identities = peer_identities
             .read()
@@ -679,14 +743,8 @@ fn sync_mobile_config_peer_hints(
     config_state: &Arc<RwLock<MobileTunnelConfig>>,
     peer_hints: &Arc<RwLock<HashMap<String, Vec<FipsPeerAddressHint>>>>,
 ) -> Result<()> {
-    let hints = peer_hints
-        .read()
-        .map_err(|_| anyhow!("mobile FIPS peer hint lock poisoned"))?
-        .clone();
-    let mut config = config_state
-        .write()
-        .map_err(|_| anyhow!("mobile FIPS config lock poisoned"))?;
-    config.peer_hints = hints;
+    let hints = peer_hints.read().map_err(|_| anyhow!("mobile FIPS peer hint lock poisoned"))?.clone();
+    config_state.write().map_err(|_| anyhow!("mobile FIPS config lock poisoned"))?.peer_hints = hints;
     Ok(())
 }
 
@@ -697,36 +755,25 @@ fn persist_mobile_peer_hints(
     source_pubkey: &str,
     capabilities: &PeerCapabilities,
 ) -> Result<()> {
-    let mut endpoints = capabilities
-        .endpoint_hints
-        .iter()
-        .filter_map(peer_endpoint_hint_addr)
-        .collect::<Vec<_>>();
+    let mut endpoints = capabilities.endpoint_hints.iter().filter_map(peer_endpoint_hint_addr).collect::<Vec<_>>();
     endpoints.sort();
     endpoints.dedup();
+    endpoints.truncate(16);
     if endpoints.is_empty() {
         return Ok(());
     }
+    let peer_npub = nostr_vpn_core::config::npub_for_pubkey_hex(&normalize_nostr_pubkey(source_pubkey)?);
 
-    let mut app = app_config
-        .write()
-        .map_err(|_| anyhow!("mobile app config lock poisoned"))?;
-    if app.fips_peer_endpoints.get(source_pubkey) == Some(&endpoints) {
+    let mut app = app_config.write().map_err(|_| anyhow!("mobile app config lock poisoned"))?;
+    let previous = app.fips_peer_endpoints.get(&peer_npub).cloned();
+    app.fips_peer_endpoints.insert(peer_npub.clone(), endpoints);
+    app.ensure_defaults();
+    if app.fips_peer_endpoints.get(&peer_npub) == previous.as_ref() {
         return Ok(());
     }
-    app.fips_peer_endpoints
-        .insert(source_pubkey.to_string(), endpoints);
-    app.ensure_defaults();
-    if let Some(config_path) = config_path
-        && let Err(error) = app.save(config_path)
-    {
-        mobile_debug_log(format!(
-            "mobile: peer hints updated in memory but config save failed: {error:#}"
-        ));
-        tracing::warn!(
-            ?error,
-            "mobile: peer hints updated in memory but config save failed"
-        );
+    if let Some(config_path) = config_path && let Err(error) = app.save(config_path) {
+        mobile_debug_log(format!("mobile: peer hints updated in memory but config save failed: {error:#}"));
+        tracing::warn!(?error, "mobile: peer hints updated in memory but config save failed");
     }
     app_config_dirty.store(true, Ordering::Relaxed);
     Ok(())
@@ -736,20 +783,14 @@ async fn refresh_mobile_endpoint_peers(
     endpoint: &FipsEndpoint,
     config_state: &Arc<RwLock<MobileTunnelConfig>>,
 ) -> Result<()> {
-    let config = config_state
-        .read()
-        .map_err(|_| anyhow!("mobile FIPS config lock poisoned"))?
-        .clone();
+    let config = config_state.read().map_err(|_| anyhow!("mobile FIPS config lock poisoned"))?.clone();
     let peers = fips_peer_configs_from_mesh(
         &config.peers,
         &config.peer_hints,
         &config.bootstrap_peers,
         mobile_includes_non_roster_transit(&config),
     );
-    endpoint
-        .update_peers(peers)
-        .await
-        .context("mobile FIPS peer update failed")?;
+    endpoint.update_peers(peers).await.context("mobile FIPS peer update failed")?;
     Ok(())
 }
 
@@ -889,92 +930,4 @@ async fn sync_mobile_signed_roster_with_connected_peers(
         }
     }
     Ok(sent)
-}
-
-fn mobile_current_signed_roster(
-    app_config: &Arc<RwLock<AppConfig>>,
-    config_path: Option<&Path>,
-    launch_signed_roster: Option<&SignedRoster>,
-) -> Result<Option<SignedRoster>> {
-    let app = app_config
-        .read()
-        .map_err(|_| anyhow!("mobile app config lock poisoned"))?;
-    let Some(network) = app.active_network_opt() else {
-        return Ok(None);
-    };
-    let network_id = normalize_runtime_network_id(&network.network_id);
-    let signed_by = normalize_nostr_pubkey(&network.shared_roster_signed_by).unwrap_or_default();
-    if network_id.is_empty() || signed_by.is_empty() || network.shared_roster_updated_at == 0 {
-        return Ok(None);
-    }
-    if let Some(signed_roster) = launch_signed_roster
-        && signed_roster.verify().is_ok()
-        && signed_roster.network_id()? == network_id
-        && signed_roster.signed_at() == network.shared_roster_updated_at
-        && signed_roster.signer_pubkey_hex()? == signed_by
-    {
-        return Ok(Some(signed_roster.clone()));
-    }
-    let Some(config_path) = config_path else {
-        return Ok(None);
-    };
-    let store = nostr_vpn_core::signed_rosters::load_signed_rosters(&signed_rosters_file_path(
-        config_path,
-    ))?;
-    let Some(signed_roster) = store.latest_for(&network_id).cloned() else {
-        return Ok(None);
-    };
-    if signed_roster.signed_at() != network.shared_roster_updated_at {
-        return Ok(None);
-    }
-    if signed_roster.signer_pubkey_hex()? != signed_by {
-        return Ok(None);
-    }
-    Ok(Some(signed_roster))
-}
-
-fn mobile_connected_roster_peers(
-    mesh: &MobileMesh,
-    presence: &Arc<RwLock<HashMap<String, MobilePeerPresence>>>,
-) -> Result<HashSet<String>> {
-    let now = unix_timestamp();
-    let peers = mobile_mesh_snapshot(mesh)?.peer_pubkeys();
-    let presence = presence
-        .read()
-        .map_err(|_| anyhow!("mobile FIPS presence lock poisoned"))?;
-    Ok(peers
-        .into_iter()
-        .filter(|participant| {
-            presence
-                .get(participant)
-                .and_then(|entry| entry.last_seen_at)
-                .is_some_and(|last_seen_at| {
-                    mobile_timestamp_within_grace(now, last_seen_at, MOBILE_PEER_ONLINE_GRACE_SECS)
-                })
-        })
-        .collect())
-}
-
-fn pending_mobile_join_request_frame(
-    config: &MobileTunnelConfig,
-) -> Result<Option<(String, FipsControlFrame)>> {
-    if config.pending_join_request_recipient.trim().is_empty()
-        || config.pending_join_requested_at == 0
-        || config.network_id.trim().is_empty()
-    {
-        return Ok(None);
-    }
-    let recipient = FipsMeshPeerConfig::from_participant_pubkey(
-        &config.pending_join_request_recipient,
-        Vec::new(),
-    )?;
-    let frame = FipsControlFrame::JoinRequest {
-        requested_at: config.pending_join_requested_at,
-        request: MeshJoinRequest {
-            network_id: normalize_runtime_network_id(&config.network_id),
-            join_secret: config.pending_join_secret.trim().to_string(),
-            requester_node_name: config.node_name.trim().to_string(),
-        },
-    };
-    Ok(Some((recipient.endpoint_npub, frame)))
 }

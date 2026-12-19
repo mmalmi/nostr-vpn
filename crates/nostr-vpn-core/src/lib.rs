@@ -10,6 +10,7 @@ pub mod control_pubsub;
 pub mod control_pubsub_runtime;
 pub mod data_plane;
 pub mod diagnostics;
+pub mod dir_watch;
 pub mod file_transfers;
 pub mod fips_control;
 pub mod fips_control_tcp;
@@ -44,6 +45,7 @@ pub mod signed_rosters;
 #[cfg(feature = "updater")]
 pub mod updater;
 pub mod wg_upstream;
+pub mod windows_file_security;
 
 pub use config::DEFAULT_RELAYS;
 

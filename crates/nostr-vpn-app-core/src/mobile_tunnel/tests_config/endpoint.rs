@@ -311,10 +311,15 @@
         let mobile = MobileTunnelConfig {
             pending_join_request_recipient: admin,
             pending_join_requested_at: 1,
+            nostr_relays: vec!["wss://relay.example".to_string()],
+            stun_servers: vec!["stun:stun.example:3478".to_string()],
             ..empty_config()
         };
         let config = fips_endpoint_config("nostr-vpn:test", &mobile);
 
+        config
+            .validate()
+            .expect("pending join mobile FIPS config should validate");
         assert!(config.node.discovery.nostr.enabled);
         assert!(
             config.node.discovery.nostr.advertise,

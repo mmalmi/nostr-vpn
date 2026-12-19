@@ -65,15 +65,19 @@ case "${NVPN_UMBREL_AUTH_JOIN_SKIP_BUILD:-0}" in
 esac
 
 mkdir -p "$TMP/app-data/nostr-vpn" "$TMP/data" "$TMP/nvpn-data" "$TMP/scanner-data"
-CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
-  cargo build --quiet --manifest-path "$ROOT_DIR/Cargo.toml" \
-    -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
-TARGET_DIR="$(
+if [[ -n "${NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN:-}" && -x "${NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN}" ]]; then
+  FIXTURE="$NVPN_DESKTOP_MANUAL_JOIN_FIXTURE_BIN"
+else
   CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
-    cargo metadata --manifest-path "$ROOT_DIR/Cargo.toml" --no-deps --format-version 1 \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
-)"
-FIXTURE="$TARGET_DIR/debug/examples/desktop_manual_join_e2e_fixture"
+    cargo build --quiet --manifest-path "$ROOT_DIR/Cargo.toml" \
+      -p nostr-vpn-core --example desktop_manual_join_e2e_fixture
+  TARGET_DIR="$(
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT_DIR/target}" \
+      cargo metadata --manifest-path "$ROOT_DIR/Cargo.toml" --no-deps --format-version 1 \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])'
+  )"
+  FIXTURE="$TARGET_DIR/debug/examples/desktop_manual_join_e2e_fixture"
+fi
 "$FIXTURE" prepare \
   --admin-data-dir "$TMP/scanner-data/config/nvpn" \
   --joiner-data-dir "$TMP/nvpn-data/config/nvpn" \

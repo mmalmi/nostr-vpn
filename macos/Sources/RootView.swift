@@ -40,6 +40,7 @@ struct RootView: View {
     @State var paidRouteMintUrl = ""
     @State var paidRouteWalletFlow: PaidRouteWalletFlow?
     @State var paidRouteWalletSelectedMint = ""
+    @State var earnedCreditBalance: UInt64?
     @State var paidRouteWalletShowsResult = false
     @State var paidRouteWalletFlowError = ""
     @State var paidRouteWalletHistoryExpanded = false
@@ -244,6 +245,45 @@ struct RootView: View {
                     }
             }
         }
+        .alert("Add device?", isPresented: Binding(
+            get: { manager.pendingDeepLinkJoinRequest != nil },
+            set: { presented in
+                if !presented {
+                    manager.pendingDeepLinkJoinRequest = nil
+                }
+            }
+        ), presenting: manager.pendingDeepLinkJoinRequest) { request in
+            Button("Cancel", role: .cancel) {
+                manager.pendingDeepLinkJoinRequest = nil
+            }
+            Button("Add") {
+                manager.pendingDeepLinkJoinRequest = nil
+                manager.importJoinRequest(request)
+            }
+        } message: { _ in
+            let networkName = shownNetwork?.name.isEmpty == false ? shownNetwork!.name : "your network"
+            Text("Add the device from this join request link to \(networkName)?")
+        }
+        .alert("Use paid exit provider?", isPresented: Binding(
+            get: { manager.pendingPaidExitLink != nil && !manager.pendingPaidExitLinkConfirmed },
+            set: { presented in
+                if !presented {
+                    manager.pendingPaidExitLink = nil
+                    manager.pendingPaidExitLinkConfirmed = false
+                }
+            }
+        ), presenting: manager.pendingPaidExitLink) { _ in
+            Button("Cancel", role: .cancel) {
+                manager.pendingPaidExitLink = nil
+                manager.pendingPaidExitLinkConfirmed = false
+            }
+            Button("Use provider") {
+                manager.pendingPaidExitLinkConfirmed = true
+                manager.openPendingPaidExitLink()
+            }
+        } message: { link in
+            Text("Connect to and configure the paid exit provider from \(link)?")
+        }
         .alert("Action failed", isPresented: actionErrorPresented) {
             Button("OK") {
                 manager.actionError = ""
@@ -396,10 +436,13 @@ struct RootView: View {
     var updateStripe: some View {
         let update = manager.updateView
         let failed = update.step == "failed"
+        let completed = update.step == "updated" || update.step == "up_to_date"
+        let iconName = failed ? "exclamationmark.triangle.fill" : completed ? "checkmark.circle.fill" : "arrow.down.circle.fill"
+        let iconColor: Color = failed ? .orange : completed ? .green : .secondary
         return HStack(spacing: 10) {
-            Image(systemName: failed ? "exclamationmark.triangle.fill" : "arrow.down.circle.fill")
+            Image(systemName: iconName)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(failed ? Color.orange : Color.secondary)
+                .foregroundStyle(iconColor)
             Text(updateStripeText)
                 .font(.callout)
                 .foregroundStyle(.primary)
@@ -439,6 +482,19 @@ struct RootView: View {
                 }
                 .controlSize(.small)
                 .disabled(update.active ? manager.updateChecking : !manager.updateInstallEnabled)
+            }
+            if update.dismissible {
+                Button {
+                    manager.dismissUpdate()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("update-dismiss")
             }
         }
         .padding(.leading, 104)

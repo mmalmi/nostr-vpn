@@ -1,9 +1,10 @@
 import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
 
 export const currentVersion = VersionInfo.of({
-  version: '4.1.23:0',
+  version: '4.1.29:0',
   releaseNotes: {
-    en_US: 'Initial StartOS package for Nostr VPN.',
+    en_US:
+      'Add a UDP interface for direct FIPS peer connections. The control panel requires a password at the StartOS proxy.',
   },
   migrations: {
     up: async () => {},

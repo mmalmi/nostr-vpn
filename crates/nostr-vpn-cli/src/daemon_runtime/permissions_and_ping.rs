@@ -1,7 +1,14 @@
 #[cfg(any(not(target_os = "linux"), test))]
 pub(crate) fn set_daemon_cleanup_file_permissions(path: &Path) -> Result<()> {
     // Cleanup snapshots may contain WireGuard private and preshared keys.
-    set_runtime_file_permissions(path, 0o600)
+    #[cfg(target_os = "windows")]
+    {
+        nostr_vpn_core::windows_file_security::harden_windows_cleanup_file(path)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        set_runtime_file_permissions(path, 0o600)
+    }
 }
 
 #[cfg(any(not(target_os = "macos"), test))]
@@ -20,29 +27,48 @@ fn set_runtime_file_permissions(path: &Path, mode: u32) -> Result<()> {
         file.set_permissions(fs::Permissions::from_mode(mode))
             .with_context(|| format!("failed to protect runtime file {}", path.display()))?;
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    {
+        let _ = mode;
+        let file = runtime_open_options_no_follow()
+            .read(true)
+            .open(path)
+            .with_context(|| format!("failed to open runtime file {}", path.display()))?;
+        validate_daemon_runtime_file(&file, path)?;
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
     let _ = (path, mode);
     Ok(())
 }
 
 pub(crate) fn validate_daemon_runtime_file(file: &fs::File, path: &Path) -> Result<fs::Metadata> {
-    let metadata = file
-        .metadata()
-        .with_context(|| format!("failed to inspect open runtime file {}", path.display()))?;
-    #[cfg(unix)]
-    let single_link = {
-        use std::os::unix::fs::MetadataExt;
-        metadata.nlink() == 1
-    };
-    #[cfg(not(unix))]
-    let single_link = true;
-    if !metadata.is_file() || !single_link {
-        return Err(anyhow!(
-            "refusing runtime file {}: expected a regular file with one link",
-            path.display()
-        ));
+    #[cfg(target_os = "windows")]
+    {
+        return nostr_vpn_core::windows_file_security::verify_handle_regular_single_link(
+            file, path,
+        )
+        .with_context(|| format!("refusing runtime file {}", path.display()));
     }
-    Ok(metadata)
+    #[cfg(not(target_os = "windows"))]
+    {
+        let metadata = file
+            .metadata()
+            .with_context(|| format!("failed to inspect open runtime file {}", path.display()))?;
+        #[cfg(unix)]
+        let single_link = {
+            use std::os::unix::fs::MetadataExt;
+            metadata.nlink() == 1
+        };
+        #[cfg(not(unix))]
+        let single_link = true;
+        if !metadata.is_file() || !single_link {
+            return Err(anyhow!(
+                "refusing runtime file {}: expected a regular file with one link",
+                path.display()
+            ));
+        }
+        Ok(metadata)
+    }
 }
 
 pub(crate) fn open_daemon_log_file(path: &Path) -> Result<fs::File> {
@@ -77,7 +103,15 @@ pub(crate) fn set_daemon_cleanup_directory_permissions(path: &Path) -> Result<()
         directory.set_permissions(fs::Permissions::from_mode(0o700))
             .with_context(|| format!("failed to protect daemon cleanup directory {}", path.display()))?;
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        if nostr_vpn_core::windows_file_security::is_protected_windows_machine_dir(path) {
+            nostr_vpn_core::windows_file_security::ensure_protected_machine_dir(path)?;
+        } else {
+            nostr_vpn_core::windows_file_security::lock_existing_directories(path)?;
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     let _ = path;
     Ok(())
 }

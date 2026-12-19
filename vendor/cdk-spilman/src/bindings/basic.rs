@@ -34,6 +34,11 @@ pub fn parse_keyset_info_from_json(json_str: &str) -> Result<KeysetInfo, String>
         .as_u64()
         .or_else(|| json["input_fee_ppk"].as_u64())
         .ok_or("Missing or invalid 'inputFeePpk' field")?;
+    if input_fee_ppk >= 1000 {
+        return Err(format!(
+            "Invalid 'inputFeePpk' {input_fee_ppk}: must be less than 1000"
+        ));
+    }
 
     // Parse final_expiry (handle both camelCase and snake_case)
     let final_expiry = json["finalExpiry"]
@@ -50,12 +55,18 @@ pub fn parse_keyset_info_from_json(json_str: &str) -> Result<KeysetInfo, String>
         let amount: u64 = amount_str
             .parse()
             .map_err(|e| format!("Invalid amount '{}': {}", amount_str, e))?;
+        if amount == 0 {
+            return Err("Invalid zero denomination in keyset 'keys'".to_string());
+        }
         let pubkey_hex = pubkey_val
             .as_str()
             .ok_or_else(|| format!("Invalid pubkey for amount {}", amount))?;
         let pubkey = PublicKey::from_str(pubkey_hex)
             .map_err(|e| format!("Invalid pubkey hex for amount {}: {}", amount, e))?;
         keys_map.insert(Amount::from(amount), pubkey);
+    }
+    if keys_map.is_empty() {
+        return Err("Keyset 'keys' must contain at least one positive denomination".to_string());
     }
 
     let active_keys = Keys::new(keys_map);

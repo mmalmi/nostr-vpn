@@ -4,6 +4,26 @@ The Linux app is a Rust GTK4/libadwaita shell that uses
 `nostr-vpn-app-core` directly. It includes native device, Internet, optional
 wallet, settings, tray, deep-link, updater, and QR import/scanning surfaces.
 
+## Use a running system service
+
+If the systemd service uses a named configuration, quit any running desktop app
+and open the same file as your normal user:
+
+```sh
+nostr-vpn --config "$HOME/.config/nvpn/laptop.toml"
+```
+
+The desktop uses that file for the identity and for status queries. Under
+Settings, check that the Config path matches the service. To check the daemon
+from the same account, run `nvpn status --config "$HOME/.config/nvpn/laptop.toml" --json`.
+A live daemon reports `status_source=daemon`. The app needs the existing read
+permissions for the profile and daemon status. Service changes use their usual
+authorization.
+
+Without `--config`, the GUI and CLI use the normal Linux profile selection.
+`NVPN_APP_DATA_DIR` selects a directory containing `config.toml`.
+`NVPN_EXTERNAL_DAEMON` alone does not select a configuration file.
+
 ## Development
 
 Background polling reads local VPN status and connection statistics, updating

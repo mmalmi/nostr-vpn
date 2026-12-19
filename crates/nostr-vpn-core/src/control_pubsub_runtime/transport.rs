@@ -44,9 +44,10 @@ pub struct ControlRelayStatus {
 // A release root may be older than every event in the small live gossip cache.
 struct ControlEventReplay {
     events: Arc<Mutex<ControlEventStore>>,
-    policy: Arc<Mutex<FipsPubsubPolicy>>,
+    rating_filters: Vec<Filter>,
 }
 
+#[cfg(test)]
 fn scoped_fips_replay(mut events: Vec<Event>, peer_ratings: &Filter) -> Vec<Event> {
     // Old caches can contain ratings collected by the former unscoped request.
     // Filter those before either replay path applies its cap.
@@ -84,40 +85,93 @@ impl EventBus for ControlEventReplay {
         if limit == 0 {
             return Ok(nostr_pubsub::QueryReport::default());
         }
-        let peer_ratings = self.policy.lock().await.rating_filter()?;
-        let mut stored = scoped_fips_replay(self.events.lock().await.snapshot(), &peer_ratings);
-        stored.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let filters = if filters.is_empty() {
-            vec![Filter::new()]
-        } else {
-            filters
-        };
-        let mut selected = HashSet::new();
-        for filter in filters {
-            for event in stored
-                .iter()
-                .filter(|event| filter.match_event(event, MatchEventOptions::new()))
-                .take(filter.limit.unwrap_or(limit).min(limit))
-            {
-                selected.insert(event.id);
-            }
-        }
-        let events = stored
+        let events = self
+            .events
+            .lock()
+            .await
+            .query_replay(&self.rating_filters, &filters, limit)
             .into_iter()
-            .filter(|event| selected.contains(&event.id))
-            .take(limit)
-            .map(|event| {
-                Ok(QueryEvent {
-                    event: VerifiedEvent::try_from(event)?,
-                    source: EventSource::local_index("nvpn-control-events"),
-                    priority: 0,
-                })
+            .map(|event| QueryEvent {
+                event,
+                source: EventSource::local_index("nvpn-control-events"),
+                priority: 0,
             })
-            .collect::<nostr_pubsub::Result<Vec<_>>>()?;
+            .collect();
         Ok(nostr_pubsub::QueryReport { events })
     }
+}
+
+async fn connected_peers(endpoint: &FipsEndpoint, peer_policy: &dyn MeshPeerPolicy) -> Vec<String> {
+    let peers = endpoint
+        .peers()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|peer| peer.connected)
+        .filter_map(|peer| {
+            peer_policy
+                .select_mesh_peer(&peer.pubkey_hex())
+                .ok()
+                .flatten()
+                .map(|selected| (selected.id, peer.link_id))
+        })
+        .collect::<Vec<_>>();
+    subscription_peer_ids(peers)
+}
+
+fn subscription_peer_ids(peers: Vec<(String, u64)>) -> Vec<String> {
+    let mut peer_ids = peers
+        .into_iter()
+        .map(|(peer_id, _link_id)| peer_id)
+        .collect::<Vec<_>>();
+    peer_ids.sort();
+    peer_ids.dedup();
+    peer_ids
+}
+
+async fn verified_event_is_admitted(
+    policy: &Arc<Mutex<FipsPubsubPolicy>>,
+    event: &VerifiedEvent,
+    source: &EventSource,
+) -> bool {
+    match policy
+        .lock()
+        .await
+        .check_verified_event(event, source)
+        .await
+    {
+        Ok(PolicyDecision::Drop { reason }) => {
+            tracing::debug!(
+                event_id = %event.as_event().id,
+                author = %event.as_event().pubkey,
+                source = %source.id.as_str(),
+                %reason,
+                "dropped control pubsub event by author reputation"
+            );
+            false
+        }
+        Ok(PolicyDecision::Allow { .. } | PolicyDecision::Throttle { .. }) => true,
+        Err(error) => {
+            tracing::debug!(
+                %error,
+                event_id = %event.as_event().id,
+                source = %source.id.as_str(),
+                "ignored control pubsub event rejected by shared policy"
+            );
+            false
+        }
+    }
+}
+
+async fn relay_notification(relay: &mut Option<RelayProvider>) -> Option<QueryEvent> {
+    let Some(relay) = relay.as_mut() else {
+        return std::future::pending().await;
+    };
+    let delivery = relay.notifications.recv().await?;
+    relay
+        .queued_events
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .remove(&(delivery.event.as_event().id, delivery.source.clone()));
+    Some(delivery)
 }

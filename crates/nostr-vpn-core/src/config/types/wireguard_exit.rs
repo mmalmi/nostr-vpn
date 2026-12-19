@@ -224,8 +224,26 @@ pub fn parse_wireguard_exit_config(raw: &str) -> Result<WireGuardExitConfig> {
     Ok(config)
 }
 
+fn wireguard_ini_value_safe(value: &str) -> bool {
+    !value.chars().any(|ch| matches!(ch, '\r' | '\n' | '\0'))
+}
+
 pub fn wireguard_exit_config_text(config: &WireGuardExitConfig) -> String {
     if !config.configured() {
+        return String::new();
+    }
+    if !wireguard_ini_value_safe(&config.private_key)
+        || !wireguard_ini_value_safe(&config.address)
+        || !wireguard_ini_value_safe(&config.address_v6)
+        || !wireguard_ini_value_safe(&config.peer_public_key)
+        || !wireguard_ini_value_safe(&config.peer_preshared_key)
+        || !wireguard_ini_value_safe(&config.endpoint)
+        || config.dns.iter().any(|entry| !wireguard_ini_value_safe(entry))
+        || config
+            .allowed_ips
+            .iter()
+            .any(|entry| !wireguard_ini_value_safe(entry))
+    {
         return String::new();
     }
 

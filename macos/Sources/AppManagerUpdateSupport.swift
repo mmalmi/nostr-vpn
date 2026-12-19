@@ -410,6 +410,7 @@ struct DesktopUpdateView: Decodable, Equatable {
     var step = "idle"
     var active = false
     var busy = false
+    var dismissible = false
     var title = ""
     var detail = ""
     var progress: Double?
@@ -418,6 +419,7 @@ struct DesktopUpdateView: Decodable, Equatable {
     var secondaryAction = ""
     var secondaryLabel = ""
     var quit = false
+    var autoDismissMs: UInt64?
 
     init() {}
 
@@ -426,6 +428,7 @@ struct DesktopUpdateView: Decodable, Equatable {
         step = try container.decodeIfPresent(String.self, forKey: .step) ?? step
         active = try container.decodeIfPresent(Bool.self, forKey: .active) ?? false
         busy = try container.decodeIfPresent(Bool.self, forKey: .busy) ?? false
+        dismissible = try container.decodeIfPresent(Bool.self, forKey: .dismissible) ?? false
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? ""
         detail = try container.decodeIfPresent(String.self, forKey: .detail) ?? ""
         progress = try container.decodeIfPresent(Double.self, forKey: .progress)
@@ -434,16 +437,17 @@ struct DesktopUpdateView: Decodable, Equatable {
         secondaryAction = try container.decodeIfPresent(String.self, forKey: .secondaryAction) ?? ""
         secondaryLabel = try container.decodeIfPresent(String.self, forKey: .secondaryLabel) ?? ""
         quit = try container.decodeIfPresent(Bool.self, forKey: .quit) ?? false
+        autoDismissMs = try container.decodeIfPresent(UInt64.self, forKey: .autoDismissMs)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case step, active, busy, title, detail, progress, primaryAction, primaryLabel
-        case secondaryAction, secondaryLabel, quit
+        case step, active, busy, dismissible, title, detail, progress, primaryAction, primaryLabel
+        case secondaryAction, secondaryLabel, quit, autoDismissMs
     }
 }
 
-/// Run an update action in the core (`view`, `resume`, `install`, `retry` or
-/// a fallback such as `show_file`) and return what to show.
+/// Run an update action in the core (`view`, `resume`, `install`, `retry`,
+/// `dismiss` or a fallback such as `show_file`) and return what to show.
 func runDesktopUpdate(_ action: String, currentVersion: String, configPath: String) -> DesktopUpdateView {
     let request = (try? JSONSerialization.data(withJSONObject: [
         "currentVersion": currentVersion,

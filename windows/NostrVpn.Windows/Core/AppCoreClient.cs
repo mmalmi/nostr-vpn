@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
 
 namespace NostrVpn.Windows.Core;
 
@@ -13,6 +14,7 @@ public sealed class AppCoreClient : IDisposable
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
+    private readonly ReaderWriterLockSlim _handleLock = new();
     private readonly IntPtr _handle;
     private bool _disposed;
 
@@ -28,17 +30,31 @@ public sealed class AppCoreClient : IDisposable
 
     public NativeAppState State()
     {
-        return DeserializeState(TakeString(NativeMethods.AppStateJson(_handle)));
+        return WithLiveHandle(handle => DeserializeState(TakeString(NativeMethods.AppStateJson(handle))));
     }
 
     public NativeAppState Refresh()
     {
-        return DeserializeState(TakeString(NativeMethods.AppRefreshJson(_handle)));
+        return WithLiveHandle(handle => DeserializeState(TakeString(NativeMethods.AppRefreshJson(handle))));
     }
 
     public NativeAppState Dispatch(string actionJson)
     {
-        return DeserializeState(TakeString(NativeMethods.AppDispatchJson(_handle, actionJson)));
+        return WithLiveHandle(handle => DeserializeState(TakeString(NativeMethods.AppDispatchJson(handle, actionJson))));
+    }
+
+    private T WithLiveHandle<T>(Func<IntPtr, T> call)
+    {
+        _handleLock.EnterReadLock();
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return call(_handle);
+        }
+        finally
+        {
+            _handleLock.ExitReadLock();
+        }
     }
 
     public QrMatrix QrMatrix(string text)
@@ -96,12 +112,20 @@ public sealed class AppCoreClient : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        _handleLock.EnterWriteLock();
+        try
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+            _disposed = true;
+            NativeMethods.AppFree(_handle);
         }
-        NativeMethods.AppFree(_handle);
-        _disposed = true;
+        finally
+        {
+            _handleLock.ExitWriteLock();
+        }
     }
 
     public static string Action(object value)

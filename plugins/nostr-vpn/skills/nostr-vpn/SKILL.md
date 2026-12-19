@@ -12,8 +12,7 @@ administrator's approval. This workflow does not require paid exits.
 ## Establish the execution context
 
 - Run `nvpn --version`, `nvpn join-requests --help`, and
-  `nvpn join-request --help`. CLI approval and JSON join-request output are
-  currently source-only and have not yet shipped in a release. Install a matching
+  `nvpn join-request --help`. Install a matching
   binary from https://github.com/mmalmi/nostr-vpn/releases/latest or use
   `cargo install nvpn`. Check the release's supported architecture.
 - Choose an explicit, persistent absolute config path and pass `--config` on
@@ -61,10 +60,16 @@ This signs the roster, queues delivery, and resumes an already-running paused
 admin daemon. If it is stopped, start it. `delivery: queued` is not a delivery
 receipt. Keep both daemons connected until the joiner receives approval.
 
-For inbound manual-join requests, use
+For requests received by the admin daemon, use
 `nvpn join-requests list --config "$NVPN_CONFIG" --json`, then approve exactly
 the selected pending ID with `join-requests approve --device "$DEVICE_ID"` and
 the same config. Shared links need not appear in that list.
+
+`join-manual` creates no pending request. If the joining device used it,
+verify the public device ID it returned and the admin's active network.
+With approval to admit that device, run
+`nvpn add-device --config "$NVPN_CONFIG" --device "$DEVICE_ID" --json`
+on the admin host.
 
 If the installed CLI lacks `join-requests` or `join-request --json`, use the
 interactive `join-request` and the native admin app's **Devices → Add Join

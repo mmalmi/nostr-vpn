@@ -195,9 +195,10 @@ fn fips_endpoint_config_for_platform(
     platform: RuntimePlatform,
 ) -> FipsConfig {
     let mut config = FipsConfig::new();
-    if platform == RuntimePlatform::Ios {
-        // Supporting neighbors keep the phone reachable without using it for
-        // unrelated mesh transit. FIPS preserves routing with older neighbors.
+    if matches!(platform, RuntimePlatform::Ios | RuntimePlatform::Android) {
+        // Supporting neighbors keep phones reachable without using battery-
+        // powered mobile devices for unrelated mesh transit. FIPS preserves
+        // routing with older neighbors.
         config.node.leaf_only = true;
         // Receiver reports retain link and session health with less idle
         // reporting work on a phone.
@@ -236,30 +237,22 @@ fn fips_endpoint_config_for_platform(
     let join_request_pending = mobile_join_request_pending(mobile);
     let include_non_roster_transit = mobile_includes_non_roster_transit(mobile);
     let nostr_enabled = mobile_nostr_enabled(mobile);
+    let advertise_on_nostr = mobile_advertise_on_nostr(mobile, nostr_enabled, join_request_pending);
+    let effective_stun_servers = mobile_effective_stun_servers(mobile, nostr_enabled);
     config.node.discovery.nostr.enabled = nostr_enabled;
     config.node.discovery.nostr.peerfinding_source = fips_endpoint::NostrPeerfindingSource::External;
     config.node.discovery.nostr.advert_relays.clear();
-    // Publish only the generic `udp:nat` overlay advert so roster peers can
-    // bootstrap encrypted traversal offers to mobile nodes. LAN addresses are
-    // not placed in that public advert; when enabled, they are carried inside
-    // encrypted traversal signaling/control frames.
-    // A pending joiner has no roster path yet. Publish the same generic,
-    // identity-bound reachability advert used by roster peers so the admin can
-    // discover a return path for the request and signed approval. Stop this
-    // temporary advertisement once the pending request is cleared unless the
-    // accepted roster still needs peer discovery.
-    config.node.discovery.nostr.advertise = nostr_enabled
-        && (!mobile.peers.is_empty()
-            || join_request_pending
-            || mobile.device_approval_pending
-            || mobile.local_identity_confirmation_pending);
+    config.node.discovery.nostr.advertise = advertise_on_nostr;
     config.node.discovery.nostr.policy = if include_non_roster_transit {
         NostrDiscoveryPolicy::Open
     } else {
         NostrDiscoveryPolicy::ConfiguredOnly
     };
-    config.node.discovery.nostr.open_discovery_max_pending =
-        MOBILE_NOSTR_OPEN_DISCOVERY_MAX_PENDING;
+    config.node.discovery.nostr.open_discovery_max_pending = mobile_open_discovery_max_pending(
+        mobile,
+        include_non_roster_transit,
+        join_request_pending,
+    );
     config.node.discovery.nostr.failure_streak_threshold = MOBILE_NOSTR_FAILURE_STREAK_THRESHOLD;
     config.node.discovery.nostr.startup_sweep_max_age_secs = FIPS_NOSTR_STARTUP_SWEEP_MAX_AGE_SECS;
     config.node.discovery.nostr.share_local_candidates = mobile.share_local_candidates;
@@ -279,19 +272,12 @@ fn fips_endpoint_config_for_platform(
     // observer count members of each private network). The mesh id is still
     // used as the LAN `discovery_scope` and inside FIPS handshake payloads.
     let _ = scope;
-    if !mobile.stun_servers.is_empty() {
-        config
-            .node
-            .discovery
-            .nostr
-            .stun_servers
-            .clone_from(&mobile.stun_servers);
-    }
+    config.node.discovery.nostr.stun_servers = effective_stun_servers.to_vec();
     if mobile.webrtc_enabled {
         configure_mobile_webrtc_transport(
             &mut config,
-            nostr_enabled,
-            &mobile.stun_servers,
+            advertise_on_nostr,
+            effective_stun_servers,
             platform != RuntimePlatform::Ios,
         );
     }
@@ -313,7 +299,10 @@ fn fips_endpoint_config_for_platform(
             ..WebSocketConfig::default()
         });
     }
-    config.transports.udp = mobile_udp_transports(mobile.listen_port, nostr_enabled);
+    config.transports.udp = mobile_udp_transports(
+        mobile.listen_port,
+        advertise_on_nostr && !effective_stun_servers.is_empty(),
+    );
     // Outbound TCP transport so peers reachable only over tcp:443 (UDP-blocked
     // networks) can still be dialed. bind_addr=None keeps it outbound-only.
     let needs_tcp = config.peers.iter().any(|peer| {
@@ -368,6 +357,44 @@ fn mobile_join_request_pending(mobile: &MobileTunnelConfig) -> bool {
         && mobile.pending_join_requested_at != 0
 }
 
+fn mobile_open_discovery_max_pending(
+    mobile: &MobileTunnelConfig,
+    include_non_roster_transit: bool,
+    join_request_pending: bool,
+) -> usize {
+    let non_roster_transit_seeds = if include_non_roster_transit {
+        mobile_non_roster_transit_seed_count(mobile)
+    } else {
+        0
+    };
+    let min_open_discovery = usize::from(
+        mobile.device_approval_pending
+            || mobile.local_identity_confirmation_pending
+            || join_request_pending,
+    );
+    MOBILE_NOSTR_OPEN_DISCOVERY_MAX_PENDING
+        .saturating_sub(non_roster_transit_seeds)
+        .max(min_open_discovery)
+}
+
+fn mobile_non_roster_transit_seed_count(mobile: &MobileTunnelConfig) -> usize {
+    let roster = mobile
+        .peers
+        .iter()
+        .map(|peer| peer.participant_pubkey.as_str())
+        .collect::<HashSet<_>>();
+    mobile
+        .bootstrap_peers
+        .iter()
+        .chain(mobile.peer_hints.iter())
+        .filter(|(participant, hints)| {
+            !hints.is_empty() && !roster.contains(participant.as_str())
+        })
+        .map(|(participant, _)| participant.as_str())
+        .collect::<HashSet<_>>()
+        .len()
+}
+
 fn mobile_includes_non_roster_transit(mobile: &MobileTunnelConfig) -> bool {
     mobile.connect_to_non_roster_fips_peers
         || mobile.join_requests_enabled
@@ -386,6 +413,31 @@ fn mobile_nostr_enabled(mobile: &MobileTunnelConfig) -> bool {
             || mobile_join_request_pending(mobile)
             || !mobile.peers.is_empty()
             || !mobile.peer_hints.is_empty())
+}
+
+/// Publish only the generic `udp:nat` overlay advert so roster peers can
+/// bootstrap encrypted traversal offers to mobile nodes (or an admin can
+/// discover a pending joiner's return path). In 0-relay mode, suppress Nostr
+/// advertising so relay-free mode does not leak external STUN/relay traffic.
+fn mobile_advertise_on_nostr(
+    mobile: &MobileTunnelConfig,
+    nostr_enabled: bool,
+    join_request_pending: bool,
+) -> bool {
+    nostr_enabled
+        && !mobile.nostr_relays.is_empty()
+        && (!mobile.peers.is_empty()
+            || join_request_pending
+            || mobile.device_approval_pending
+            || mobile.local_identity_confirmation_pending)
+}
+
+fn mobile_effective_stun_servers(mobile: &MobileTunnelConfig, nostr_enabled: bool) -> &[String] {
+    if nostr_enabled && !mobile.nostr_relays.is_empty() {
+        &mobile.stun_servers
+    } else {
+        &[]
+    }
 }
 
 fn native_config_path(data_dir: &str) -> PathBuf {
@@ -581,6 +633,7 @@ fn endpoint_addr_ip(endpoint: &str) -> Option<IpAddr> {
     host.trim().parse::<IpAddr>().ok()
 }
 
+#[cfg(any(target_os = "ios", test))]
 fn wg_upstream_excluded_route_for_addr(upstream: SocketAddr) -> Option<String> {
     match upstream.ip() {
         IpAddr::V4(ip) => Some(format!("{ip}/32")),
@@ -590,14 +643,10 @@ fn wg_upstream_excluded_route_for_addr(upstream: SocketAddr) -> Option<String> {
 
 fn configure_mobile_webrtc_transport(
     config: &mut FipsConfig,
-    nostr_enabled: bool,
+    ambient_discovery_enabled: bool,
     stun_servers: &[String],
     resolve_mdns_candidates: bool,
 ) {
-    if !nostr_enabled {
-        return;
-    }
-
     #[allow(clippy::default_trait_access)]
     {
         config.transports.webrtc = TransportInstances::Single(Default::default());
@@ -605,13 +654,15 @@ fn configure_mobile_webrtc_transport(
     let TransportInstances::Single(webrtc) = &mut config.transports.webrtc else {
         return;
     };
-    webrtc.advertise_on_nostr = Some(true);
-    webrtc.auto_connect = Some(true);
+    webrtc.advertise_on_nostr = Some(ambient_discovery_enabled);
+    webrtc.auto_connect = Some(ambient_discovery_enabled);
+    // Offers arrive through an existing authenticated FIPS session. Keep
+    // inbound WebRTC available even when ambient relay discovery is disabled;
+    // the node's configured/open discovery policy still decides which
+    // authenticated identities may submit link negotiation.
     webrtc.accept_connections = Some(true);
     webrtc.resolve_mdns_candidates = Some(resolve_mdns_candidates);
-    if !stun_servers.is_empty() {
-        webrtc.stun_servers = Some(stun_servers.to_vec());
-    }
+    webrtc.stun_servers = Some(stun_servers.to_vec());
 }
 
 #[cfg(test)]
@@ -722,6 +773,15 @@ mod endpoint_config_tests {
         assert!(configured_peer.addresses.iter().any(|address| {
             address.transport == "udp" && address.addr == "192.168.50.24:51820"
         }));
+        let android_config =
+            fips_endpoint_config_for_platform("nostr-vpn:test", &mobile, RuntimePlatform::Android);
+        assert_eq!(android_config.node.mmp.mode, fips_core::mmp::MmpMode::Lightweight);
+        assert_eq!(
+            android_config.node.session_mmp.mode,
+            fips_core::mmp::MmpMode::Lightweight
+        );
+        assert!(android_config.node.leaf_only);
+        assert!(android_config.node.discovery.lan.enabled);
     }
 
     #[test]
@@ -750,8 +810,117 @@ mod endpoint_config_tests {
         let config = fips_endpoint_config("nostr-vpn:test", &mobile);
 
         assert!(!config.node.discovery.nostr.enabled);
+        assert_eq!(
+            config.node.discovery.nostr.stun_servers,
+            Vec::<String>::new()
+        );
         assert!(config.transports.webrtc.is_empty());
         assert!(config.transports.websocket.is_empty());
+    }
+
+    #[test]
+    fn mobile_endpoint_config_keeps_in_fips_webrtc_when_nostr_discovery_off() {
+        let mobile = MobileTunnelConfig {
+            peers: vec![test_peer()],
+            nostr_discovery_enabled: false,
+            webrtc_enabled: true,
+            nostr_relays: vec!["wss://relay.example.org".to_string()],
+            stun_servers: vec!["stun:stun.example.org:3478".to_string()],
+            ..empty_config()
+        };
+        let config = fips_endpoint_config("nostr-vpn:test", &mobile);
+
+        config
+            .validate()
+            .expect("mobile in-FIPS WebRTC config without Nostr discovery should validate");
+        assert!(!config.node.discovery.nostr.enabled);
+        assert!(!config.node.discovery.nostr.advertise);
+        assert_eq!(
+            config.node.discovery.nostr.stun_servers,
+            Vec::<String>::new()
+        );
+        let TransportInstances::Single(webrtc) = &config.transports.webrtc else {
+            panic!("expected one WebRTC transport");
+        };
+        assert_eq!(webrtc.advertise_on_nostr, Some(false));
+        assert_eq!(webrtc.auto_connect, Some(false));
+        assert_eq!(
+            webrtc.accept_connections,
+            Some(true),
+            "authenticated in-FIPS offers must not depend on relay discovery"
+        );
+        assert_eq!(webrtc.stun_servers, Some(Vec::new()));
+        let TransportInstances::Named(udp) = &config.transports.udp else {
+            panic!("expected named IPv4 and IPv6 UDP transports");
+        };
+        assert!(udp.values().all(|carrier| !carrier.advertise_on_nostr()));
+    }
+
+    #[test]
+    fn mobile_endpoint_config_gates_nostr_advert_and_stun_when_relays_empty() {
+        let mobile = MobileTunnelConfig {
+            peers: vec![test_peer()],
+            nostr_discovery_enabled: true,
+            webrtc_enabled: true,
+            nostr_relays: Vec::new(),
+            stun_servers: vec!["stun:stun.example.org:3478".to_string()],
+            ..empty_config()
+        };
+        let config = fips_endpoint_config("nostr-vpn:test", &mobile);
+
+        config
+            .validate()
+            .expect("relay-free mobile FIPS config should validate");
+        assert!(config.node.discovery.nostr.enabled);
+        assert!(!config.node.discovery.nostr.advertise);
+        assert!(
+            config.node.discovery.nostr.stun_servers.is_empty(),
+            "0-relay mode must not leak external STUN servers"
+        );
+        let TransportInstances::Single(webrtc) = &config.transports.webrtc else {
+            panic!("expected one WebRTC transport");
+        };
+        assert_eq!(webrtc.advertise_on_nostr, Some(false));
+        assert_eq!(webrtc.auto_connect, Some(false));
+        assert_eq!(webrtc.accept_connections, Some(true));
+        assert_eq!(webrtc.stun_servers, Some(Vec::new()));
+        let TransportInstances::Named(udp) = &config.transports.udp else {
+            panic!("expected named IPv4 and IPv6 UDP transports");
+        };
+        assert!(udp.values().all(|carrier| !carrier.advertise_on_nostr()));
+    }
+
+    #[test]
+    fn mobile_from_app_with_all_relays_disabled_clears_advert_and_stun() {
+        let mut app = AppConfig::generated();
+        app.networks[0].enabled = true;
+        let peer_pubkey = Keys::generate().public_key().to_hex();
+        let network_id = app.networks[0].id.clone();
+        app.add_participant_to_network(&network_id, &peer_pubkey)
+            .expect("add peer");
+        app.nostr.disabled_relays =
+            effective_nostr_relays(&app.nostr.relays, &app.nostr.disabled_relays);
+        app.fips_webrtc_enabled = true;
+
+        let mobile = MobileTunnelConfig::from_app(&app).expect("mobile config");
+        assert_eq!(mobile.nostr_relays, Vec::<String>::new());
+
+        let config = fips_endpoint_config("nostr-vpn:test", &mobile);
+        config
+            .validate()
+            .expect("all-relays-disabled mobile config should validate");
+        assert!(!config.node.discovery.nostr.advertise);
+        assert_eq!(
+            config.node.discovery.nostr.stun_servers,
+            Vec::<String>::new()
+        );
+        let TransportInstances::Single(webrtc) = &config.transports.webrtc else {
+            panic!("expected one WebRTC transport");
+        };
+        assert_eq!(webrtc.advertise_on_nostr, Some(false));
+        assert_eq!(webrtc.auto_connect, Some(false));
+        assert_eq!(webrtc.accept_connections, Some(true));
+        assert_eq!(webrtc.stun_servers, Some(Vec::new()));
     }
 
     #[test]
@@ -792,5 +961,22 @@ mod endpoint_config_tests {
         assert!(config.transports.webrtc.is_empty());
         assert!(!config.transports.websocket.is_empty());
         assert!(!config.transports.udp.is_empty());
+    }
+
+    #[test]
+    fn mobile_bootstrap_seeds_deduct_from_open_discovery_budget() {
+        let app = AppConfig::default();
+        let mobile = MobileTunnelConfig {
+            bootstrap_peers: mobile_bootstrap_peer_hints(&app),
+            connect_to_non_roster_fips_peers: true,
+            ..empty_config()
+        };
+        let config = fips_endpoint_config("nostr-vpn:test", &mobile);
+
+        assert_eq!(config.node.discovery.nostr.policy, NostrDiscoveryPolicy::Open);
+        assert_eq!(
+            config.node.discovery.nostr.open_discovery_max_pending, 0,
+            "configured bootstrap peers already fill mobile's leaf-only transit budget"
+        );
     }
 }

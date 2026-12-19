@@ -42,9 +42,7 @@ final class FipsBonjourDiscovery: NSObject, NetServiceBrowserDelegate, NetServic
         advertised?.remove(from: .main, forMode: .common)
         advertised = nil
         for service in services.values {
-            service.stop()
-            service.remove(from: .main, forMode: .common)
-            service.delegate = nil
+            finishResolving(service)
         }
         services.removeAll()
         onPeer = nil
@@ -52,7 +50,7 @@ final class FipsBonjourDiscovery: NSObject, NetServiceBrowserDelegate, NetServic
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
         let key = service.domain + service.type + service.name
-        guard onPeer != nil, services[key] == nil, services.count < 128 else { return }
+        guard onPeer != nil, service.name != ownNpub, services[key] == nil, services.count < 128 else { return }
         services[key] = service
         service.delegate = self
         service.schedule(in: .main, forMode: .common)
@@ -61,29 +59,39 @@ final class FipsBonjourDiscovery: NSObject, NetServiceBrowserDelegate, NetServic
 
     func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
         let key = service.domain + service.type + service.name
-        let removed = services.removeValue(forKey: key)
-        removed?.stop()
-        removed?.remove(from: .main, forMode: .common)
-        removed?.delegate = nil
+        if let removed = services.removeValue(forKey: key) {
+            finishResolving(removed)
+        }
     }
 
     func netServiceDidResolveAddress(_ sender: NetService) {
         guard let txt = sender.txtRecordData() else { return }
         let record = NetService.dictionary(fromTXTRecord: txt)
         guard let key = record["npub"], let npub = String(data: key, encoding: .utf8),
-              npub != ownNpub, record["v"] == Data("1".utf8)
+              record["v"] == Data("1".utf8)
         else { return }
+        if npub == ownNpub {
+            finishResolving(sender)
+            return
+        }
         let addresses = (sender.addresses ?? []).compactMap(Self.numericAddress)
-        if !addresses.isEmpty { onPeer?(npub, addresses) }
+        if !addresses.isEmpty {
+            onPeer?(npub, addresses)
+            finishResolving(sender)
+        }
     }
 
     func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
-        let key = sender.domain + sender.type + sender.name
-        services.removeValue(forKey: key)
-        sender.stop()
-        sender.remove(from: .main, forMode: .common)
-        sender.delegate = nil
+        // Keep the key tracked until didRemove so an unresolvable LAN entry
+        // does not spin in a 10-second resolve/timeout loop while idle.
+        finishResolving(sender)
         NSLog("nvpn-pkt: Bonjour resolve failed: %@", errorDict)
+    }
+
+    private func finishResolving(_ service: NetService) {
+        service.stop()
+        service.remove(from: .main, forMode: .common)
+        service.delegate = nil
     }
 
     func netService(_ sender: NetService, didNotPublish errorDict: [String: NSNumber]) {

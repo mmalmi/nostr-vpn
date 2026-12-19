@@ -206,6 +206,18 @@ fn parse_linux_ipv4_default_route_hints(routes: &[String]) -> Vec<LinuxIpv4Defau
 
 #[cfg(target_os = "linux")]
 fn capture_linux_ipv4_default_routes() -> Vec<LinuxIpv4DefaultRoute> {
+    if let Ok(routes) = crate::linux_network::capture_linux_ipv4_default_routes_netlink() {
+        return routes
+            .into_iter()
+            .map(|route| LinuxIpv4DefaultRoute {
+                interface: route.interface,
+                gateway: route.gateway,
+                source: route.source,
+                metric: route.metric,
+                on_link: route.on_link,
+            })
+            .collect();
+    }
     ProcessCommand::new("ip")
         .args(["-4", "route", "show", "default"])
         .output()

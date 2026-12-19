@@ -139,7 +139,7 @@ fn run_worker(role: &str) {
                     .join("first-writer-entered"),
                 b"entered",
             )?;
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_millis(150));
             Ok(())
         })
         .expect("first transaction"),

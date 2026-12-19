@@ -43,7 +43,7 @@ FIXTURE_DNS_NAME="${NVPN_DESKTOP_UNDERLAY_FIXTURE_DNS_NAME:-underlay-gate.nvpn.t
 PROBE_URL="${NVPN_DESKTOP_UNDERLAY_PROBE_URL:-https://example.com/}"
 RUN_TOKEN="windows-$$-$RANDOM"
 NETWORK_NAME="nvpn-underlay-$RUN_TOKEN"
-PEER_STATE_DIR="/tmp/nvpn-underlay-peer-$RUN_TOKEN"
+PEER_STATE_DIR="/var/tmp/nvpn-underlay-peer-$RUN_TOKEN"
 GUEST_STATE_DIR="C:\\nvpn-underlay-$RUN_TOKEN"
 GUEST_CONFIG="$GUEST_STATE_DIR\\config.toml"
 PEER_TUN_IFACE="nvup${RANDOM}"
@@ -347,7 +347,7 @@ network="$2"
 gateway="$3"
 netmask="$4"
 mac="$5"
-xml="$(mktemp)"
+xml="$(mktemp /var/tmp/nvpn-underlay-net.XXXXXX)"
 created=0
 cleanup_remote() {
   status="$?"

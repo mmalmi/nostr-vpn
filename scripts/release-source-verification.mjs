@@ -328,26 +328,40 @@ export function validateMacosRuntimeFipsProvenance({
   artifactReceipt, candidateRoot = defaultCandidateRoot, fipsRoot,
   expectedFipsGitSha, expectedFipsGitTree, expectedFipsVersion, runtimeVersion, cliSha256,
 }) {
-  exactCleanGitCheckout({ root: fipsRoot, env: process.env, label: 'macOS runtime FIPS',
+  const exactFipsRoot = realpathSync(fipsRoot)
+  exactCleanGitCheckout({ root: exactFipsRoot, env: process.env, label: 'macOS runtime FIPS',
     expectedCommit: expectedFipsGitSha, expectedTree: expectedFipsGitTree })
   const candidate = exactCleanGitCheckout({ root: candidateRoot, env: process.env,
-    label: 'macOS runtime harness' })
+    label: 'macOS runtime harness', allowLocalFipsSessionLock: true })
   const componentProof = proveUnchangedPlatformInputs({ candidateRoot, platform: 'macos',
     receiptCommit: artifactReceipt.appGitSha, receiptTree: artifactReceipt.appGitTree,
     candidateCommit: candidate.commit, candidateTree: candidate.tree })
   // The shared registry resolver reads Cargo.lock from the artifact commit,
   // checks Cargo's package checksums and VCS metadata, and disables path patches.
+  const expectedFipsIdentityVersion = readFipsIdentityVersion(exactFipsRoot)
   const exactPackages = resolveWindowsCratesIoFipsPackagesFromCommit({ candidateRoot,
-    expectedAppGitSha: artifactReceipt.appGitSha, expectedFipsGitSha, expectedFipsVersion })
+    expectedAppGitSha: artifactReceipt.appGitSha, expectedFipsGitSha, expectedFipsVersion,
+    expectedFipsIdentityVersion })
   return { ...validateMacosRuntimeFipsVersion({ artifactReceipt, exactPackages,
     expectedFipsGitSha, expectedFipsGitTree, expectedFipsVersion, runtimeVersion, cliSha256 }),
     componentProof }
+}
+
+function readFipsIdentityVersion(exactFipsRoot) {
+  const manifestPath = join(exactFipsRoot, 'crates', 'fips-identity', 'Cargo.toml')
+  requireRegularFile(manifestPath, 'FIPS identity Cargo.toml')
+  const match = readFileSync(manifestPath, 'utf8').match(/^\s*version\s*=\s*"([^"]+)"/m)
+  if (!match?.[1]) {
+    throw new Error(`Could not read nvpn-fips-identity version from ${manifestPath}.`)
+  }
+  return match[1]
 }
 
 function resolveWindowsCratesIoFipsPackages({
   exactCandidateRoot,
   expectedFipsGitSha,
   expectedFipsVersion,
+  expectedFipsIdentityVersion,
 }) {
   const lock = readFileSync(join(exactCandidateRoot, 'Cargo.lock'), 'utf8')
   const metadata = JSON.parse(captureRequired(
@@ -362,7 +376,7 @@ function resolveWindowsCratesIoFipsPackages({
   const expectedVersions = {
     'nvpn-fips-core': expectedFipsVersion,
     'nvpn-fips-endpoint': expectedFipsVersion,
-    'nvpn-fips-identity': '0.3.3',
+    'nvpn-fips-identity': expectedFipsIdentityVersion,
   }
   const exactPackages = {}
   for (const name of fipsPackageNames) {
@@ -411,6 +425,7 @@ function resolveWindowsCratesIoFipsPackagesFromCommit({
   expectedAppGitSha,
   expectedFipsGitSha,
   expectedFipsVersion,
+  expectedFipsIdentityVersion,
 }) {
   return withExactGitArchive({
     root: candidateRoot,
@@ -420,6 +435,7 @@ function resolveWindowsCratesIoFipsPackagesFromCommit({
       exactCandidateRoot: archiveRoot,
       expectedFipsGitSha,
       expectedFipsVersion,
+      expectedFipsIdentityVersion,
     }),
   })
 }
@@ -449,11 +465,13 @@ export function createWindowsCratesIoSourceReceiptForCandidate({
     expectedCommit: expectedFipsGitSha,
     expectedTree: expectedFipsGitTree,
   })
+  const expectedFipsIdentityVersion = readFipsIdentityVersion(exactFipsRoot)
   const exactPackages = resolveWindowsCratesIoFipsPackagesFromCommit({
     candidateRoot: exactCandidateRoot,
     expectedAppGitSha,
     expectedFipsGitSha,
     expectedFipsVersion,
+    expectedFipsIdentityVersion,
   })
   exactCleanGitCheckout({
     root: exactCandidateRoot,
@@ -505,11 +523,13 @@ export function validateWindowsCratesIoFipsProvenance({
     expectedTree: expectedFipsGitTree,
   })
 
+  const expectedFipsIdentityVersion = readFipsIdentityVersion(exactFipsRoot)
   const exactPackages = resolveWindowsCratesIoFipsPackagesFromCommit({
     candidateRoot: exactCandidateRoot,
     expectedAppGitSha,
     expectedFipsGitSha,
     expectedFipsVersion,
+    expectedFipsIdentityVersion,
   })
 
   return validateWindowsCratesIoReceipts({
@@ -530,6 +550,7 @@ function exactCleanGitCheckout({
   label,
   expectedCommit = '',
   expectedTree = '',
+  allowLocalFipsSessionLock = false,
 }) {
   const commit = captureRequired('git', ['rev-parse', 'HEAD'], {
     cwd: root,
@@ -551,9 +572,27 @@ function exactCleanGitCheckout({
       stdio: 'pipe',
     },
   )
+  const rawStatus = String(status.stdout ?? '').replace(/\r?\n$/, '')
+  let dirty = Boolean(rawStatus.trim())
+  if (dirty && allowLocalFipsSessionLock && rawStatus === ' M Cargo.lock') {
+    const expectedToml = String(
+      env?.NVPN_LOCAL_FIPS_SESSION_CARGO_TOML_SHA256 ?? '',
+    ).trim()
+    const expectedLock = String(
+      env?.NVPN_LOCAL_FIPS_SESSION_CARGO_LOCK_SHA256 ?? '',
+    ).trim()
+    if (
+      /^[0-9a-f]{64}$/.test(expectedToml) &&
+      /^[0-9a-f]{64}$/.test(expectedLock) &&
+      sha256FileSync(join(root, 'Cargo.toml')) === expectedToml &&
+      sha256FileSync(join(root, 'Cargo.lock')) === expectedLock
+    ) {
+      dirty = false
+    }
+  }
   if (
     status.status !== 0 ||
-    String(status.stdout ?? '').trim() ||
+    dirty ||
     (expectedCommit && commit !== expectedCommit) ||
     (expectedTree && tree !== expectedTree)
   ) {

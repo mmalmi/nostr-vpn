@@ -38,13 +38,14 @@ impl FipsPrivateMeshRuntime {
                 network_id,
                 capabilities,
             } => {
-                let first_received =
+                let (first_received, endpoint_hints_refresh_needed) =
                     self.record_peer_capabilities(&source_pubkey, &capabilities, now)?;
                 Ok(Some(FipsPrivateMeshEvent::Capabilities {
                     sender_pubkey: source_pubkey,
                     network_id,
                     capabilities,
                     first_received,
+                    endpoint_hints_refresh_needed,
                 }))
             }
             #[cfg(feature = "paid-exit")]
@@ -115,7 +116,7 @@ impl FipsPrivateMeshRuntime {
                             return Ok(None);
                         }
                         match self.direct_endpoint_rx.recv_timeout(
-                            Duration::from_millis(100),
+                            Duration::from_secs(60),
                             FIPS_MESH_RECV_BURST,
                         ) {
                             Ok(runs) => break runs,
@@ -175,7 +176,7 @@ impl FipsPrivateMeshRuntime {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
     fn wake_blocking_mesh_recv(&self) {
         self.direct_endpoint_rx.interrupt();
     }

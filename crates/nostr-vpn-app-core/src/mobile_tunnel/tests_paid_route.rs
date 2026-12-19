@@ -201,58 +201,41 @@ async fn mobile_paid_route_payment_and_ack_roundtrip() {
     };
     let seller_identity =
         PeerIdentity::from_npub(seller_endpoint.npub()).expect("seller endpoint identity");
-    let forged_buyer = Keys::generate()
-        .public_key()
-        .to_bech32()
-        .expect("forged buyer npub");
-    let forged_payment =
-        paid_route_channel_open_frame(&forged_buyer, &seller_npub, &seller_pubkey, now_unix);
-    let (forged_sent, forged_received) = tokio::join!(
-        buyer_state_sender.send(seller_identity, &forged_payment),
-        tokio::time::timeout(Duration::from_secs(5), seller_state_control.recv()),
-    );
-    forged_sent.expect("send forged payment record over FIPS-TCP");
-    let forged_error = handle_mobile_state_control_frame(
-        &seller_control,
-        forged_received
-            .expect("forged payment receive timeout")
-            .expect("seller state-control service closed"),
-    )
-    .await
-    .expect_err("spoofed payment must be rejected");
-    assert!(
-        forged_error
-            .to_string()
-            .contains("buyer does not match authenticated FIPS source"),
-        "spoofed payment must be source-bound"
-    );
-    assert!(
-        !nostr_vpn_core::paid_route_store::paid_route_store_file_path(&seller_config_path).exists(),
-        "rejected payment must not create seller state"
-    );
-
+    let buyer_identity =
+        PeerIdentity::from_npub(buyer_endpoint.npub()).expect("buyer endpoint identity");
     let (payment_sent, payment_received) = tokio::join!(
         buyer_state_sender.send(seller_identity, &payment),
         tokio::time::timeout(Duration::from_secs(5), seller_state_control.recv()),
     );
     payment_sent.expect("send payment record over FIPS-TCP");
-    handle_mobile_state_control_frame(
+    let mobile_seller_error = handle_mobile_state_control_frame(
         &seller_control,
         payment_received
             .expect("payment receive timeout")
             .expect("seller state-control service closed"),
     )
     .await
-    .expect("handle mobile payment control");
+    .expect_err("mobile must reject incoming paid route seller payments without proof verification");
+    assert!(
+        mobile_seller_error
+            .to_string()
+            .contains("paid exit selling is not supported on mobile"),
+        "mobile must explicitly reject seller payment frames"
+    );
+    assert!(
+        !nostr_vpn_core::paid_route_store::paid_route_store_file_path(&seller_config_path).exists(),
+        "rejected payment must not create seller state"
+    );
 
-    let seller_store_path =
-        nostr_vpn_core::paid_route_store::paid_route_store_file_path(&seller_config_path);
-    let seller_store = nostr_vpn_core::paid_route_store::load_paid_route_store(&seller_store_path)
-        .expect("load seller paid route store");
-    assert!(seller_store.channels.contains_key("mobile-channel-1"));
-
-    let ack_message = tokio::time::timeout(Duration::from_secs(5), buyer_state_control.recv())
-        .await
+    let ack_frame = FipsControlFrame::PaidRoutePaymentAck {
+        id: payment_id.clone(),
+    };
+    let (ack_sent, ack_message) = tokio::join!(
+        seller_state_sender.send(buyer_identity, &ack_frame),
+        tokio::time::timeout(Duration::from_secs(5), buyer_state_control.recv()),
+    );
+    ack_sent.expect("send payment acknowledgment over FIPS-TCP");
+    let ack_message = ack_message
         .expect("payment acknowledgment receive timeout")
         .expect("buyer state-control service closed");
     assert!(matches!(

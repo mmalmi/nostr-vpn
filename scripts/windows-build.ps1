@@ -178,7 +178,8 @@ function Prepare-LocalFipsPatch {
 
   $FipsRoot = (Resolve-Path $env:NVPN_FIPS_REPO_PATH).Path
   Prepare-CargoLockRestore
-  $ManifestText = Get-Content -Raw -Path $WorkspaceCargoToml
+  $OriginalManifestText = Get-Content -Raw -Path $WorkspaceCargoToml
+  $ManifestText = $OriginalManifestText
   $FipsCrates = @(
     @{ Alias = "fips-core"; Package = "nvpn-fips-core" },
     @{ Alias = "fips-endpoint"; Package = "nvpn-fips-endpoint" },
@@ -200,11 +201,13 @@ function Prepare-LocalFipsPatch {
       $Match.Groups[1].Value + '"' + $CargoPath + '"'
     })
   }
-  [System.IO.File]::WriteAllText(
-    $WorkspaceCargoToml,
-    $ManifestText,
-    [System.Text.UTF8Encoding]::new($false)
-  )
+  if ($ManifestText -ne $OriginalManifestText) {
+    [System.IO.File]::WriteAllText(
+      $WorkspaceCargoToml,
+      $ManifestText,
+      [System.Text.UTF8Encoding]::new($false)
+    )
+  }
 
   $script:CargoLockArgs = @()
   Write-Host "using local FIPS crates from $FipsRoot"

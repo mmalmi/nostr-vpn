@@ -550,4 +550,67 @@ mod tests {
         );
         runtime.shutdown().await;
     }
+
+    #[test]
+    fn wg_upstream_flow_filter_admits_icmp_echo_request_but_blocks_unsolicited_tcp_udp() {
+        let mut filter = crate::paid_route_accounting::ExitFlowFilter::default();
+        let peer = [0u8; 16];
+
+        // Inbound IPv4 ICMP Echo Request (10.99.80.1 -> 10.99.80.2, type 8 code 0).
+        let mut icmp4 = vec![0u8; 28];
+        icmp4[0] = 0x45;
+        icmp4[2..4].copy_from_slice(&28u16.to_be_bytes());
+        icmp4[9] = 1;
+        icmp4[12..16].copy_from_slice(&[10, 99, 80, 1]);
+        icmp4[16..20].copy_from_slice(&[10, 99, 80, 2]);
+        icmp4[20] = 8;
+        assert!(filter.admits_tracked_inbound(peer, &icmp4));
+        assert!(!filter.admits_inbound(peer, &icmp4));
+
+        // Inbound IPv6 ICMPv6 Echo Request (type 128 code 0).
+        let mut icmp6 = vec![0u8; 48];
+        icmp6[0] = 0x60;
+        icmp6[4..6].copy_from_slice(&8u16.to_be_bytes());
+        icmp6[6] = 58;
+        icmp6[40] = 128;
+        assert!(filter.admits_tracked_inbound(peer, &icmp6));
+
+        // Unsolicited inbound IPv4 UDP must still be rejected.
+        let mut udp = vec![0u8; 28];
+        udp[0] = 0x45;
+        udp[2..4].copy_from_slice(&28u16.to_be_bytes());
+        udp[9] = 17;
+        udp[12..16].copy_from_slice(&[10, 99, 80, 1]);
+        udp[16..20].copy_from_slice(&[10, 99, 80, 2]);
+        udp[20..22].copy_from_slice(&5353u16.to_be_bytes());
+        udp[22..24].copy_from_slice(&12345u16.to_be_bytes());
+        udp[24..26].copy_from_slice(&8u16.to_be_bytes());
+        assert!(!filter.admits_tracked_inbound(peer, &udp));
+    }
+
+    #[test]
+    fn adaptive_timer_paces_down_when_established_and_idle() {
+        let now = Instant::now();
+        assert_eq!(adaptive_timer_tick(false, 0, now, 25), HANDSHAKE_TIMER_TICK);
+        assert_eq!(adaptive_timer_tick(true, 1, now, 25), HANDSHAKE_TIMER_TICK);
+        assert_eq!(adaptive_timer_tick(true, 0, now, 25), ACTIVE_TIMER_TICK);
+        let idle = now
+            .checked_sub(IDLE_TRANSITION_WINDOW + Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(adaptive_timer_tick(true, 0, idle, 25), IDLE_TIMER_TICK);
+        assert_eq!(adaptive_timer_tick(true, 0, idle, 0), IDLE_TIMER_TICK);
+        assert_eq!(
+            adaptive_timer_tick(true, 0, idle, 1),
+            Duration::from_secs(1)
+        );
+    }
+
+    #[test]
+    fn self_keepalive_detects_wall_clock_suspend_jump() {
+        let now = Instant::now();
+        let wall_now = SystemTime::now();
+        assert!(!self_keepalive_due(now, wall_now));
+        let slept_wall = wall_now - (SELF_KEEPALIVE_INTERVAL + Duration::from_secs(1));
+        assert!(self_keepalive_due(now, slept_wall));
+    }
 }

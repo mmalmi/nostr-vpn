@@ -10,6 +10,8 @@ export const manifest = setupManifest({
   marketingUrl: 'https://github.com/mmalmi/nostr-vpn',
   donationUrl: null,
   description: { short, long },
+  // StartOS 0.4.1 applies the HTTP auth policy to every proxied connection.
+  osVersion: '0.4.1',
   virtualNetworking: true,
   volumes: ['main'],
   images: {

@@ -50,6 +50,7 @@
 		A2D4FF7B1D02640E8D08D6C7 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B11B87B71A3CB9B7FFB57358 /* PrivacyInfo.xcprivacy */; };
 		A757DAFBD074C65BC43CAA42 /* NostrVpnIosUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3074311455F8AF2D83E9F5F /* NostrVpnIosUITests.swift */; };
 		AD6BBD29C48C15DB28FC5327 /* FileTransferStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6AE019808CB54954DAEB8D1 /* FileTransferStorage.swift */; };
+		B5E73070FDD703BDC74A1A4B /* NostrVpnFileShareUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66D64AD30DFD2EEC450AC8F9 /* NostrVpnFileShareUITests.swift */; };
 		B9900FE8565EC1E1E2F42891 /* NostrVpnPhysicalGateSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32C567B4190F53A52A6E419A /* NostrVpnPhysicalGateSupport.swift */; };
 		B9BD3A30C0A8D50809A96E69 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F7274F66C76E9FC38CB0DEDB /* Assets.xcassets */; };
 		BCC2E2F503096EA8DA202D4D /* AppModelDebugLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FB8499CE8F91D4A2BC4255 /* AppModelDebugLifecycle.swift */; };
@@ -137,6 +138,7 @@
 		659C5F57E19788FD82B20E52 /* NostrVpnReleaseNetworkUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NostrVpnReleaseNetworkUITests.swift; sourceTree = "<group>"; };
 		660636221EA934E461AE7CE9 /* AppModelSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelSupport.swift; sourceTree = "<group>"; };
 		6649E7580058631D4F2F5932 /* AppStorePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStorePolicy.swift; sourceTree = "<group>"; };
+		66D64AD30DFD2EEC450AC8F9 /* NostrVpnFileShareUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NostrVpnFileShareUITests.swift; sourceTree = "<group>"; };
 		7344CBAC1489810776297A1B /* NostrVpnReleaseNetworkUnderlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NostrVpnReleaseNetworkUnderlay.swift; sourceTree = "<group>"; };
 		74FA92081064D235A10456E4 /* AppModelDebugURLAutomation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModelDebugURLAutomation.swift; sourceTree = "<group>"; };
 		75C3BB9F88382E42F86E9351 /* DevicesViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicesViews.swift; sourceTree = "<group>"; };
@@ -296,6 +298,7 @@
 		D8A8478D237D0BDCFDA26AD1 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
+				66D64AD30DFD2EEC450AC8F9 /* NostrVpnFileShareUITests.swift */,
 				A3074311455F8AF2D83E9F5F /* NostrVpnIosUITests.swift */,
 				32C567B4190F53A52A6E419A /* NostrVpnPhysicalGateSupport.swift */,
 				FB24149C180173EC493FFAA7 /* NostrVpnReleaseJoinUITests.swift */,
@@ -403,7 +406,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					A8A78E72E9E78A3018055001 = {
 						ProvisioningStyle = Automatic;
@@ -527,6 +530,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B5E73070FDD703BDC74A1A4B /* NostrVpnFileShareUITests.swift in Sources */,
 				A757DAFBD074C65BC43CAA42 /* NostrVpnIosUITests.swift in Sources */,
 				B9900FE8565EC1E1E2F42891 /* NostrVpnPhysicalGateSupport.swift in Sources */,
 				E5BDA219E4E57B6EEE6D73C1 /* NostrVpnReleaseJoinUITests.swift in Sources */,
@@ -714,7 +718,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4001033;
+				CURRENT_PROJECT_VERSION = 4001039;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -734,7 +738,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 4.1.23;
+				MARKETING_VERSION = 4.1.29;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				NVPN_IOS_APP_GROUP_IDENTIFIER = group.fi.siriusbusiness.nvpn.shared;
@@ -867,10 +871,16 @@
 				);
 				HEADER_SEARCH_PATHS = "$(PROJECT_DIR)/Bindings";
 				INFOPLIST_FILE = PacketTunnel/Info.plist;
+				LD_EXPORT_SYMBOLS = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_start",
+					"-Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_send",
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = fi.siriusbusiness.nvpn.PacketTunnel;
 				PRODUCT_MODULE_NAME = PacketTunnel;
@@ -917,7 +927,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4001033;
+				CURRENT_PROJECT_VERSION = 4001039;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -931,7 +941,8 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 4.1.23;
+				LD_EXPORT_SYMBOLS = NO;
+				MARKETING_VERSION = 4.1.29;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				NVPN_IOS_APP_GROUP_IDENTIFIER = group.fi.siriusbusiness.nvpn.shared;
@@ -940,7 +951,7 @@
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
 				SWIFT_VERSION = 5.0;
 				VERSIONING_SYSTEM = "apple-generic";
 			};
@@ -1008,7 +1019,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 4001033;
+				CURRENT_PROJECT_VERSION = 4001039;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -1028,7 +1039,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				MARKETING_VERSION = 4.1.23;
+				MARKETING_VERSION = 4.1.29;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				NVPN_IOS_APP_GROUP_IDENTIFIER = group.fi.siriusbusiness.nvpn.shared;

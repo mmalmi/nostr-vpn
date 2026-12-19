@@ -356,7 +356,7 @@
                     outgoing.participant_pubkey,
                     participant_key,
                     outgoing.endpoint_node_addr,
-                    outgoing.bytes,
+                    FipsEndpointData::new(outgoing.bytes),
                 );
             }
         }

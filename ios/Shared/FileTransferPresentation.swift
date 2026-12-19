@@ -18,6 +18,7 @@ struct FileTransferPresentation: Decodable, Identifiable, Sendable {
 
     var person: String { peerName.isEmpty ? "Device …\(peerNpub.suffix(6))" : peerName }
     var isIncomingOffer: Bool { !isSender && status == "offered" }
+    var dismissible: Bool { ["failed", "cancelled", "declined"].contains(status) }
     var title: String {
         guard let first = files.first else { return "Files" }
         return files.count == 1 ? first.name : "\(first.name) + \(files.count - 1)"
@@ -47,6 +48,27 @@ struct FileTransferPresentation: Decodable, Identifiable, Sendable {
     }
     static func bytes(_ value: UInt64) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(clamping: value), countStyle: .file)
+    }
+}
+
+struct FileTransferDismissals {
+    private static let key = "dismissed-file-transfers"
+    private let defaults: UserDefaults
+    private var ids: Set<String>
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        ids = Set(defaults.stringArray(forKey: Self.key) ?? [])
+    }
+
+    func contains(_ transfer: FileTransferPresentation) -> Bool {
+        transfer.dismissible && ids.contains(transfer.id)
+    }
+
+    mutating func dismiss(_ transfer: FileTransferPresentation) {
+        guard transfer.dismissible else { return }
+        ids.insert(transfer.id)
+        defaults.set(ids.sorted(), forKey: Self.key)
     }
 }
 

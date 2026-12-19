@@ -360,16 +360,15 @@ pub(super) fn apply_paid_exit_session_opens(
                 authenticated_source_ip: peers.iter().find_map(|peer| {
                     (peer.connected
                         && matches!(peer.transport_type.as_deref(), Some("udp" | "tcp"))
-                        && normalize_nostr_pubkey(&peer.npub).ok().as_deref()
-                            == Some(buyer_pubkey.as_str()))
-                    .then(|| {
-                        peer.transport_addr
-                            .as_deref()?
-                            .parse::<std::net::SocketAddr>()
-                            .ok()
-                    })
-                    .flatten()
-                    .map(|address| address.ip())
+                        && peer.pubkey_hex() == buyer_pubkey)
+                        .then(|| {
+                            peer.transport_addr
+                                .as_deref()?
+                                .parse::<std::net::SocketAddr>()
+                                .ok()
+                        })
+                        .flatten()
+                        .map(|address| address.ip())
                 }),
                 seller_npub: seller_npub.clone(),
                 config: app.paid_exit.clone(),
@@ -579,20 +578,33 @@ pub(super) fn flush_fips_paid_route_usage(
     config_path: &Path,
     now_unix: u64,
     active_millis_delta: u64,
+    last_idle_store_stamp: &mut Option<(
+        Option<nostr_vpn_core::paid_route_store::PaidRouteStoreFileStamp>,
+        bool,
+    )>,
 ) -> Result<PaidExitUsageFlush> {
     let store_path = paid_route_store_file_path(config_path);
-    update_paid_route_store(&store_path, |store| {
+    let store_stamp = nostr_vpn_core::paid_route_store::paid_route_store_file_stamp(&store_path);
+    let idle_key = (store_stamp, app.paid_exit.enabled);
+    let has_active_accounting =
+        runtime.has_pending_paid_route_usage() || app.public_paid_exit_node_pubkey_hex().is_some();
+    if !has_active_accounting && *last_idle_store_stamp == Some(idle_key) {
+        return Ok(PaidExitUsageFlush::default());
+    }
+    let mut store_is_idle = false;
+    let flush = update_paid_route_store(&store_path, |store| {
         let mut changed = false;
-        let seller_admission_routing_before = if app.paid_exit.enabled {
-            paid_route_seller_admission_routing_signature(
-                &store.seller_admissions(&app.paid_exit, now_unix),
-            )
+        let seller_admissions = if app.paid_exit.enabled {
+            store.seller_admissions(&app.paid_exit, now_unix)
         } else {
             Vec::new()
         };
+        let seller_admission_routing_before =
+            paid_route_seller_admission_routing_signature(&seller_admissions);
 
-        if let Some(seller) = store.pending_probe_seller() {
-            let seller_pubkey = normalize_nostr_pubkey(&seller)?;
+        let pending_probe_seller = store.pending_probe_seller();
+        if let Some(seller) = pending_probe_seller.as_deref() {
+            let seller_pubkey = normalize_nostr_pubkey(seller)?;
             let usage_delta = runtime.drain_paid_route_usage(&seller_pubkey)?;
             if !usage_delta.is_empty() {
                 store.record_buyer_usage(RecordPaidRouteBuyerUsageRequest {
@@ -623,7 +635,7 @@ pub(super) fn flush_fips_paid_route_usage(
         }
 
         if app.paid_exit.enabled {
-            for admission in store.seller_admissions(&app.paid_exit, now_unix) {
+            for admission in seller_admissions {
                 let mut usage_delta = runtime.drain_paid_route_usage(&admission.buyer_pubkey)?;
                 if admission.allow_routing {
                     usage_delta.active_millis = usage_delta
@@ -651,12 +663,21 @@ pub(super) fn flush_fips_paid_route_usage(
         } else {
             seller_admission_routing_before.clone()
         };
+        let has_routable_seller_admission = seller_admission_routing_after
+            .iter()
+            .any(|(_, _, allow_routing)| *allow_routing);
+        store_is_idle = !has_active_accounting
+            && !changed
+            && pending_probe_seller.is_none()
+            && !has_routable_seller_admission;
         Ok(PaidExitUsageFlush {
             seller_admission_changed: seller_admission_routing_after
                 != seller_admission_routing_before,
             buyer_delta,
         })
-    })
+    })?;
+    *last_idle_store_stamp = store_is_idle.then_some(idle_key);
+    Ok(flush)
 }
 
 fn paid_route_seller_admission_routing_signature(

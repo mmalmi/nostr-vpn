@@ -24,14 +24,9 @@ impl AsRawFd for BorrowedTunFd {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct TunPipelinePacket {
-    bytes: Vec<u8>,
+    bytes: FipsEndpointData,
     destination: Option<IpAddr>,
 }
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-// Enough for FSP header + inner header + tag, session-datagram header,
-// and outer FMP header + timestamp + tag without another hot-path allocation.
-const FIPS_ENDPOINT_PACKET_HEADROOM: usize = 128;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 type TunPipelineBatch = Vec<TunPipelinePacket>;
@@ -93,8 +88,85 @@ impl DirectTunWriteBatch {
 
 #[cfg(feature = "paid-exit")]
 #[derive(Default)]
+struct FipsPaidRouteAccountingCell {
+    outbound_active: AtomicBool,
+    inbound_active: AtomicBool,
+    pending_usage: AtomicBool,
+    inner: Mutex<FipsPaidRouteAccounting>,
+}
+
+#[cfg(feature = "paid-exit")]
+struct FipsPaidRouteAccountingGuard<'a> {
+    cell: &'a FipsPaidRouteAccountingCell,
+    guard: std::sync::MutexGuard<'a, FipsPaidRouteAccounting>,
+}
+
+#[cfg(feature = "paid-exit")]
+impl std::ops::Deref for FipsPaidRouteAccountingGuard<'_> {
+    type Target = FipsPaidRouteAccounting;
+
+    fn deref(&self) -> &Self::Target {
+        &self.guard
+    }
+}
+
+#[cfg(feature = "paid-exit")]
+impl std::ops::DerefMut for FipsPaidRouteAccountingGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.guard
+    }
+}
+
+#[cfg(feature = "paid-exit")]
+impl Drop for FipsPaidRouteAccountingGuard<'_> {
+    fn drop(&mut self) {
+        let has_peers = !self.guard.peers.is_empty();
+        let outbound_active = has_peers || !self.guard.credit_uploads.is_empty();
+        self.cell.inbound_active.store(has_peers, Ordering::Release);
+        self.cell
+            .outbound_active
+            .store(outbound_active, Ordering::Release);
+        self.cell
+            .pending_usage
+            .store(self.guard.pending_peers > 0, Ordering::Release);
+    }
+}
+
+#[cfg(feature = "paid-exit")]
+impl FipsPaidRouteAccountingCell {
+    fn lock(&self) -> Result<FipsPaidRouteAccountingGuard<'_>> {
+        let guard = self
+            .inner
+            .lock()
+            .map_err(|_| anyhow!("FIPS paid route accounting lock poisoned"))?;
+        Ok(FipsPaidRouteAccountingGuard { cell: self, guard })
+    }
+
+    fn lock_if_outbound_active(&self) -> Result<Option<FipsPaidRouteAccountingGuard<'_>>> {
+        if !self.outbound_active.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        self.lock().map(Some)
+    }
+
+    fn lock_if_inbound_active(&self) -> Result<Option<FipsPaidRouteAccountingGuard<'_>>> {
+        if !self.inbound_active.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        self.lock().map(Some)
+    }
+
+    fn has_pending_usage(&self) -> bool {
+        self.pending_usage.load(Ordering::Acquire)
+    }
+}
+
+#[cfg(feature = "paid-exit")]
+#[derive(Default)]
 struct FipsPaidRouteAccounting {
+    credit_uploads: HashMap<ParticipantPubkeyBytes, credit::BuyerMeter>,
     peers: HashMap<ParticipantPubkeyBytes, FipsPaidRoutePeerAccounting>,
+    pending_peers: usize,
 }
 
 #[cfg(feature = "paid-exit")]
@@ -151,6 +223,11 @@ impl FipsPaidRouteAccounting {
             next_peers.insert(peer.participant_pubkey, state);
         }
         self.peers = next_peers;
+        self.pending_peers = self
+            .peers
+            .values()
+            .filter(|peer| !peer.pending.is_empty())
+            .count();
     }
 
     fn record_outbound(
@@ -159,19 +236,34 @@ impl FipsPaidRouteAccounting {
         participant_key: Option<&ParticipantPubkeyBytes>,
         packet: &[u8],
     ) {
-        let Some(peer) = self.peer_mut(participant, participant_key) else {
-            return;
+        if !self.credit_uploads.is_empty()
+            && let Some(key) = participant_key
+                .copied()
+                .or_else(|| participant.and_then(participant_pubkey_bytes))
+            && let Some(meter) = self.credit_uploads.get_mut(&key)
+        {
+            meter.observe(packet)
+        }
+        let became_non_empty = {
+            let Some(peer) = self.peer_mut(participant, participant_key) else {
+                return;
+            };
+            let delta = match peer.role {
+                Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
+                    peer.accountant.record_outbound_packet(packet)
+                }
+                Some(FipsPaidRouteAccountingRole::LocalSeller) => {
+                    peer.accountant.record_inbound_packet(packet)
+                }
+                None => return,
+            };
+            let was_empty = peer.pending.is_empty();
+            peer.pending.add_assign(&delta);
+            was_empty && !peer.pending.is_empty()
         };
-        let delta = match peer.role {
-            Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
-                peer.accountant.record_outbound_packet(packet)
-            }
-            Some(FipsPaidRouteAccountingRole::LocalSeller) => {
-                peer.accountant.record_inbound_packet(packet)
-            }
-            None => return,
-        };
-        peer.pending.add_assign(&delta);
+        if became_non_empty {
+            self.pending_peers = self.pending_peers.saturating_add(1);
+        }
     }
 
     fn record_inbound(
@@ -180,26 +272,37 @@ impl FipsPaidRouteAccounting {
         participant_key: Option<&ParticipantPubkeyBytes>,
         packet: &[u8],
     ) {
-        let Some(peer) = self.peer_mut(participant, participant_key) else {
-            return;
+        let became_non_empty = {
+            let Some(peer) = self.peer_mut(participant, participant_key) else {
+                return;
+            };
+            let delta = match peer.role {
+                Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
+                    peer.accountant.record_inbound_packet(packet)
+                }
+                Some(FipsPaidRouteAccountingRole::LocalSeller) => {
+                    peer.accountant.record_outbound_packet(packet)
+                }
+                None => return,
+            };
+            let was_empty = peer.pending.is_empty();
+            peer.pending.add_assign(&delta);
+            was_empty && !peer.pending.is_empty()
         };
-        let delta = match peer.role {
-            Some(FipsPaidRouteAccountingRole::LocalBuyer) => {
-                peer.accountant.record_inbound_packet(packet)
-            }
-            Some(FipsPaidRouteAccountingRole::LocalSeller) => {
-                peer.accountant.record_outbound_packet(packet)
-            }
-            None => return,
-        };
-        peer.pending.add_assign(&delta);
+        if became_non_empty {
+            self.pending_peers = self.pending_peers.saturating_add(1);
+        }
     }
 
     fn drain(&mut self, participant: &str) -> PaidRouteUsage {
         if let Some(key) = participant_pubkey_bytes(participant)
             && let Some(peer) = self.peers.get_mut(&key)
         {
-            return std::mem::take(&mut peer.pending);
+            let drained = std::mem::take(&mut peer.pending);
+            if !drained.is_empty() {
+                self.pending_peers = self.pending_peers.saturating_sub(1);
+            }
+            return drained;
         }
         PaidRouteUsage::default()
     }
@@ -225,6 +328,7 @@ struct FipsMeshRecvWorker {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 struct FipsTunSendWorker {
     stop: Arc<AtomicBool>,
+    wake_writer: std::os::unix::net::UnixStream,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -235,43 +339,29 @@ struct FipsHostRecvWorker {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl TunPipelinePacket {
+    #[cfg(test)]
     fn new(bytes: Vec<u8>) -> Self {
-        let destination = packet_endpoints(&bytes).map(|(_, destination)| destination);
-        Self::from_destination(bytes, destination)
+        Self::from_data(FipsEndpointData::new(bytes))
     }
 
-    fn from_destination(mut bytes: Vec<u8>, destination: Option<IpAddr>) -> Self {
-        reserve_fips_endpoint_headroom(&mut bytes);
-        Self {
-            bytes,
-            destination,
-        }
+    #[cfg(test)]
+    fn from_destination(bytes: Vec<u8>, destination: Option<IpAddr>) -> Self {
+        Self::from_data_with_destination(FipsEndpointData::new(bytes), destination)
+    }
+
+    fn from_data(bytes: FipsEndpointData) -> Self {
+        let destination = packet_endpoints(bytes.as_slice()).map(|(_, destination)| destination);
+        Self::from_data_with_destination(bytes, destination)
+    }
+
+    fn from_data_with_destination(bytes: FipsEndpointData, destination: Option<IpAddr>) -> Self {
+        Self { bytes, destination }
     }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn tun_pipeline_packet_targets_fips_host(packet: &TunPipelinePacket) -> bool {
     matches!(packet.destination, Some(IpAddr::V6(address)) if address.octets()[0] == 0xfd)
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn vec_with_fips_endpoint_headroom(len: usize) -> Vec<u8> {
-    Vec::with_capacity(len.saturating_add(FIPS_ENDPOINT_PACKET_HEADROOM))
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn copy_with_fips_endpoint_headroom(bytes: &[u8]) -> Vec<u8> {
-    let mut owned = vec_with_fips_endpoint_headroom(bytes.len());
-    owned.extend_from_slice(bytes);
-    owned
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-fn reserve_fips_endpoint_headroom(bytes: &mut Vec<u8>) {
-    let needed = bytes.len().saturating_add(FIPS_ENDPOINT_PACKET_HEADROOM);
-    if bytes.capacity() < needed {
-        bytes.reserve(needed - bytes.capacity());
-    }
 }
 
 struct FipsEndpointControlReply {
@@ -312,7 +402,7 @@ struct FipsEndpointIdentitySendRun {
     participant_fallback: Option<String>,
     participant_key: Option<ParticipantPubkeyBytes>,
     identity: PeerIdentity,
-    payloads: Vec<Vec<u8>>,
+    payloads: Vec<FipsEndpointData>,
     bytes_len: usize,
 }
 
@@ -321,7 +411,7 @@ impl FipsEndpointIdentitySendRun {
         participant_fallback: Option<String>,
         participant_key: Option<ParticipantPubkeyBytes>,
         identity: PeerIdentity,
-        payload: Vec<u8>,
+        payload: FipsEndpointData,
     ) -> Self {
         let mut run = Self {
             participant_fallback,
@@ -334,7 +424,7 @@ impl FipsEndpointIdentitySendRun {
         run
     }
 
-    fn push_payload(&mut self, payload: Vec<u8>) {
+    fn push_payload(&mut self, payload: FipsEndpointData) {
         let bytes_len = payload.len();
         self.payloads.push(payload);
         self.bytes_len = self.bytes_len.saturating_add(bytes_len);

@@ -2,6 +2,94 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.1.29 - 2026-12-18
+
+### Release notes
+
+- Added `nvpn userspace` on Linux, macOS, and Windows. An approved profile can
+  now reach mesh services over a local SOCKS5 or HTTP CONNECT proxy without
+  administrator privileges or system network changes.
+- Fixed Windows service reloads after joining a network by protecting route
+  cleanup records before writing them into a user profile.
+- Updated FIPS (`0.4.135`), FIPS TCP (`0.2.69`), file transfer (`0.1.20`), and
+  Nostr Pubsub (`fips 0.7.6`) with direct WebRTC route upgrade fixes,
+  1-second maintenance forwarding stall elimination, and upstream protocol
+  compatibility backports.
+- Eliminated periodic daemon disk I/O stalls by offloading state persistence
+  and outbox scans onto a coalesced background worker and routing Linux
+  volatile instance state to `/run/nvpn-<instance>`.
+- Adopted unified Haps release discovery and automatic Haps-managed update
+  delegation (`hashtree-updater 0.3.15`), and updated `nostr-social-graph` to
+  `0.2.7`.
+- Hardened Windows `ProgramData` service configuration, lock, and secret
+  ACLs, skipped hidden macOS window redraws while keeping the tray live,
+  fixed mobile WebRTC/0-relay STUN leaks and idle outbox polling, and exposed
+  the StartOS peer UDP port for direct FIPS connections.
+
+## 4.1.28 - 2026-12-08
+
+### Release notes
+
+- Fixed a macOS post-install background service startup race so the system
+  service starts reliably right after installing or upgrading the app.
+- Allowed failed, cancelled, and declined iOS file transfers to stay dismissed
+  across app reloads without hiding future transfers.
+- Updated `serde_json` to `1.0.157` to resolve upstream JSON parsing security
+  advisories (`RUSTSEC-2026-0649`, `RUSTSEC-2026-0650`).
+- Made GitHub Releases an optional mirror in local release publication so
+  Hashtree remains the canonical release target, and hardened release pipeline
+  checks.
+
+## 4.1.27 - 2026-12-06
+
+### Release notes
+
+- Updated FIPS (`0.4.134`), FIPS TCP (`0.2.68`), file transfer (`0.1.19`), and
+  Nostr Pubsub (`fips 0.7.5`) with pooled dataplane buffers, faster macOS utun
+  reads, cached WebRTC/DTLS state, on-demand AEAD worker scaling, fast-path idle
+  open-discovery and peer snapshots, immediate promotion for confirmed
+  same-carrier UDP roams, and Rust 1.99 mobile build compatibility.
+- Boosted Linux Wi-Fi throughput and slashed idle CPU and memory use by caching
+  DNS-over-TLS configuration and skipping redundant peer-path refreshes on
+  established direct links.
+- Accelerated WireGuard exit tunnels and lowered battery drain with batched UDP
+  RX/TX, direct pooled mobile inbound delivery, adaptive idle timer pacing, and
+  a fast-path flow filter cache.
+- Reduced background CPU, wakeups, and memory across Android and iOS with
+  event-driven `kqueue`/`inotify` queue watchers, revision-gated mobile
+  paid-exit sync, bounded wallet worker threads, and `autoreleasepool` packet
+  writes on iOS.
+
+## 4.1.25 - 2026-12-03
+
+### Release notes
+
+- Significantly reduced app download and install sizes across macOS, iOS,
+  Android, Linux, Windows, Umbrel, and StartOS while keeping VPN dataplane and
+  cryptographic code optimized for speed.
+- Restricted the StartOS control panel to its authenticated StartOS proxy and
+  honored the selected system service profile (`--config`) in the Linux desktop
+  app.
+- Desktop apps now let you dismiss update notices and automatically clear
+  completed update banners.
+- Cleaned up Linux updater logging, added store listing metadata, and improved
+  release packaging and verification reliability.
+
+## 4.1.24 - 2026-12-01
+
+### Release notes
+
+- Updated FIPS (`0.4.125`), Nostr Pubsub (`0.1.24` / `fips 0.6.8` / `relay 0.1.16`),
+  and Hashtree (`0.3.3` / updater `0.3.1`) for faster, more resilient mesh
+  routing, relay recovery, and signed update verification.
+- Batched VPN packet processing, improved Android TUN shutdown wakeups, and
+  refreshed macOS endpoint routes after underlay DHCP changes.
+- Brought the Linux desktop app up to macOS and Windows parity, added
+  single-color tray icons on Linux and Windows, and improved Linux local DNS
+  resolver coexistence.
+- Hardened config, daemon control, wallet, updater, and platform file-handling
+  security checks, and updated payment and URL dependencies.
+
 ## 4.1.23 - 2026-11-18
 
 ### Release notes

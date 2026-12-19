@@ -633,13 +633,13 @@ pub use wallet_offers::normalize_paid_route_mint_url;
 
 pub use automatic_selection::{
     PAID_ROUTE_AUTO_MAX_CHANNEL_CAPACITY_SAT, PAID_ROUTE_AUTO_MAX_PRICE_MSAT_PER_GB,
-    PAID_ROUTE_AUTO_MIN_FREE_PROBE_BYTES,
+    PAID_ROUTE_AUTO_MIN_FREE_PROBE_BYTES, PAID_ROUTE_MIN_CHANNEL_EXPIRY_SECS,
 };
 pub use persistence::{
-    acknowledge_paid_route_payment_outbox, apply_paid_route_seller_payment_file,
-    load_paid_route_store, paid_route_offer_store_key, paid_route_payment_id,
-    paid_route_payment_outbox_directory, paid_route_store_file_path, update_paid_route_store,
-    upsert_paid_route_offer,
+    PaidRouteStoreFileStamp, acknowledge_paid_route_payment_outbox,
+    apply_paid_route_seller_payment_file, load_paid_route_store, paid_route_offer_store_key,
+    paid_route_payment_id, paid_route_payment_outbox_directory, paid_route_store_file_path,
+    paid_route_store_file_stamp, update_paid_route_store, upsert_paid_route_offer,
 };
 use persistence::{default_version, is_zero};
 #[cfg(test)]

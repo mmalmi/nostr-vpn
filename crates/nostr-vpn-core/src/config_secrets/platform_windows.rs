@@ -30,7 +30,7 @@ mod platform {
 
     pub(super) fn read_secret(path: &Path, kind: ConfigSecret) -> Result<Option<String>> {
         let path = secret_path(path, kind);
-        let bytes = match fs::read(&path) {
+        let bytes = match crate::windows_file_security::read_verified_file_bytes(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => {
@@ -53,11 +53,16 @@ mod platform {
     pub(super) fn write_secret(path: &Path, kind: ConfigSecret, value: &str) -> Result<()> {
         let secret_path = secret_path(path, kind);
         if let Some(parent) = secret_path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create {}", parent.display()))?;
+            if crate::windows_file_security::is_protected_windows_machine_dir(parent) {
+                crate::windows_file_security::ensure_protected_machine_dir(parent)
+                    .with_context(|| format!("failed to secure {}", parent.display()))?;
+            } else {
+                fs::create_dir_all(parent)
+                    .with_context(|| format!("failed to create {}", parent.display()))?;
+            }
         }
         let encrypted = dpapi_protect(value.as_bytes())?;
-        fs::write(&secret_path, encrypted)
+        crate::config::write_private_file_preserving_user_owner(&secret_path, &encrypted)
             .with_context(|| format!("failed to write {}", secret_path.display()))
     }
 
@@ -130,8 +135,23 @@ mod platform {
     }
 
     unsafe fn blob_to_vec_and_free(blob: CRYPT_INTEGER_BLOB) -> Vec<u8> {
-        let bytes =
-            unsafe { std::slice::from_raw_parts(blob.pbData, blob.cbData as usize) }.to_vec();
+        if blob.pbData.is_null() {
+            return Vec::new();
+        }
+        let len = blob.cbData as usize;
+        let bytes = if len == 0 {
+            Vec::new()
+        } else {
+            let slice = unsafe { std::slice::from_raw_parts(blob.pbData, len) };
+            let copied = slice.to_vec();
+            for offset in 0..len {
+                // SAFETY: blob.pbData is valid for `len` writable bytes returned by DPAPI.
+                unsafe {
+                    std::ptr::write_volatile(blob.pbData.add(offset), 0);
+                }
+            }
+            copied
+        };
         unsafe {
             LocalFree(blob.pbData.cast());
         }

@@ -34,6 +34,10 @@ settings:
     NVPN_IOS_BUNDLE_ID: ${NVPN_IOS_BUNDLE_ID}
     NVPN_IOS_PACKET_TUNNEL_BUNDLE_ID: ${NVPN_IOS_PACKET_TUNNEL_BUNDLE_ID}
     NVPN_IOS_APP_GROUP_IDENTIFIER: ${NVPN_IOS_APP_GROUP_IDENTIFIER}
+  configs:
+    Release:
+      LD_EXPORT_SYMBOLS: NO
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
 
 targets:
   NostrVpnIos:
@@ -132,6 +136,11 @@ targets:
         Release:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: $(NVPN_IOS_CODE_SIGN_IDENTITY)
+          LD_EXPORT_SYMBOLS: YES
+          OTHER_LDFLAGS:
+            - $(inherited)
+            - -Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_start
+            - -Wl,-exported_symbol,_nostr_vpn_mobile_tunnel_packet_flow_send
           PROVISIONING_PROFILE: $(NVPN_IOS_PACKET_TUNNEL_PROVISIONING_PROFILE_UUID)
     dependencies:
       - framework: Frameworks/NostrVpnAppCore.xcframework
@@ -168,6 +177,7 @@ schemes:
       targets:
         - NostrVpnIosUITests
       environmentVariables:
+        NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH: "$(NVPN_XCUITEST_FILE_TRANSFER_STATE_PATH)"
         NVPN_XCUITEST_RUN_ID: "$(NVPN_XCUITEST_RUN_ID)"
         NVPN_XCUITEST_EXIT_DNS_SPEC_BASE64: "$(NVPN_XCUITEST_EXIT_DNS_SPEC_BASE64)"
         NVPN_XCUITEST_CONNECTED_DIRECT_GATE: "$(NVPN_XCUITEST_CONNECTED_DIRECT_GATE)"

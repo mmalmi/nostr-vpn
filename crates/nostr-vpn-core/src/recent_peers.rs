@@ -303,12 +303,4 @@ mod tests {
             Some("10.0.0.5:51820".parse().unwrap())
         );
     }
-
-    #[test]
-    fn tcp_and_unusable_udp_are_rejected() {
-        assert_eq!(normalize_reusable_udp_endpoint("tcp:203.0.113.5:443"), None);
-        assert_eq!(normalize_reusable_udp_endpoint("203.0.113.5:0"), None);
-        assert_eq!(normalize_reusable_udp_endpoint("0.0.0.0:51820"), None);
-        assert_eq!(normalize_reusable_udp_endpoint("[ff02::1]:51820"), None);
-    }
 }

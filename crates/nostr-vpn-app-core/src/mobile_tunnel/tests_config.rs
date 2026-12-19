@@ -49,7 +49,7 @@
                 None,
                 Some(participant_key),
                 endpoint_node_addr,
-                vec![1],
+                FipsEndpointData::new(vec![1]),
             )
             .is_none()
         );
@@ -60,7 +60,7 @@
                 None,
                 Some(participant_key),
                 endpoint_node_addr,
-                vec![2],
+                FipsEndpointData::new(vec![2]),
             )
             .is_none()
         );
@@ -70,7 +70,6 @@
             participant_key: run_participant_key,
             identity: run_identity,
             payloads,
-            packet_count,
             ..
         }) = run.as_ref()
         else {
@@ -79,8 +78,13 @@
         assert!(run_participant_fallback.is_none());
         assert_eq!(*run_participant_key, Some(participant_key));
         assert_eq!(*run_identity, identity);
-        assert_eq!(*packet_count, 2);
-        assert_eq!(*payloads, vec![vec![1], vec![2]]);
+        assert_eq!(
+            *payloads,
+            vec![
+                FipsEndpointData::new(vec![1]),
+                FipsEndpointData::new(vec![2]),
+            ]
+        );
 
         let previous = push_mobile_endpoint_send_run(
             &mut run,
@@ -88,16 +92,16 @@
             Some("other".to_string()),
             None,
             [9; 16],
-            vec![3],
+            FipsEndpointData::new(vec![3]),
         )
         .expect("peer change should flush previous run");
-        let MobileEndpointSendRun {
-            packet_count,
-            payloads,
-            ..
-        } = previous;
-        assert_eq!(packet_count, 2);
-        assert_eq!(payloads, vec![vec![1], vec![2]]);
+        assert_eq!(
+            previous.payloads,
+            vec![
+                FipsEndpointData::new(vec![1]),
+                FipsEndpointData::new(vec![2]),
+            ]
+        );
         assert!(run.is_none());
     }
 
@@ -307,12 +311,12 @@
                 ..MobilePeerPresence::default()
             },
         );
-        let endpoint_node_addr = *PeerIdentity::from_npub(&config.peers[0].endpoint_npub)
-            .expect("endpoint identity")
-            .node_addr();
+        let endpoint_identity =
+            PeerIdentity::from_npub(&config.peers[0].endpoint_npub).expect("endpoint identity");
         let endpoint_peer = FipsEndpointPeer {
             npub: config.peers[0].endpoint_npub.clone(),
-            node_addr: endpoint_node_addr,
+            identity: endpoint_identity,
+            node_addr: *endpoint_identity.node_addr(),
             connected: false,
             transport_addr: None,
             transport_type: None,

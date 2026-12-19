@@ -10,7 +10,10 @@
     <AssemblyName>NostrVpn.Windows</AssemblyName>
     <RootNamespace>NostrVpn.Windows</RootNamespace>
     <ApplicationIcon>Assets\nostr-vpn.ico</ApplicationIcon>
-    <Version>4.1.23</Version>
+    <Version>4.1.29</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
     <NvpnCargoArtifactsDir Condition="'$(NvpnCargoArtifactsDir)' == ''">..\..\target\$(Configuration)</NvpnCargoArtifactsDir>
   </PropertyGroup>
 

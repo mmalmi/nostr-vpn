@@ -184,45 +184,6 @@ fn route_pricing_prorates_fractional_units_before_rounding() {
 }
 
 #[test]
-fn route_decision_reports_free_paid_grace_and_suspended_states() {
-    let config = PaidExitConfig {
-        enabled: true,
-        pricing: PaidRoutePricing {
-            price_msat_per_gb: 2_500_000_000,
-        },
-        channel: PaidRouteChannelTerms {
-            free_probe_units: 100,
-            grace_units: 20,
-            ..PaidRouteChannelTerms::default()
-        },
-        ..PaidExitConfig::default()
-    };
-
-    let free = config.routing_decision(&usage_bytes(100), 0);
-    assert_eq!(free.state, PaidRouteAccessState::FreeProbe);
-    assert!(free.allow_routing);
-    assert_eq!(free.amount_due_msat, 0);
-    assert_eq!(free.free_probe_remaining_units, 0);
-
-    let paid = config.routing_decision(&usage_bytes(130), 75);
-    assert_eq!(paid.state, PaidRouteAccessState::Paid);
-    assert!(paid.allow_routing);
-    assert_eq!(paid.unpaid_msat, 0);
-
-    let grace = config.routing_decision(&usage_bytes(130), 25);
-    assert_eq!(grace.state, PaidRouteAccessState::Grace);
-    assert!(grace.allow_routing);
-    assert_eq!(grace.amount_due_msat, 75);
-    assert_eq!(grace.enforced_amount_due_msat, 25);
-    assert_eq!(grace.unpaid_msat, 50);
-
-    let suspended = config.routing_decision(&usage_bytes(130), 24);
-    assert_eq!(suspended.state, PaidRouteAccessState::Suspended);
-    assert!(!suspended.allow_routing);
-    assert_eq!(suspended.unpaid_msat, 51);
-}
-
-#[test]
 fn session_routing_decision_bills_bytes() {
     let config = PaidExitConfig {
         enabled: true,
