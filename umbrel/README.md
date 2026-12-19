@@ -10,6 +10,25 @@ This directory contains the Umbrel app template:
 - `Dockerfile` builds the Svelte control panel, `nvpn`, and `nvpn-web` into one
   multi-stage image.
 
+## Connect from outside home with a FRITZ!Box
+
+First try reaching your Umbrel from an enrolled phone on mobile data with
+Wi-Fi off. If direct UDP fails and your router has a public IPv4 address,
+you can forward just the VPN peer port.
+
+1. In the Umbrel daemon terminal, run
+   `nvpn status --config /data/config/nvpn/config.toml`. Check the running
+   daemon's `listen_port` (normally 51820). If it is zero, resolve the
+   listener problem before changing the router.
+2. On the FRITZ!Box, open **Internet → Permit Access → Port Sharing**.
+   Select the Umbrel device or add it with **Add Device for Sharing**.
+3. Choose **New Sharing → Port Sharing → Other application**. Select **UDP**
+   and use the same listen port for both ends of the range and the external
+   port. Save the rule and repeat the mobile data test.
+
+Keep the web panel private. This single rule needs no automatic port sharing
+permission. See the [FRITZ!Box port sharing guide](https://uk.fritz.com/service/knowledge-base/dok/FRITZ-Box-3490/893_Setting-up-static-port-sharing/).
+
 ## Local validation
 
 From the repository root:

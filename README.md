@@ -6,7 +6,7 @@
 
 `nostr-vpn` is a Tailscale-style private mesh VPN with a data plane powered by [our independently evolved FIPS implementation](https://github.com/mmalmi/fips), based on the [original FIPS project](https://github.com/jmcorgan/fips). It also includes an experimental marketplace for byte-metered public exit nodes paid in Bitcoin through Cashu.
 
-Nostr identities and signed rosters control enrollment; peers connect directly when possible and route through FIPS neighbors when direct UDP is unavailable. MagicDNS, subnet routes, exit nodes, and WireGuard upstream egress are built in. The project includes the `nvpn` CLI and daemon plus native apps for macOS, Linux, Windows, Android, and iOS.
+Nostr identities and signed rosters control enrollment. Peers connect directly when possible and route through FIPS neighbors when direct UDP is unavailable. MagicDNS, exit nodes, and WireGuard upstream egress are built in. Devices can advertise subnets, but other members [do not automatically install those routes](https://github.com/mmalmi/nostr-vpn/issues/191). The project includes the `nvpn` CLI and daemon plus native apps for macOS, Linux, Windows, Android, and iOS.
 
 Connect people, servers, and agent hosts without an email, phone number, or VPN
 provider account. See [agent onboarding and headless approval](docs/agents.md)
@@ -77,6 +77,13 @@ On Windows, run `nvpn service install` from an elevated shell and check it with
 `nvpn service status`.
 
 Linux update checks select packages for your distribution and architecture. Automatic downloads stay in the background and are remembered across app restarts. Choose **Show download** to open the folder and install the package; the app never opens an installer or browser automatically.
+
+On Debian, the package updates `/usr/bin/nvpn`. A separate copy installed by
+`service install` or `install-cli` in `/usr/local/bin` can stay on an older
+version. After an upgrade, compare `/usr/bin/nvpn version` with `nvpn version`.
+For a system service, run `/usr/bin/nvpn service status --config <path>` with
+the service's config path. Check `service_binary` and `service_binary_version`
+for the executable on disk. Restarting loads that copy, even if it is stale.
 
 ## Userspace proxy
 
