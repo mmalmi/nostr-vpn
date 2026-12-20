@@ -261,10 +261,13 @@ extension RootView {
     }
 
     func deviceAvailabilityText(_ network: NativeNetworkState) -> String {
+        let deviceWord = network.expectedCount == 1 ? "device" : "devices"
+        if !network.enabled {
+            return "Inactive · \(network.expectedCount) \(deviceWord)"
+        }
         if network.expectedCount == 0 {
             return "No devices"
         }
-        let deviceWord = network.expectedCount == 1 ? "device" : "devices"
         return "\(network.onlineCount) online · \(network.expectedCount) \(deviceWord)"
     }
 

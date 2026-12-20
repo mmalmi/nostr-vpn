@@ -157,16 +157,13 @@ extension RootView {
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .accessibilityLabel("Share with trusted devices")
-                .disabled(manager.actionInFlight)
+                .disabled(manager.actionInFlight || activeNetwork == nil)
             }
-            Text("Only devices in \(shownNetworkLabel) can use this Mac's internet. Nothing is offered publicly.")
+            Text(activeNetwork.map { "Only devices in \(displayName($0)) can use this Mac's internet. Nothing is offered publicly." }
+                 ?? "Activate a network to share with trusted devices.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-    }
-
-    var shownNetworkLabel: String {
-        shownNetwork.map(displayName) ?? "this network"
     }
 
     var paidExitSellerSummaryText: String {

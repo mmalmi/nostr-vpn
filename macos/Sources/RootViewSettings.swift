@@ -423,7 +423,7 @@ extension RootView {
             if let network = shownNetwork {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
                     GridRow {
-                        label(network.enabled ? "Active" : "Shown")
+                        label(network.enabled ? "Active" : "Inactive")
                         TextField("Name", text: networkNameBinding(network))
                         Button {
                             manager.renameNetwork(networkId: network.id, name: networkNameDrafts[network.id] ?? network.name)
@@ -495,7 +495,7 @@ extension RootView {
             VStack(alignment: .leading, spacing: 3) {
                 TextField("Name", text: networkNameBinding(network))
                     .textFieldStyle(.plain)
-                Text("\(network.onlineCount) of \(network.expectedCount) connected")
+                Text(deviceAvailabilityText(network))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

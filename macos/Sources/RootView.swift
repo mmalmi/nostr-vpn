@@ -388,6 +388,13 @@ struct RootView: View {
         HStack(spacing: 18) {
             headerIdentity
             Spacer(minLength: 0)
+            if shownNetwork?.enabled == false {
+                Text(activeNetwork.map { "\(displayName($0)) is active" } ?? "No active network")
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("active-network-status")
+            }
             headerVpnControl
         }
         .padding(.leading, 104)
@@ -534,19 +541,30 @@ struct RootView: View {
 
     var headerIdentity: some View {
         HStack(spacing: 6) {
-            if let shownNetwork, state.networks.count > 1 {
-                networkStatusDot(shownNetwork)
-            }
-            Picker("", selection: headerNetworkSelection) {
+            Picker("View network", selection: headerNetworkSelection) {
                 ForEach(state.networks, id: \.id) { network in
-                    Text(displayName(network))
+                    Text(network.enabled && state.networks.count > 1
+                         ? "\(displayName(network)) (active)" : displayName(network))
                         .tag(network.id)
                 }
             }
             .labelsHidden()
             .pickerStyle(.menu)
-            .disabled(state.networks.isEmpty)
-            .frame(maxWidth: 160, alignment: .leading)
+            .disabled(state.networks.isEmpty || manager.actionInFlight)
+            .help("View a saved network without switching to it")
+            .accessibilityIdentifier("network-picker")
+            .frame(maxWidth: 180, alignment: .leading)
+
+            if let network = shownNetwork, !network.enabled {
+                Button("Activate") {
+                    activateNetwork(network)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(manager.actionInFlight)
+                .help("Switch to \(displayName(network))")
+                .accessibilityIdentifier("activate-shown-network")
+            }
 
             Button {
                 addNetworkPresented = true
@@ -558,7 +576,6 @@ struct RootView: View {
             .help("Add network")
             .accessibilityIdentifier("add-network-open")
         }
-        .frame(width: 220, alignment: .leading)
     }
 
     var headerNetworkSelection: Binding<String> {
@@ -569,18 +586,11 @@ struct RootView: View {
                     return
                 }
                 shownNetworkId = network.id
-                selectedSidebarItem = .devices
-                if !network.enabled {
-                    activateNetwork(network)
+                if selectedSidebarItem != .settings {
+                    selectedSidebarItem = .devices
                 }
             }
         )
-    }
-
-    func networkStatusDot(_ network: NativeNetworkState) -> some View {
-        Circle()
-            .fill(network.enabled ? Color.green : Color.secondary.opacity(0.55))
-            .frame(width: 7, height: 7)
     }
 
     var headerVpnControl: some View {
@@ -731,8 +741,8 @@ struct RootView: View {
         case .internet:
             pageScroll {
                 pageTitle("Connection", "network")
-                if let shownNetwork {
-                    internetSection(shownNetwork)
+                if let activeNetwork {
+                    internetSection(activeNetwork)
                 } else {
                     internetChoiceSettings
                 }

@@ -84,7 +84,18 @@ extension RootView {
                             .lineLimit(1)
                     }
                     Spacer()
-                    deviceHeaderActions(network)
+                    if network.localIsAdmin {
+                        Button {
+                            addDevicePresented = true
+                        } label: {
+                            Label("Link device", systemImage: "person.badge.plus")
+                                .fixedSize()
+                        }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("manual-join-admin-open")
+                        .disabled(!network.enabled)
+                        .help(network.enabled ? "Link device to this network" : "Activate this network first")
+                    }
                 }
                 if showSearch {
                     TextField("Search", text: search)
@@ -131,57 +142,6 @@ extension RootView {
         }
     }
 
-    func deviceHeaderActions(_ network: NativeNetworkState) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                activateNetworkButton(network)
-                addDeviceButton(network)
-            }
-            HStack(spacing: 8) {
-                activateNetworkButton(network, compact: true)
-                addDeviceButton(network, compact: true)
-            }
-        }
-    }
-
-    @ViewBuilder
-    func activateNetworkButton(_ network: NativeNetworkState, compact: Bool = false) -> some View {
-        if !network.enabled {
-            Button {
-                activateNetwork(network)
-            } label: {
-                if compact {
-                    Image(systemName: "checkmark.circle.fill")
-                } else {
-                    Label("Activate", systemImage: "checkmark.circle.fill")
-                }
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.small)
-            .disabled(manager.actionInFlight)
-            .help("Activate this network")
-        }
-    }
-
-    @ViewBuilder
-    func addDeviceButton(_ network: NativeNetworkState, compact: Bool = false) -> some View {
-        if network.localIsAdmin {
-            Button {
-                addDevicePresented = true
-            } label: {
-                if compact {
-                    Image(systemName: "person.badge.plus")
-                } else {
-                    Label("Link device", systemImage: "person.badge.plus")
-                }
-            }
-            .controlSize(.small)
-            .accessibilityIdentifier("manual-join-admin-open")
-            .disabled(!network.enabled)
-            .help(network.enabled ? "Link device to this network" : "Activate this network first")
-        }
-    }
-
     func deviceListRow(
         _ participant: NativeParticipantState,
         network: NativeNetworkState,
@@ -192,7 +152,9 @@ extension RootView {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
-                    connectivityDot(participant, size: 8)
+                    if network.enabled {
+                        connectivityDot(participant, size: 8)
+                    }
                     Text(deviceName(participant))
                         .font(.subheadline.weight(.semibold))
                         .lineLimit(1)
@@ -206,10 +168,10 @@ extension RootView {
                     if participant.isAdmin {
                         badge("Admin", style: selected ? .selected : .muted)
                     }
-                    if participant.offersExitNode {
+                    if network.enabled && participant.offersExitNode {
                         badge(exitNodeBadgeText(participant), style: selected ? .selected : exitNodeBadgeStyle(participant))
                     }
-                    if isFipsRouted(participant) {
+                    if network.enabled && isFipsRouted(participant) {
                         badge("via mesh", style: selected ? .selected : .muted)
                     }
                 }
@@ -246,18 +208,20 @@ extension RootView {
             if let participant = selectedParticipant(in: network) {
                 VStack(alignment: .leading, spacing: 22) {
                     deviceDetailHeader(participant, network: network)
-                    if !isSelf(participant) {
+                    if network.enabled && !isSelf(participant) {
                         Button { manager.chooseFiles(to: participant.npub) } label: {
                             Label("Send files", systemImage: "paperplane.fill")
                         }
-                        .disabled(!manager.state.vpnActive || !network.enabled || !participant.reachable || manager.actionInFlight)
+                        .disabled(!manager.state.vpnActive || !participant.reachable || manager.actionInFlight)
                         .help(manager.state.vpnActive ? "Send files to this device" : "Connect VPN to send files")
                     }
                     if network.localIsAdmin {
                         deviceAdminSection(participant, network: network)
                     }
                     deviceAddressesSection(participant)
-                    deviceConnectivitySection(participant)
+                    if network.enabled {
+                        deviceConnectivitySection(participant)
+                    }
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 26)
@@ -292,23 +256,25 @@ extension RootView {
                             if participant.isAdmin {
                                 badge("Admin", style: .muted)
                             }
-                            if participant.offersExitNode {
+                            if network.enabled && participant.offersExitNode {
                                 badge(exitNodeBadgeText(participant), style: exitNodeBadgeStyle(participant))
                             }
-                            if isDirectFipsPeer(participant) {
+                            if network.enabled && isDirectFipsPeer(participant) {
                                 badge("direct connection", style: .ok)
-                            } else if isFipsRouted(participant) {
+                            } else if network.enabled && isFipsRouted(participant) {
                                 badge("via mesh", style: .muted)
                             }
                         }
                     }
                 }
                 Spacer()
-                HStack(spacing: 7) {
-                    connectivityDot(participant, size: 8)
-                    Text(deviceStatusText(participant))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                if network.enabled {
+                    HStack(spacing: 7) {
+                        connectivityDot(participant, size: 8)
+                        Text(deviceStatusText(participant))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
         }
