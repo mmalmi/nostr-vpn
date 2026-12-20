@@ -469,6 +469,9 @@ fn update_stripe_text(version: &str, current: &str) -> String {
 }
 
 fn build_sidebar(app: &AppRef, sidebar: &gtk::Box, state: &NativeAppState, page: Page) {
+    // Navigation buttons expand within this column, not into the content's
+    // share of the window. Override their inherited expansion at the boundary.
+    sidebar.set_hexpand(false);
     let has_incoming_join_requests = incoming_join_request_count(state) > 0;
     let mut pages = vec![
         (Page::Devices, "Devices".to_string(), ""),

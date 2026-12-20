@@ -264,6 +264,7 @@ fn build_file_transfers(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
         )));
         title.set_xalign(0.0);
         title.set_wrap(true);
+        title.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         row.append(&title);
         let detail = gtk::Label::new(Some(&format!(
             "{} {} · {}",
@@ -272,6 +273,8 @@ fn build_file_transfers(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
             file_transfer_status(&transfer.status, transfer.is_sender)
         )));
         detail.set_xalign(0.0);
+        detail.set_wrap(true);
+        detail.set_wrap_mode(gtk::pango::WrapMode::WordChar);
         detail.add_css_class("dim-label");
         row.append(&detail);
         let progress = gtk::ProgressBar::new();
