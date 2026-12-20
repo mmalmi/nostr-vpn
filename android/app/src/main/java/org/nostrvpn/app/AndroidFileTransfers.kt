@@ -164,6 +164,8 @@ internal fun FileTransfersCard(state: AppState, dispatch: (JSONObject) -> Unit) 
                     } else if (transfer.status in listOf("queued", "offered", "preparing", "connecting", "transferring", "paused")) {
                         if (transfer.status == "paused") TextButton(enabled = state.vpnActive, onClick = { act("resume") }) { Text("Resume") }
                         TextButton(onClick = { act("cancel") }) { Text("Cancel") }
+                    } else if (transfer.dismissible) {
+                        TextButton(onClick = { act("dismiss") }) { Text("Dismiss") }
                     }
                 }
                 if (transfer.status == "completed" && !transfer.isSender) transfer.files.forEach { file ->

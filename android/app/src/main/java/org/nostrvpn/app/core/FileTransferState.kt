@@ -11,4 +11,12 @@ data class FileTransferState(
     val transferredBytes: Long,
     val totalBytes: Long,
     val error: String?,
-)
+) {
+    val dismissible: Boolean
+        get() = id.isNotBlank() && (status == "failed" || status == "cancelled" || status == "declined")
+}
+
+internal fun AppState.withoutDismissedTransfers(ids: Set<String>): AppState {
+    if (ids.isEmpty() || fileTransfers.isEmpty()) return this
+    return copy(fileTransfers = fileTransfers.filterNot { it.dismissible && it.id in ids })
+}

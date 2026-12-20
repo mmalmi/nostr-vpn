@@ -35,6 +35,7 @@ import org.nostrvpn.app.core.AppState
 import org.nostrvpn.app.core.NativeActions
 import org.nostrvpn.app.core.NativeCore
 import org.nostrvpn.app.core.activeNetwork
+import org.nostrvpn.app.core.withoutDismissedTransfers
 import org.nostrvpn.app.update.AndroidSelfUpdateManager
 import org.nostrvpn.app.update.AndroidSelfUpdateState
 import org.nostrvpn.app.vpn.NostrVpnService
@@ -93,6 +94,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             val lifecycleOwner = LocalLifecycleOwner.current
             var state by remember { mutableStateOf(core.state()) }
+            val transferPrefs = remember { getSharedPreferences("file-transfers", MODE_PRIVATE) }
+            var dismissedIds by remember {
+                mutableStateOf(transferPrefs.getStringSet("dismissed", null).orEmpty())
+            }
             var androidError by remember { mutableStateOf("") }
             var vpnLockdownActive by remember { mutableStateOf(VpnStartState.refreshLockdownActive(this)) }
             var pendingVpnStart by remember { mutableStateOf(false) }
@@ -204,6 +209,13 @@ class MainActivity : ComponentActivity() {
 
             fun dispatchNow(action: JSONObject): Boolean {
                 val actionType = action.optString("type")
+                if (actionType == "dismiss_file_transfer") {
+                    val id = action.optString("id")
+                    if (state.fileTransfers.none { it.id == id && it.dismissible }) return false
+                    dismissedIds = dismissedIds + id
+                    transferPrefs.edit().putStringSet("dismissed", dismissedIds).apply()
+                    return true
+                }
                 if (
                     actionType == "connect_vpn" &&
                     vpnStartBlockedByRetiredPackage()
@@ -424,7 +436,8 @@ class MainActivity : ComponentActivity() {
             }
 
             NostrVpnTheme {
-                val displayState = state.withAndroidNotice(androidError, vpnLockdownActive)
+                val displayState = state.withoutDismissedTransfers(dismissedIds)
+                    .withAndroidNotice(androidError, vpnLockdownActive)
                 if (sharedUris.isNotEmpty()) {
                     SharedFilesDialog(displayState, sharedUris, onDismiss = { sharedUris = emptyList() },
                         connect = { if (!state.vpnEnabled) dispatch(NativeActions.connectVpn()) }, dispatch = dispatchSucceeded)
