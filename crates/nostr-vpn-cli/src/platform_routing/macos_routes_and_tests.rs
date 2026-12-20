@@ -129,22 +129,43 @@ mod tests {
 
     #[test]
     fn linux_tunnel_address_reconciliation_removes_only_stale_owned_addresses() {
-        let state = r#"[{
-            "addr_info": [
-                {"local": "10.44.0.1", "prefixlen": 32},
-                {"local": "10.44.29.134", "prefixlen": 32},
-                {"local": "fd00::134", "prefixlen": 128},
-                {"local": "fe80::134", "prefixlen": 64}
-            ]
-        }]"#;
+        // `ip -o address show dev utun100`, the same on iproute2 before and
+        // after JSON output was added.
+        let state = "\
+5: utun100    inet 10.44.0.1/32 scope global utun100\\       valid_lft forever preferred_lft forever
+5: utun100    inet 10.44.29.134/32 scope global utun100\\       valid_lft forever preferred_lft forever
+5: utun100    inet6 fd00::134/128 scope global \\       valid_lft forever preferred_lft forever
+5: utun100    inet6 fe80::134/64 scope link stable-privacy \\       valid_lft forever preferred_lft forever
+";
         let desired = vec![
             "10.44.29.134/32".to_string(),
             "fd00::134/128".to_string(),
         ];
 
         assert_eq!(
-            stale_linux_interface_addresses_json(state, &desired).expect("stale addresses"),
+            stale_linux_interface_addresses(state, &desired),
             vec!["10.44.0.1/32"]
+        );
+        assert!(stale_linux_interface_addresses("", &desired).is_empty());
+        let named_inet = "5: inet inet 10.44.0.1/32 scope global inet";
+        assert_eq!(
+            stale_linux_interface_addresses(named_inet, &desired),
+            vec!["10.44.0.1/32"]
+        );
+    }
+
+    #[test]
+    fn linux_tunnel_address_reconciliation_reads_point_to_point_prefix_from_peer() {
+        // `ip -j` reports this address as local 192.0.2.1, prefixlen 30.
+        let state = "\
+5: utun100    inet 192.0.2.1 peer 192.0.2.2/30 scope global utun100\\       valid_lft forever preferred_lft forever
+5: utun100    inet 192.0.2.5 peer 192.0.2.6/30 scope global utun100\\       valid_lft forever preferred_lft forever
+";
+        let desired = vec!["192.0.2.1/30".to_string()];
+
+        assert_eq!(
+            stale_linux_interface_addresses(state, &desired),
+            vec!["192.0.2.5/30"]
         );
     }
 

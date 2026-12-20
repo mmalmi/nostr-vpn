@@ -354,20 +354,6 @@ pub(crate) fn linux_iptables_delete_rule(
 }
 
 #[cfg(any(target_os = "linux", test))]
-#[derive(serde::Deserialize)]
-struct LinuxInterfaceAddressSnapshot {
-    #[serde(default)]
-    addr_info: Vec<LinuxAddressSnapshot>,
-}
-
-#[cfg(any(target_os = "linux", test))]
-#[derive(serde::Deserialize)]
-struct LinuxAddressSnapshot {
-    local: String,
-    prefixlen: u8,
-}
-
-#[cfg(any(target_os = "linux", test))]
 fn normalized_linux_interface_address(address: &str) -> Option<(IpAddr, u8)> {
     let (ip, prefix_len) = address.split_once('/').unwrap_or((address, ""));
     let ip = ip.parse::<IpAddr>().ok()?;
@@ -380,24 +366,32 @@ fn normalized_linux_interface_address(address: &str) -> Option<(IpAddr, u8)> {
         .then_some((ip, prefix_len))
 }
 
+// Parses `ip -o address show` rather than `ip -j`, which iproute2 before 4.13
+// rejects.
 #[cfg(any(target_os = "linux", test))]
-fn stale_linux_interface_addresses_json(raw: &str, desired: &[String]) -> Result<Vec<String>> {
-    let interfaces = serde_json::from_str::<Vec<LinuxInterfaceAddressSnapshot>>(raw)
-        .context("parse Linux tunnel interface addresses")?;
-    let [interface] = interfaces.as_slice() else {
-        return Err(anyhow!("expected exactly one Linux tunnel interface"));
-    };
+fn stale_linux_interface_addresses(raw: &str, desired: &[String]) -> Vec<String> {
     let desired = desired
         .iter()
         .filter_map(|address| normalized_linux_interface_address(address))
         .collect::<Vec<_>>();
-    Ok(interface
-        .addr_info
-        .iter()
-        .filter_map(|address| {
-            let normalized = normalized_linux_interface_address(&format!(
-                "{}/{}", address.local, address.prefixlen
-            ))?;
+    raw.lines()
+        .filter_map(|line| {
+            // The interface itself can be named inet or inet6.
+            let mut fields = line.split_whitespace().skip(2);
+            if !matches!(fields.next()?, "inet" | "inet6") {
+                return None;
+            }
+            let local = fields.next()?;
+            // A point-to-point address prints as `inet LOCAL peer PEER/LEN`: the
+            // prefix belongs to the local address, as `ip -j` reports it.
+            let address = match (local.contains('/'), fields.next(), fields.next()) {
+                (false, Some("peer"), Some(peer)) => match peer.split_once('/') {
+                    Some((_, prefix_len)) => format!("{local}/{prefix_len}"),
+                    None => local.to_string(),
+                },
+                _ => local.to_string(),
+            };
+            let normalized = normalized_linux_interface_address(&address)?;
             let link_local = match normalized.0 {
                 IpAddr::V4(ip) => ip.is_link_local(),
                 IpAddr::V6(ip) => ip.is_unicast_link_local(),
@@ -405,13 +399,13 @@ fn stale_linux_interface_addresses_json(raw: &str, desired: &[String]) -> Result
             (!link_local && !desired.contains(&normalized))
                 .then(|| format!("{}/{}", normalized.0, normalized.1))
         })
-        .collect())
+        .collect()
 }
 
 #[cfg(target_os = "linux")]
 fn remove_stale_linux_interface_addresses(iface: &str, desired: &[String]) -> Result<()> {
     let output = ProcessCommand::new("ip")
-        .args(["-j", "address", "show", "dev", iface])
+        .args(["-o", "address", "show", "dev", iface])
         .output()
         .context("inspect Linux tunnel interface addresses")?;
     if !output.status.success() {
@@ -422,7 +416,7 @@ fn remove_stale_linux_interface_addresses(iface: &str, desired: &[String]) -> Re
     }
     let raw = std::str::from_utf8(&output.stdout)
         .context("Linux tunnel interface addresses were not UTF-8")?;
-    for address in stale_linux_interface_addresses_json(raw, desired)? {
+    for address in stale_linux_interface_addresses(raw, desired) {
         run_checked(
             ProcessCommand::new("ip")
                 .args(["address", "delete", &address, "dev", iface]),
