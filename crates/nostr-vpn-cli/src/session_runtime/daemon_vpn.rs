@@ -512,6 +512,8 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                 }
             }
             if let Some(request) = pending_control_request {
+                #[cfg(target_os = "macos")]
+                let previous_network_id = network_id.clone();
                 let previous_port_mapping = port_mapping_parameters(
                     &app,
                     daemon_vpn_active(vpn_enabled, expected_peers),
@@ -798,6 +800,20 @@ pub(crate) async fn daemon_vpn(args: DaemonArgs) -> Result<()> {
                     last_paid_exit_usage_flush_at = Instant::now();
                 }
                 refresh_or_start_split_magic_dns(&mut magic_dns_runtime, &app);
+                #[cfg(target_os = "macos")]
+                if control_result.is_ok()
+                    && let Some(mut command) = macos_magic_dns_cache_refresh(
+                        &previous_network_id,
+                        &network_id,
+                        magic_dns_runtime.as_ref().is_some_and(|dns| dns.resolver_installed),
+                    )
+                {
+                    match command.status().await {
+                        Ok(status) if status.success() => {}
+                        Ok(status) => tracing::warn!(%status, "MagicDNS cache refresh failed"),
+                        Err(error) => tracing::warn!(%error, "MagicDNS cache refresh failed"),
+                    }
+                }
                 if publish_fips_roster_after_control
                     && let Some(runtime) = fips_tunnel_runtime.as_ref()
                 {

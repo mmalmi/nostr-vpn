@@ -450,6 +450,23 @@ fn refresh_or_start_split_magic_dns(runtime: &mut Option<ConnectMagicDnsRuntime>
     }
 }
 
+// Changing the roster behind the same loopback resolver is invisible to
+// mDNSResponder. It can keep both an old address and a negative answer across
+// switches. SIGHUP clears the system DNS cache, so skip ordinary config edits.
+#[cfg(target_os = "macos")]
+fn macos_magic_dns_cache_refresh(
+    previous_network: &str,
+    current_network: &str,
+    resolver_installed: bool,
+) -> Option<tokio::process::Command> {
+    if !resolver_installed || previous_network == current_network {
+        return None;
+    }
+    let mut command = tokio::process::Command::new("/usr/bin/killall");
+    command.args(["-HUP", "-u", "_mdnsresponder", "mDNSResponder"]);
+    Some(command)
+}
+
 impl Drop for ConnectMagicDnsRuntime {
     fn drop(&mut self) {
         if self.resolver_installed

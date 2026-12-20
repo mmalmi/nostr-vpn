@@ -20,6 +20,29 @@ fn daemon_vpn_requires_remote_participants_to_be_active() {
     assert!(!daemon_vpn_active(false, 1));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_magic_dns_cache_refresh_requires_a_switch_and_our_resolver() {
+    let mut app = AppConfig::generated();
+    let original = app.effective_network_id();
+    let saved = app.add_network("Saved");
+    app.set_network_enabled(&saved, true).unwrap();
+    let next = app.effective_network_id();
+    assert_ne!(original, next);
+    assert!(macos_magic_dns_cache_refresh(&original, &original, true).is_none());
+    assert!(macos_magic_dns_cache_refresh(&original, &next, false).is_none());
+    for (from, to) in [(&original, &next), (&next, &original)] {
+        let command = macos_magic_dns_cache_refresh(from, to, true).unwrap();
+        let command = command.as_std();
+        assert_eq!(command.get_program(), "/usr/bin/killall");
+        assert!(
+            command
+                .get_args()
+                .eq(["-HUP", "-u", "_mdnsresponder", "mDNSResponder"])
+        );
+    }
+}
+
 #[test]
 fn split_magic_dns_yields_port_53_to_secure_dns_for_every_exit_source() {
     let mut app = AppConfig::generated();
