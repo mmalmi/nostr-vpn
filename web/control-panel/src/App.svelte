@@ -70,9 +70,9 @@
     listenPort: '',
     relays: '',
     nostrPubsubMode: 'relay',
-    nostrPubsubFanout: '4',
-    nostrPubsubMaxHops: '2',
-    nostrPubsubMaxEventBytes: '65536',
+    nostrPubsubFanout: 4,
+    nostrPubsubMaxHops: 2,
+    nostrPubsubMaxEventBytes: 65536,
     advertisedRoutes: '',
     fipsHostTunnelEnabled: false,
     connectToNonRosterFipsPeers: true,
@@ -83,6 +83,8 @@
     fipsHostInboundTcpPorts: '',
     autoconnect: false,
   };
+
+  let savedSettings = { ...settingsDraft };
 
   // The bootstrap/transit peer list is edited as one "npub addr, addr" line per
   // peer, round-tripped to the npub -> addresses map the backend stores.
@@ -209,9 +211,9 @@
       listenPort: String(next.listenPort || ''),
       relays: relays.map((relay) => relay.url).join('\n'),
       nostrPubsubMode: next.nostrPubsubMode || 'relay',
-      nostrPubsubFanout: String(next.nostrPubsubFanout || 4),
-      nostrPubsubMaxHops: String(next.nostrPubsubMaxHops || 2),
-      nostrPubsubMaxEventBytes: String(next.nostrPubsubMaxEventBytes || 65536),
+      nostrPubsubFanout: next.nostrPubsubFanout || 4,
+      nostrPubsubMaxHops: next.nostrPubsubMaxHops || 2,
+      nostrPubsubMaxEventBytes: next.nostrPubsubMaxEventBytes || 65536,
       advertisedRoutes: next.advertisedRoutes.join(', '),
       fipsHostTunnelEnabled: next.fipsHostTunnelEnabled,
       connectToNonRosterFipsPeers: next.connectToNonRosterFipsPeers,
@@ -222,6 +224,7 @@
       fipsHostInboundTcpPorts: next.fipsHostInboundTcpPorts,
       autoconnect: next.autoconnect,
     };
+    savedSettings = { ...settingsDraft };
   }
 
   function resetBootstrapPeers() {
@@ -790,55 +793,48 @@
   }
 
   async function saveSettings() {
+    // Compare with the snapshot the user edited. Polls may have changed other settings.
     const submittedDraft = { ...settingsDraft };
-    const listenPort = Number(settingsDraft.listenPort);
-    if (!Number.isInteger(listenPort) || listenPort <= 0 || listenPort > 65535) {
-      error = 'Listen port must be between 1 and 65535';
-      return;
-    }
-    const nostrPubsubFanout = Number(settingsDraft.nostrPubsubFanout);
-    const nostrPubsubMaxHops = Number(settingsDraft.nostrPubsubMaxHops);
-    const nostrPubsubMaxEventBytes = Number(settingsDraft.nostrPubsubMaxEventBytes);
-    if (!Number.isInteger(nostrPubsubFanout) || nostrPubsubFanout <= 0) {
-      error = 'Pubsub fanout must be a positive whole number';
-      return;
-    }
-    if (!Number.isInteger(nostrPubsubMaxHops) || nostrPubsubMaxHops <= 0) {
-      error = 'Pubsub hops must be a positive whole number';
-      return;
-    }
-    if (!Number.isInteger(nostrPubsubMaxEventBytes) || nostrPubsubMaxEventBytes <= 0) {
-      error = 'Pubsub event bytes must be a positive whole number';
-      return;
-    }
-    const ok = await run(
-      '/api/update_settings',
-      {
-        nodeName: settingsDraft.nodeName,
-        endpoint: settingsDraft.endpoint,
-        tunnelIp: settingsDraft.tunnelIp,
-        listenPort,
-        relays: settingsDraft.relays
-          .split(/[\s,]+/)
-          .map((relay) => relay.trim())
-          .filter(Boolean),
-        nostrPubsubMode: settingsDraft.nostrPubsubMode,
-        nostrPubsubFanout,
-        nostrPubsubMaxHops,
-        nostrPubsubMaxEventBytes,
-        advertisedRoutes: settingsDraft.advertisedRoutes,
-        fipsHostTunnelEnabled: settingsDraft.fipsHostTunnelEnabled,
-        connectToNonRosterFipsPeers: settingsDraft.connectToNonRosterFipsPeers,
-        fipsNostrDiscoveryEnabled: settingsDraft.fipsNostrDiscoveryEnabled,
-        fipsWebrtcEnabled: settingsDraft.fipsWebrtcEnabled,
-        fipsBootstrapEnabled: settingsDraft.fipsBootstrapEnabled,
-        fipsBootstrapPeers: textToBootstrapPeers(settingsDraft.fipsBootstrapPeers),
-        fipsHostInboundTcpPorts: settingsDraft.fipsHostInboundTcpPorts,
-        autoconnect: settingsDraft.autoconnect,
-      },
-      'Saving settings',
+    const patch: Record<string, unknown> = Object.fromEntries(
+      Object.entries(submittedDraft).filter(
+        ([key, value]) => value !== savedSettings[key as keyof typeof savedSettings],
+      ),
     );
-    if (ok && state && Object.entries(submittedDraft).every(
+    if ('listenPort' in patch) {
+      const port = Number(patch.listenPort);
+      if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+        error = 'Listen port must be between 1 and 65535';
+        return;
+      }
+      patch.listenPort = port;
+    }
+    for (const [key, label] of [
+      ['nostrPubsubFanout', 'fanout'],
+      ['nostrPubsubMaxHops', 'hops'],
+      ['nostrPubsubMaxEventBytes', 'event bytes'],
+    ]) {
+      if (!(key in patch)) continue;
+      const number = Number(patch[key]);
+      if (!Number.isInteger(number) || number <= 0) {
+        error = `Pubsub ${label} must be a positive whole number`;
+        return;
+      }
+      patch[key] = number;
+    }
+    if ('relays' in patch) {
+      patch.relays = submittedDraft.relays.split(/[\s,]+/).filter(Boolean);
+    }
+    if ('fipsBootstrapPeers' in patch) {
+      patch.fipsBootstrapPeers = textToBootstrapPeers(submittedDraft.fipsBootstrapPeers);
+    }
+    if (Object.keys(patch).length) {
+      const ok = await run('/api/update_settings', patch, 'Saving settings');
+      if (!ok) return;
+    } else {
+      error = '';
+    }
+    savedSettings = submittedDraft;
+    if (state && Object.entries(submittedDraft).every(
       ([key, value]) => settingsDraft[key as keyof typeof settingsDraft] === value,
     )) {
       settingsDirty = false;
@@ -1849,7 +1845,13 @@
               </div>
 
               <div class="settings-actions">
-                <button type="submit" class="secondary-button" disabled={Boolean(busyAction) || !settingsDirty}>
+                <!-- Handle activation directly in panels that disallow native form submission. -->
+                <button
+                  type="submit"
+                  class="secondary-button"
+                  disabled={Boolean(busyAction) || !settingsDirty}
+                  on:click|preventDefault={saveSettings}
+                >
                   Save settings
                 </button>
               </div>

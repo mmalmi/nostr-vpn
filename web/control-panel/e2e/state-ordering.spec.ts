@@ -28,7 +28,7 @@ async function controlledApi(page: Page) {
     };
   });
   const now = new Date('2026-01-01T00:00:00Z');
-  await page.clock.install({ time: now });
+  await page.clock.install({ time: new Date(now.getTime() - 60_000) });
   await page.clock.pauseAt(now);
   await page.goto('/');
   await expect.poll(() => polls.length).toBe(1);
@@ -132,6 +132,57 @@ test('polling makes progress while newer polls are pending and recovers after er
   await api.reply(await api.poll(), state('Recovered VPN status'));
   await expect(page.locator('.header-vpn-text')).toHaveText('Recovered VPN status');
   await expect(page.locator('.notice-row.error')).toHaveCount(0);
+});
+
+test('a name edit sends only the name even when form submissions are disabled', async ({ page }) => {
+  await page.route(/\/$/, async route => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), 'content-security-policy': 'sandbox allow-scripts allow-same-origin' },
+    });
+  });
+  const api = await controlledApi(page);
+  const initial = state('VPN off');
+  await api.reply(api.polls[0], initial);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const form = page.locator('.settings-form');
+  await form.getByLabel('Name', { exact: true }).fill('Kitchen');
+  await api.reply(await api.poll(), { ...initial, listenPort: 51234 });
+  await form.getByRole('button', { name: 'Save settings' }).click();
+  await expect.poll(() => api.actions.length).toBe(1);
+  expect(api.actions[0].request().postDataJSON()).toEqual({ nodeName: 'Kitchen' });
+  await api.reply(api.actions[0], { ...initial, nodeName: 'Kitchen', listenPort: 51234 });
+  await expect(form.getByLabel('Listen Port')).toHaveValue('51234');
+});
+
+test('settings validate edited numbers without blocking a rename on an unset port', async ({ page }) => {
+  const api = await controlledApi(page);
+  const initial = { ...state('VPN off'), listenPort: 0 };
+  await api.reply(api.polls[0], initial);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const form = page.locator('.settings-form');
+  const name = form.getByLabel('Name', { exact: true });
+  await name.fill('Kitchen');
+  await name.press('Enter');
+  await expect.poll(() => api.actions.length).toBe(1);
+  expect(api.actions[0].request().postDataJSON()).toEqual({ nodeName: 'Kitchen' });
+  await api.reply(api.actions[0], { ...initial, nodeName: 'Kitchen' });
+
+  const save = form.getByRole('button', { name: 'Save settings' });
+  await form.getByLabel('Listen Port').fill('65536');
+  await save.click();
+  await expect(page.locator('.notice-row.error')).toContainText('Listen port');
+  await form.getByLabel('Listen Port').fill('51820');
+  await form.getByLabel('Pubsub fanout').fill('');
+  await save.click();
+  await expect(page.locator('.notice-row.error')).toContainText('Pubsub fanout');
+  expect(api.actions).toHaveLength(1);
+  await form.getByLabel('Pubsub fanout').fill('3');
+  await save.click();
+  await expect.poll(() => api.actions.length).toBe(2);
+  expect(api.actions[1].request().postDataJSON()).toEqual({ listenPort: 51820, nostrPubsubFanout: 3 });
+  await api.reply(api.actions[1], { ...initial, nodeName: 'Kitchen', listenPort: 51820, nostrPubsubFanout: 3 });
 });
 
 for (const editor of ['settings', 'WireGuard', 'WireGuard import'] as const) {
