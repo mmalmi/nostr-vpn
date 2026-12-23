@@ -141,12 +141,19 @@ fn wallet_form_row<F>(
     let add = icon_text_button(button, icon);
     {
         let app = app.clone();
+        let input_for_clear = input.clone();
         add.connect_clicked(move |_| {
             let url = app.borrow().drafts.paid_route_mint_url.trim().to_string();
             if !url.is_empty() {
-                dispatch(
+                dispatch_with_completion(
                     &app,
                     NativeAppAction::AddPaidRouteWalletMint { url, label: None },
+                    move |app, state| {
+                        if state.error.is_empty() {
+                            app.borrow_mut().drafts.paid_route_mint_url.clear();
+                            input_for_clear.set_text("");
+                        }
+                    },
                 );
             }
         });

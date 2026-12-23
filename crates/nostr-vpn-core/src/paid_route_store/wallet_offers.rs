@@ -3,7 +3,14 @@ use std::collections::BTreeSet;
 
 pub fn normalize_paid_route_mint_url(raw: &str) -> Result<String> {
     let raw = raw.trim();
-    let mut url = Url::parse(raw).with_context(|| format!("invalid mint URL: {raw}"))?;
+    let mut url = match Url::parse(raw) {
+        Ok(url) => url,
+        Err(_parse_err) if !raw.contains("://") && !raw.is_empty() => {
+            Url::parse(&format!("https://{raw}"))
+                .with_context(|| format!("invalid mint URL: {raw}"))?
+        }
+        Err(err) => return Err(err).with_context(|| format!("invalid mint URL: {raw}")),
+    };
     match url.scheme() {
         "http" | "https" => {}
         scheme => return Err(anyhow!("unsupported mint URL scheme: {scheme}")),
