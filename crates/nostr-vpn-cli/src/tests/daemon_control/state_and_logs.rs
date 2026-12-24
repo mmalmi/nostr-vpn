@@ -722,6 +722,7 @@ fn fips_runtime_state_rejects_far_future_peer_timestamps() {
     let fips_peer_statuses = [MeshPeerStatus {
             pubkey: peer_pubkey,
             connected: false,
+            link_connected: false,
             endpoint_npub: "npub1endpoint".to_string(),
             transport_addr: None,
             transport_type: None,

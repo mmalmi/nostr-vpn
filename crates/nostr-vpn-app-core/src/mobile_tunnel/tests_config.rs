@@ -188,22 +188,28 @@
 
     #[test]
     fn mobile_peer_ping_due_recovers_from_future_timestamps() {
-        assert!(!mobile_peer_ping_due(Some(122), Some(115), false, 120));
-        assert!(!mobile_peer_ping_due(Some(180), Some(1), false, 120));
-        assert!(!mobile_peer_ping_due(None, Some(122), false, 120));
-        assert!(mobile_peer_ping_due(None, Some(180), false, 120));
+        assert!(!mobile_peer_ping_due(Some(122), Some(115), false, false, 120));
+        assert!(!mobile_peer_ping_due(Some(180), Some(1), false, false, 120));
+        assert!(!mobile_peer_ping_due(None, Some(122), false, false, 120));
+        assert!(mobile_peer_ping_due(None, Some(180), false, false, 120));
     }
 
     #[test]
     fn offline_peer_probe_uses_battery_safe_fallback_interval() {
-        assert!(!mobile_peer_ping_due(None, Some(0), false, 299));
-        assert!(mobile_peer_ping_due(None, Some(0), false, 300));
+        assert!(!mobile_peer_ping_due(None, Some(0), false, false, 299));
+        assert!(mobile_peer_ping_due(None, Some(0), false, false, 300));
+    }
+
+    #[test]
+    fn silent_peer_on_a_live_link_is_pinged_at_the_active_interval() {
+        assert!(!mobile_peer_ping_due(None, Some(0), false, true, 29));
+        assert!(mobile_peer_ping_due(None, Some(0), false, true, 30));
     }
 
     #[test]
     fn configured_transit_is_pinged_before_the_fips_link_can_expire() {
-        assert!(!mobile_peer_ping_due(None, Some(0), true, 9));
-        assert!(mobile_peer_ping_due(None, Some(0), true, 10));
+        assert!(!mobile_peer_ping_due(None, Some(0), true, false, 9));
+        assert!(mobile_peer_ping_due(None, Some(0), true, false, 10));
     }
 
     #[test]

@@ -286,11 +286,15 @@ fn mobile_runtime_state_with_tun_counters(
                 .and_then(|presence| credible_mobile_timestamp(now, presence.last_control_seen_at));
             let credible_last_data_seen_at = peer_presence
                 .and_then(|presence| credible_mobile_timestamp(now, presence.last_data_seen_at));
-            let presence_connected = credible_last_seen_at.is_some_and(|last_seen_at| {
-                mobile_timestamp_within_grace(now, last_seen_at, MOBILE_PEER_ONLINE_GRACE_SECS)
-            });
             let link_connected = link.is_some_and(|peer| peer.connected);
-            let reachable = presence_connected || link_connected;
+            let online_grace = if link_connected {
+                MOBILE_PEER_LINKED_ONLINE_GRACE_SECS
+            } else {
+                MOBILE_PEER_ONLINE_GRACE_SECS
+            };
+            let reachable = credible_last_seen_at.is_some_and(|last_seen_at| {
+                mobile_timestamp_within_grace(now, last_seen_at, online_grace)
+            });
             // Allowed IPs express our route selection, not the peer's offer.
             // Retain received capabilities so exits are discoverable before
             // selection and disappear when sharing is withdrawn or expires.
@@ -346,18 +350,16 @@ fn mobile_runtime_state_with_tun_counters(
                 rx_bytes: peer_presence.map_or(0, |presence| presence.rx_bytes),
                 public_key: status.pubkey,
                 advertised_routes,
-                last_mesh_seen_at: credible_last_seen_at.unwrap_or(if link_connected {
-                    now
-                } else {
-                    0
-                }),
-                last_fips_seen_at: credible_last_seen_at.or_else(|| link_connected.then_some(now)),
+                last_mesh_seen_at: credible_last_seen_at.unwrap_or(0),
+                last_fips_seen_at: credible_last_seen_at,
                 last_fips_control_seen_at: credible_last_control_seen_at,
                 last_fips_data_seen_at: credible_last_data_seen_at,
                 reachable,
-                last_handshake_at: credible_last_seen_at.or_else(|| link_connected.then_some(now)),
+                last_handshake_at: credible_last_seen_at,
                 error: if reachable {
                     None
+                } else if link_connected {
+                    Some("fips session pending".to_string())
                 } else {
                     Some("fips link pending".to_string())
                 },
@@ -514,13 +516,16 @@ fn mobile_peer_ping_due(
     last_seen_at: Option<u64>,
     last_ping_sent_at: Option<u64>,
     configured_transit: bool,
+    link_connected: bool,
     now: u64,
 ) -> bool {
     let interval = if configured_transit {
         MOBILE_CONFIGURED_TRANSIT_PING_INTERVAL_SECS
-    } else if last_seen_at.is_some_and(|last_seen_at| {
-        mobile_timestamp_within_grace(now, last_seen_at, MOBILE_PEER_ONLINE_GRACE_SECS)
-    }) {
+    } else if link_connected
+        || last_seen_at.is_some_and(|last_seen_at| {
+            mobile_timestamp_within_grace(now, last_seen_at, MOBILE_PEER_ONLINE_GRACE_SECS)
+        })
+    {
         MOBILE_PEER_ACTIVE_PING_INTERVAL_SECS
     } else {
         MOBILE_PEER_DISCOVERY_PROBE_INTERVAL_SECS
@@ -586,7 +591,14 @@ async fn mobile_ping_peers_with_cached_links(
         mesh.peer_pubkeys()
     };
     let peers = mobile_ping_participants(peers, bootstrap_peers);
+    let links = match cached_links.as_ref() {
+        Some(links) => links,
+        None => cached_links.insert(endpoint.peers().await?),
+    };
     let participants = {
+        let identities = peer_identities
+            .read()
+            .map_err(|_| anyhow!("mobile FIPS identity lock poisoned"))?;
         let presence = presence
             .read()
             .map_err(|_| anyhow!("mobile FIPS presence lock poisoned"))?;
@@ -594,10 +606,18 @@ async fn mobile_ping_peers_with_cached_links(
             .into_iter()
             .filter(|(participant, configured_transit)| {
                 let peer_presence = presence.get(participant);
+                let link_connected = identities
+                    .identity_for_participant(participant)
+                    .is_some_and(|identity| {
+                        links
+                            .iter()
+                            .any(|link| link.connected && link.node_addr == *identity.node_addr())
+                    });
                 mobile_peer_ping_due(
                     peer_presence.and_then(|value| value.last_seen_at),
                     peer_presence.and_then(|value| value.last_ping_sent_at),
                     *configured_transit,
+                    link_connected,
                     now,
                 )
             })
@@ -609,10 +629,6 @@ async fn mobile_ping_peers_with_cached_links(
     }
     // Mobile disables permanent FIPS auto-reconnect. A datagram cannot re-arm
     // an exhausted path, so retry it at the existing offline discovery cadence.
-    let links = match cached_links.as_ref() {
-        Some(links) => links,
-        None => cached_links.insert(endpoint.peers().await?),
-    };
     let refresh = {
         let identities = peer_identities
             .read()

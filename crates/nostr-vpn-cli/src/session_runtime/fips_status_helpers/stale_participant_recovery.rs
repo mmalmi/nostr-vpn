@@ -3,9 +3,12 @@ pub(crate) fn fips_stale_participant_carrier_rebind_required(
     stale_participants: &[String],
 ) -> bool {
     !stale_participants.is_empty()
-        // A connected public provider also proves the shared carrier works.
-        // Losing the last private-roster peer only needs that peer refreshed.
-        && !peer_statuses.iter().any(|status| status.connected)
+        // Any live link, a public provider's included, proves the shared
+        // carrier works. Losing the last private-roster peer only needs that
+        // peer refreshed.
+        && !peer_statuses
+            .iter()
+            .any(|status| status.connected || status.link_connected)
 }
 
 async fn restart_fips_tunnel_runtime_after_stale_participants(

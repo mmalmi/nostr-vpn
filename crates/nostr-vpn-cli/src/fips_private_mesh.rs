@@ -72,6 +72,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
 const FIPS_PEER_ONLINE_GRACE_SECS: u64 = 20;
+// A healthy link excuses several lost pongs, but not a dead session.
+const FIPS_PEER_LINKED_ONLINE_GRACE_SECS: u64 = 60;
 const FIPS_PEER_MAX_FUTURE_SKEW_SECS: u64 = 2;
 const FIPS_PEER_CAPS_GRACE_SECS: u64 = 600;
 const FIPS_RECONNECT_BACKOFF_BASE_SECS: u64 = 1;

@@ -586,6 +586,7 @@ fn pending_fips_peer(pubkey: &str) -> MeshPeerStatus {
     MeshPeerStatus {
         pubkey: pubkey.to_string(),
         connected: false,
+        link_connected: false,
         endpoint_npub: format!("npub1{pubkey}"),
         transport_addr: None,
         transport_type: None,

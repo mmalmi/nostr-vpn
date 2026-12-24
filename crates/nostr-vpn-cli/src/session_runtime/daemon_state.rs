@@ -422,7 +422,7 @@ pub(crate) fn build_daemon_runtime_state(input: DaemonRuntimeStateInput<'_>) -> 
         .iter()
         .filter(|status| Some(status.pubkey.as_str()) != own_pubkey.as_deref())
         .filter(|status| participant_pubkeys.contains(&status.pubkey))
-        .filter(|status| status.connected)
+        .filter(|status| status.link_connected)
         .filter(|status| {
             status
                 .transport_addr

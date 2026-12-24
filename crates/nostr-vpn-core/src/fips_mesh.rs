@@ -434,6 +434,7 @@ impl FipsMeshRuntime {
             .map(|peer| MeshPeerStatus {
                 pubkey: peer.participant_pubkey_hex.clone(),
                 connected: false,
+                link_connected: false,
                 endpoint_npub: peer.endpoint_npub.clone().unwrap_or_default(),
                 transport_addr: None,
                 transport_type: None,

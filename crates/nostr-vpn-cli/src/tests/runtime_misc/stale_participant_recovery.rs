@@ -46,6 +46,12 @@ fn carrier_rebind_requires_every_peer_path_to_fail() {
     ));
     assert!(!fips_stale_participant_carrier_rebind_required(&peers, &[]));
     peers[1].connected = false;
+    peers[0].link_connected = true;
+    assert!(
+        !fips_stale_participant_carrier_rebind_required(&peers, &stale),
+        "a silent session on a live link must not rebind the carrier"
+    );
+    peers[0].link_connected = false;
     let mut seller = pending_fips_peer("public-paid-seller");
     seller.connected = true;
     peers.push(seller);

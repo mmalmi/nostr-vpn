@@ -16,22 +16,22 @@ fn fips_peer_liveness(
             peer_error.or_else(|| Some("fips participant stale".to_string())),
         );
     }
-    if fips_peer_presence_fresh(last_seen_at, now) {
+    let grace = if link_connected {
+        FIPS_PEER_LINKED_ONLINE_GRACE_SECS
+    } else {
+        FIPS_PEER_ONLINE_GRACE_SECS
+    };
+    if last_seen_at.is_some_and(|seen| fips_timestamp_within_grace(now, seen, grace)) {
         return (true, None);
     }
-    if link_connected {
-        return (true, None);
-    }
-    if fips_peer_presence_stale(last_seen_at, now) {
-        return (
-            false,
-            peer_error.or_else(|| Some("fips participant stale".to_string())),
-        );
-    }
-    (
-        false,
-        peer_error.or_else(|| Some("fips link pending".to_string())),
-    )
+    let reason = if link_connected {
+        "fips session pending"
+    } else if last_seen_at.is_some() {
+        "fips participant stale"
+    } else {
+        "fips link pending"
+    };
+    (false, peer_error.or_else(|| Some(reason.to_string())))
 }
 
 fn fips_peer_presence_fresh(last_seen_at: Option<u64>, now: u64) -> bool {
@@ -80,6 +80,7 @@ fn mesh_status_from_endpoint_peer_parts(
     MeshPeerStatus {
         pubkey,
         connected,
+        link_connected: connected,
         endpoint_npub,
         transport_addr: peer.transport_addr.clone(),
         transport_type: peer.transport_type.clone(),

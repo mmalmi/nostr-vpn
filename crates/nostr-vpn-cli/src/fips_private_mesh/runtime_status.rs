@@ -101,6 +101,7 @@ impl FipsPrivateMeshRuntime {
                 now,
             );
             status.connected = connected;
+            status.link_connected = link_connected;
             status.error = error;
         }
         if let Some(other_link_status) = other_link_status {

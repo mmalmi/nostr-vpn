@@ -440,19 +440,26 @@
     }
 
     #[test]
-    fn fips_peer_liveness_uses_fresh_link_when_presence_is_stale() {
+    fn fips_peer_liveness_requires_the_peer_to_answer_over_a_live_link() {
         assert_eq!(
             super::fips_peer_liveness(Some(100), true, None, 120),
             (true, None)
         );
         assert_eq!(
-            super::fips_peer_liveness(None, true, None, 120),
-            (true, None)
+            super::fips_peer_liveness(Some(60), true, None, 120),
+            (true, None),
+            "a live link excuses lost pongs"
         );
         assert_eq!(
-            super::fips_peer_liveness(Some(10), true, None, 120),
-            (true, None)
+            super::fips_peer_liveness(Some(60), false, None, 120),
+            (false, Some("fips participant stale".to_string()))
         );
+        for never_or_long_ago in [None, Some(10)] {
+            assert_eq!(
+                super::fips_peer_liveness(never_or_long_ago, true, None, 120),
+                (false, Some("fips session pending".to_string()))
+            );
+        }
         assert_eq!(
             super::fips_peer_liveness(Some(10), false, None, 120),
             (false, Some("fips participant stale".to_string()))

@@ -1,5 +1,5 @@
     #[test]
-    fn mobile_runtime_state_marks_authenticated_endpoint_peer_reachable() {
+    fn mobile_runtime_state_requires_the_peer_to_answer_over_a_live_link() {
         let mut app = AppConfig::generated();
         app.ensure_defaults();
         let own = app.own_nostr_pubkey_hex().expect("own pubkey");
@@ -65,15 +65,40 @@
             ..endpoint_peer.clone()
         };
 
-        let state = mobile_runtime_state_with_tun_counters(
-            &config,
-            &mesh,
-            &HashMap::new(),
-            vec![endpoint_peer, other_endpoint_peer],
-            Vec::new(),
-            MobileTunCounters::default(),
-            1_778_998_000,
+        let now = 1_778_998_000;
+        let state_with = |presence: &HashMap<String, MobilePeerPresence>| {
+            mobile_runtime_state_with_tun_counters(
+                &config,
+                &mesh,
+                presence,
+                vec![endpoint_peer.clone(), other_endpoint_peer.clone()],
+                Vec::new(),
+                MobileTunCounters::default(),
+                now,
+            )
+        };
+
+        let silent = state_with(&HashMap::new());
+        assert_eq!(silent.connected_peer_count, 0);
+        assert_eq!(silent.fips_direct_roster_peer_count, 1);
+        assert!(!silent.mesh_ready);
+        assert!(!silent.peers[0].reachable);
+        assert_eq!(silent.peers[0].last_mesh_seen_at, 0);
+        assert_eq!(silent.peers[0].last_fips_seen_at, None);
+        assert_eq!(silent.peers[0].last_handshake_at, None);
+        assert_eq!(
+            silent.peers[0].error.as_deref(),
+            Some("fips session pending")
         );
+
+        // Older than the linkless grace: the live link excuses lost pongs.
+        let state = state_with(&HashMap::from([(
+            peer.to_string(),
+            MobilePeerPresence {
+                last_seen_at: Some(now - MOBILE_PEER_ONLINE_GRACE_SECS - 1),
+                ..MobilePeerPresence::default()
+            },
+        )]));
 
         assert_eq!(state.expected_peer_count, 1);
         assert_eq!(state.connected_peer_count, 1);

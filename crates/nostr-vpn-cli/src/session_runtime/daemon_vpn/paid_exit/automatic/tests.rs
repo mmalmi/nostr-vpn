@@ -675,6 +675,7 @@ fn test_peer_status(pubkey: &str, now: u64) -> MeshPeerStatus {
     MeshPeerStatus {
         pubkey: pubkey.to_string(),
         connected: true,
+        link_connected: true,
         endpoint_npub: String::new(),
         transport_addr: None,
         transport_type: None,

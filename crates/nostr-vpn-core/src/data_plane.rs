@@ -47,7 +47,10 @@ pub struct PrivatePacket {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeshPeerStatus {
     pub pubkey: String,
+    /// The peer recently answered end to end.
     pub connected: bool,
+    /// Its transport link is up, which does not prove `connected`.
+    pub link_connected: bool,
     pub endpoint_npub: String,
     pub transport_addr: Option<String>,
     pub transport_type: Option<String>,

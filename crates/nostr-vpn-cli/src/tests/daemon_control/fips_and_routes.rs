@@ -33,6 +33,7 @@ fn fips_runtime_state_counts_direct_roster_and_other_peers() {
         MeshPeerStatus {
             pubkey: roster_peer,
             connected: true,
+            link_connected: true,
             endpoint_npub: "npub1roster".to_string(),
             transport_addr: Some("203.0.113.8:9000".to_string()),
             transport_type: Some("udp".to_string()),
@@ -65,6 +66,7 @@ fn fips_runtime_state_counts_direct_roster_and_other_peers() {
         MeshPeerStatus {
             pubkey: routed_roster_peer,
             connected: true,
+            link_connected: true,
             endpoint_npub: "npub1routed".to_string(),
             transport_addr: None,
             transport_type: None,
@@ -97,6 +99,7 @@ fn fips_runtime_state_counts_direct_roster_and_other_peers() {
         MeshPeerStatus {
             pubkey: other_peer.clone(),
             connected: true,
+            link_connected: true,
             endpoint_npub: "npub1other".to_string(),
             transport_addr: Some("203.0.113.9:9000".to_string()),
             transport_type: Some("udp".to_string()),
@@ -192,6 +195,7 @@ fn daemon_runtime_state_marks_peers_unreachable_when_vpn_is_off() {
     let peer_status = MeshPeerStatus {
         pubkey: peer_pubkey,
         connected: true,
+        link_connected: true,
         endpoint_npub: "npub1endpoint".to_string(),
         transport_addr: Some("127.0.0.1:9000".to_string()),
         transport_type: Some("loopback".to_string()),
