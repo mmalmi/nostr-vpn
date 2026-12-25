@@ -27,13 +27,18 @@ import org.nostrvpn.app.update.AndroidSelfUpdateState
 
 internal fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(
     state: AppState,
-    @Suppress("UNUSED_PARAMETER") network: NetworkState?,
+    network: NetworkState?,
     dispatch: (JSONObject) -> Unit,
     selfUpdateState: AndroidSelfUpdateState,
     selfUpdateActions: SelfUpdateActions,
 ) {
     item { DeviceSettingsCard(state, dispatch) }
     item { GeneralSettingsCard(state, dispatch) }
+    val activeNetwork = network ?: state.networks.firstOrNull { it.enabled }
+    if (activeNetwork != null) {
+        item { NetworkDnsSettingsCard(state, activeNetwork, dispatch) }
+        item { NetworkPolicySettingsCard(activeNetwork, dispatch) }
+    }
     if (state.paidRouteMarket.supported) {
         item { WalletDisplaySettingsCard(state, dispatch) }
     }

@@ -32,17 +32,27 @@ export type NetworkSummary = {
   captivePortal?: boolean | null;
 };
 
+export type SplitDnsRuleView = {
+  domain: string;
+  targets: string[];
+  displayTargets: string;
+};
+
 export type ParticipantView = {
   npub: string;
   pubkeyHex: string;
   alias: string;
   isAdmin: boolean;
+  servesNetworkDns?: boolean;
+  servesNetworkDnsBackup?: boolean;
   tunnelIp: string;
+  customTunnelIp?: string;
   magicDnsAlias: string;
   magicDnsName: string;
   txBytes: number;
   rxBytes: number;
   advertisedRoutes: string[];
+  approvedRoutes?: string[];
   offersExitNode: boolean;
   reachable: boolean;
   fipsEndpointNpub: string;
@@ -87,6 +97,15 @@ export type NetworkView = {
   onlineCount: number;
   expectedCount: number;
   participants: ParticipantView[];
+  dnsNodeNpubs?: string[];
+  dnsOverride?: boolean;
+  localIsDnsNode?: boolean;
+  dnsStatusText?: string;
+  dnsBlocked?: boolean;
+  splitDnsRules?: SplitDnsRuleView[];
+  policyEnabled?: boolean;
+  policySummaryText?: string;
+  policyToml?: string;
 };
 
 export type UiState = {
@@ -134,6 +153,7 @@ export type UiState = {
   exitNodeBlocked: boolean;
   exitNodeStatusText: string;
   advertiseExitNode: boolean;
+  acceptRoutes?: boolean;
   advertisedRoutes: string[];
   effectiveAdvertisedRoutes: string[];
   wireguardExitEnabled: boolean;

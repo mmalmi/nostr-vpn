@@ -129,6 +129,8 @@ impl FipsPrivateMeshRuntime {
                 };
                 if peer.via_default_route {
                     mesh.note_cached_exit_outbound(*peer.endpoint_node_addr, &packet);
+                } else if let Some(key) = peer.participant_pubkey_bytes {
+                    mesh.note_cached_policy_outbound(key, &packet);
                 }
                 routed_packets += 1;
                 let participant_key = peer.participant_pubkey_bytes.copied();
@@ -371,6 +373,8 @@ fn cached_tun_destination_route<'a>(
     };
     if peer.via_default_route {
         mesh.note_cached_exit_outbound(*peer.endpoint_node_addr, &bytes);
+    } else if let Some(key) = peer.participant_pubkey_bytes {
+        mesh.note_cached_policy_outbound(key, &bytes);
     }
 
     Some(RoutedTunPipelinePacket {

@@ -227,6 +227,8 @@
                                 <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="This device" Margin="8,0,0,0" Foreground="{DynamicResource Ok}" Visibility="{Binding IsSelf, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="Admin" Margin="8,0,0,0" Foreground="{DynamicResource Accent}" Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVisibility}}" />
+                                <TextBlock Text="DNS" Margin="8,0,0,0" Foreground="{DynamicResource Accent}" Visibility="{Binding ServesNetworkDns, Converter={StaticResource BoolToVisibility}}" />
+                                <TextBlock Text="Backup DNS" Margin="8,0,0,0" Foreground="{DynamicResource TextSecondary}" Visibility="{Binding ServesNetworkDnsBackup, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="Exit" Margin="8,0,0,0" Foreground="{DynamicResource Warn}" Visibility="{Binding OffersExitNode, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="via mesh" Margin="8,0,0,0" Foreground="{DynamicResource TextSecondary}" Visibility="{Binding IsFipsRouted, Converter={StaticResource BoolToVisibility}}" />
                               </WrapPanel>
@@ -289,6 +291,7 @@
                       <TextBox x:Name="EndpointHintsInput" Grid.Column="1" Text="{Binding SelectedParticipant.FipsEndpointHintsEditText, Mode=OneWay}" ToolTip="host or host:port" Margin="0,0,8,0" />
                       <Button Grid.Column="2" Content="Save" Tag="{Binding SelectedParticipant}" Click="SetEndpointHints_Click" />
                     </Grid>
+                    <controls:DeviceNetworkControls Margin="0,10,0,0" />
 
                     <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="0,20,0,0" Padding="0,18,0,0">
                       <StackPanel>
@@ -905,6 +908,8 @@
                 </ItemsControl>
               </StackPanel>
             </Border>
+
+            <controls:NetworkControlsSection />
 
             <Border Style="{StaticResource Card}">
               <StackPanel>

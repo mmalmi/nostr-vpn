@@ -184,4 +184,49 @@ enum NativeActions {
         ["type": "remove_participant", "networkId": networkId, "npub": npub]
     }
 
+    static func setParticipantTunnelAddress(networkId: String, npub: String, address: String) -> [String: Any] {
+        [
+            "type": "set_participant_tunnel_address",
+            "networkId": networkId,
+            "npub": npub,
+            "address": address,
+        ]
+    }
+
+    static func setNetworkDns(networkId: String, dnsNodeNpubs: [String], dnsOverride: Bool) -> [String: Any] {
+        [
+            "type": "set_network_dns",
+            "networkId": networkId,
+            "dnsNodeNpubs": dnsNodeNpubs,
+            "dnsOverride": dnsOverride,
+        ]
+    }
+
+    static func setNetworkSplitDns(networkId: String, domain: String, targets: [String]) -> [String: Any] {
+        [
+            "type": "set_network_split_dns",
+            "networkId": networkId,
+            "domain": domain,
+            "targets": targets,
+        ]
+    }
+
+    static func setNetworkApprovedRoute(networkId: String, npub: String, cidr: String, approved: Bool) -> [String: Any] {
+        [
+            "type": "set_network_approved_route",
+            "networkId": networkId,
+            "npub": npub,
+            "cidr": cidr,
+            "approved": approved,
+        ]
+    }
+
+    static func setNetworkPolicyToml(networkId: String, policyToml: String) -> [String: Any] {
+        [
+            "type": "set_network_policy_toml",
+            "networkId": networkId,
+            "policyToml": policyToml,
+        ]
+    }
+
 }

@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
@@ -12,12 +13,13 @@ use anyhow::{Context, Result, anyhow};
 use nostr_vpn_core::config::PaidExitSellerEgress;
 use nostr_vpn_core::config::{
     AppConfig, ExitDnsMode, ExitDohProvider, FiatCurrency, InternetSource, NetworkConfig,
-    NostrPubsubMode, PendingInboundJoinRequest, PendingOutboundJoinRequest, derive_mesh_tunnel_ip,
+    NostrPubsubMode, PendingInboundJoinRequest, PendingOutboundJoinRequest,
     maybe_autoconfigure_node, normalize_advertised_route, normalize_magic_dns_label,
     normalize_nostr_pubkey, normalize_relay_urls, normalize_runtime_network_id,
     npub_for_pubkey_hex, parse_wireguard_exit_config, wireguard_exit_config_text,
 };
 use nostr_vpn_core::diagnostics::ProbeStatus;
+use nostr_vpn_core::network_policy::{NetworkPolicy, NetworkPolicyGrant, parse_policy_document};
 #[cfg(feature = "paid-exit")]
 use nostr_vpn_core::paid_route_store::normalize_paid_route_mint_url;
 use nostr_vpn_core::paid_routes::{PaidExitUpstream, normalize_paid_route_country_code};
@@ -38,7 +40,7 @@ use crate::native_state::{
     NativePaidRouteMarketFilterState, NativePaidRouteMarketState,
     NativePaidRoutePaymentActionState, NativePaidRouteWalletActionState,
     NativePaidRouteWalletState, NativeParticipantState, NativePortMappingStatus, NativeProbeStatus,
-    NativeRelayState,
+    NativeRelayState, NativeSplitDnsRuleState,
 };
 use crate::platform::current_runtime_capabilities;
 use crate::state::{
@@ -273,6 +275,7 @@ mod tests {
     include!("ffi/tests_core.rs");
     include!("ffi/tests_wallet_history.rs");
     include!("ffi/tests_network.rs");
+    include!("ffi/tests_network_controls.rs");
     include!("ffi/tests_network_join_actions.rs");
     include!("ffi/tests_service.rs");
     include!("ffi/tests_service_wireguard.rs");

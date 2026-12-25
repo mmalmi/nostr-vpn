@@ -377,6 +377,7 @@ pub struct SettingsPatch {
     pub exit_dns_custom_doh_bootstrap_ips: Option<String>,
     pub exit_dns_through_exit_servers: Option<String>,
     pub advertise_exit_node: Option<bool>,
+    pub accept_routes: Option<bool>,
     pub advertised_routes: Option<String>,
     pub wireguard_exit_enabled: Option<bool>,
     pub wireguard_exit_interface: Option<String>,

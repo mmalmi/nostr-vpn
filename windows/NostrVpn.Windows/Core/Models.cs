@@ -83,6 +83,7 @@ public sealed class NativeAppState
     public string ExitDnsCustomDohBootstrapIps { get; set; } = "";
     public string ExitDnsThroughExitServers { get; set; } = "";
     public bool AdvertiseExitNode { get; set; }
+    public bool AcceptRoutes { get; set; } = true;
     public List<string> AdvertisedRoutes { get; set; } = [];
     public List<string> EffectiveAdvertisedRoutes { get; set; } = [];
     public bool WireguardExitEnabled { get; set; }
@@ -471,6 +472,13 @@ public sealed class NativePaidRouteMarketState
     public List<NativePaidRouteSessionState> Sessions { get; set; } = [];
 }
 
+public sealed class NativeSplitDnsRuleState
+{
+    public string Domain { get; set; } = "";
+    public List<string> Targets { get; set; } = [];
+    public string DisplayTargets { get; set; } = "";
+}
+
 public sealed class NativeNetworkState
 {
     public string Id { get; set; } = "";
@@ -487,6 +495,15 @@ public sealed class NativeNetworkState
     public ulong ExpectedCount { get; set; }
     public List<string> Admins { get; set; } = [];
     public List<NativeParticipantState> Participants { get; set; } = [];
+    public List<string> DnsNodeNpubs { get; set; } = [];
+    public bool DnsOverride { get; set; }
+    public bool LocalIsDnsNode { get; set; }
+    public string DnsStatusText { get; set; } = "";
+    public bool DnsBlocked { get; set; }
+    public List<NativeSplitDnsRuleState> SplitDnsRules { get; set; } = [];
+    public bool PolicyEnabled { get; set; }
+    public string PolicySummaryText { get; set; } = "";
+    public string PolicyToml { get; set; } = "";
 }
 
 public sealed class NativeParticipantState
@@ -497,12 +514,16 @@ public sealed class NativeParticipantState
     public string MagicDnsAlias { get; set; } = "";
     public string MagicDnsName { get; set; } = "";
     public string TunnelIp { get; set; } = "";
+    public string CustomTunnelIp { get; set; } = "";
     public bool IsAdmin { get; set; }
+    public bool ServesNetworkDns { get; set; }
+    public bool ServesNetworkDnsBackup { get; set; }
     public bool RosterAccepted { get; set; }
     public bool Reachable { get; set; }
     public ulong TxBytes { get; set; }
     public ulong RxBytes { get; set; }
     public List<string> AdvertisedRoutes { get; set; } = [];
+    public List<string> ApprovedRoutes { get; set; } = [];
     public bool OffersExitNode { get; set; }
     public string FipsEndpointNpub { get; set; } = "";
     public List<string> FipsEndpointHints { get; set; } = [];
@@ -613,6 +634,15 @@ public sealed class NativeParticipantState
     }
     public string FipsEndpointHintsText => FipsEndpointHints.Count == 0 ? "-" : string.Join(", ", FipsEndpointHints);
     public string FipsEndpointHintsEditText => string.Join(", ", FipsEndpointHints);
+    public bool HasCustomTunnelIp => !string.IsNullOrWhiteSpace(CustomTunnelIp);
+    public bool HasApprovedRoutes => ApprovedRoutes.Count > 0;
+    public string ApprovedRoutesText => string.Join(", ", ApprovedRoutes);
+    public bool ServesAnyNetworkDns => ServesNetworkDns || ServesNetworkDnsBackup;
+    public bool CanMakePrimaryDns => !ServesNetworkDns;
+    public bool CanMakeBackupDns => !ServesNetworkDns && !ServesNetworkDnsBackup;
+    public List<string> UnapprovedAdvertisedSubnets => AdvertisedRoutes
+        .Where(route => route != "0.0.0.0/0" && route != "::/0" && !ApprovedRoutes.Contains(route))
+        .ToList();
 
     private static string FirstNonEmpty(params string[] values)
     {

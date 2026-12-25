@@ -57,21 +57,42 @@ the admin's roster signature remains the authority.
 
 ## Signed Rosters And Capabilities
 
-A version-1 signed roster event contains:
+A version-1 signed roster event (`v="1"`) contains:
 
 - network ID and name
 - device and admin public keys
 - per-member aliases
 - signing time and signer identity
 
+A version-2 signed roster event (`v="2"`) is emitted when any v2 network feature
+is configured (or after a network has ratcheted to v2) and adds optional
+admin-signed tags:
+
+- `address` — per-member custom tunnel IPv4 override (`10.44.0.0/16` or
+  `100.64.0.0/10`, excluding `.0`, `.255`, and `10.44.0.53`)
+- `dns-node` — ordered list of member DNS servers (first is primary; remaining
+  entries are backups raced concurrently)
+- `dns-override` — whether non-DNS-server members must route all DNS through
+  the network DNS servers (fail-closed)
+- `split-dns` — per-domain DNS suffix to target member/IPv4 list
+- `route` — admin-approved non-default IPv4 subnet CIDR per router member
+- `policy`, `group`, `grant` — optional default-deny mesh access control policy
+
+To prevent an older v1 admin client from silently stripping access policy, DNS,
+subnet routes, or custom IPs, once a network applies a v2 roster it ratchets
+`min_roster_version = 2` and rejects incoming v1 downgrades. A v2-aware admin
+explicitly clearing those fields publishes a v2 roster with empty tags.
+
 For an existing network, a newer roster is accepted only from a configured
 admin. Removing the local device removes that network locally. Stale, duplicate,
 invalid, or far-future updates are ignored or rejected.
 
-Routes and transport addresses are deliberately not roster fields. Connected
-members exchange authenticated capability frames containing advertised routes,
-endpoint hints, and a timestamp. Capabilities expire from runtime use and never
-grant membership.
+Advertised routes and transport addresses are carried in authenticated
+capability frames (alongside `roster_versions` capability negotiation).
+Capabilities expire from runtime use and never grant membership; non-default
+subnet routes are only installed by members when both advertised by the router
+and approved in the admin-signed roster (and skipped if they overlap a local
+underlay interface subnet).
 
 ## FIPS Connectivity And Control
 
@@ -102,14 +123,23 @@ PCP, NAT-PMP, and UPnP mapping remains an nvpn runtime aid and diagnostic. The
 daemon state's `advertised_endpoint` mirrors the local endpoint and is not a
 separate precomputed STUN result.
 
-## Routing And Exits
+## Routing, Access Rules, And Exits
 
-Each roster member receives its derived `/32`. Fresh authenticated capability
-frames can add subnet or default routes. Outbound selection uses longest-prefix
+Each roster member receives its admin-assigned tunnel IPv4 or derived `/32`.
+When `accept_routes` is enabled (default), admin-approved non-default IPv4
+subnet routes are installed per advertising router unless the CIDR overlaps a
+local non-tunnel underlay subnet. Outbound selection uses longest-prefix
 matching; equal-specificity routes from different peers are ambiguous and are
 dropped. A selected private exit becomes usable only when the advertising peer
 is connected. Leak protection withholds or blocks default routing while the
 requested protected path is not ready.
+
+When an admin-signed network policy is active, `FipsMeshRuntime` enforces
+default-deny access rules on inbound mesh packets, forwarded subnet traffic,
+and private exit egress. Inbound TCP SYNs and active inbound flows are checked
+against current grants so grant revocation blocks active sessions immediately;
+restart and bounded flow-table eviction fail closed. Outbound-initiated replies
+are admitted via a separate bounded stateful flow table.
 
 An exit provider forwards admitted member traffic through its selected local
 internet source: the host's direct path, a local WireGuard upstream, or another
@@ -149,14 +179,19 @@ earned credit; live channels and buyer channels are not collected by this worker
 Pending credit is not a spendable wallet balance or a guarantee that an expired
 channel can still be redeemed at its mint.
 
-## Exit DNS And Inbound Safety
+## Exit DNS, Network DNS, And Inbound Safety
 
-MagicDNS names are always answered locally. With an active exit, `automatic`
-uses DNS IPs from a ready WireGuard profile or built-in Cloudflare DNS-over-HTTPS
-for other exits. `encrypted` selects Cloudflare, Quad9, or a custom HTTPS
-resolver with literal bootstrap IPs. `through_exit` sends DNS wire messages to
-explicit IP resolvers over the selected exit. Resolver or path failure is
-fail-closed; secure DNS does not fall back to system or plaintext DNS.
+MagicDNS names are always answered locally (and per-domain Split DNS rules
+forward matching suffixes to their configured member/IPv4 resolvers, fail-closed
+with `SERVFAIL`). When an admin enables Network DNS override, non-DNS-server
+members resolve all DNS through the ordered network DNS servers (fail-closed if
+unavailable), while designated DNS server devices keep their own local resolver
+settings. Otherwise, with an active exit, `automatic` uses DNS IPs from a ready
+WireGuard profile or built-in Cloudflare DNS-over-HTTPS for other exits.
+`encrypted` selects Cloudflare, Quad9, or a custom HTTPS resolver with literal
+bootstrap IPs. `through_exit` sends DNS wire messages to explicit IP resolvers
+over the selected exit. Resolver or path failure is fail-closed; secure DNS does
+not fall back to system or plaintext DNS.
 
 For custom DoH, bootstrap IPs must be addresses of the HTTPS DNS server named
 in the URL. They are connection destinations, not recursive DNS servers used

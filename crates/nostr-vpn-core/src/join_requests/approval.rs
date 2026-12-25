@@ -1,5 +1,5 @@
 use crate::config::{AppConfig, SharedNetworkRoster, normalize_nostr_pubkey};
-use crate::fips_control::{JoinRosterControl, NetworkRoster, SignedRoster};
+use crate::fips_control::JoinRosterControl;
 use crate::identity_bridge::NostrIdentityDeviceApprovalBootstrap;
 use anyhow::{Context, Result, anyhow};
 
@@ -26,18 +26,9 @@ pub fn prepare_join_approval(
 
     let (updated_config, shared) =
         stage_approved_config(config, network_entry_id, bootstrap, approved_at)?;
-    let signed_roster = SignedRoster::sign(
-        shared.network_id.clone(),
-        NetworkRoster {
-            network_name: shared.name.clone(),
-            devices: shared.devices.clone(),
-            admins: shared.admins.clone(),
-            aliases: shared.aliases.clone(),
-            signed_at: shared.updated_at,
-        },
-        &signer_keys,
-    )
-    .context("failed to sign approved Nostr VPN network roster")?;
+    let signed_roster = updated_config
+        .sign_network_roster(network_entry_id, shared.updated_at)
+        .context("failed to sign approved Nostr VPN network roster")?;
     let join_roster = JoinRosterControl::new(signed_roster, &bootstrap.request_secret)
         .context("failed to bind approved roster to the join request")?;
     Ok(PreparedJoinApproval {

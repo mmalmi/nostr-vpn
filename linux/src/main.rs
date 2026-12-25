@@ -296,6 +296,7 @@ include!("main/share_page.rs");
 include!("main/exit_nodes_page.rs");
 include!("main/paid_routes_page.rs");
 include!("main/settings_page.rs");
+include!("main/network_controls.rs");
 include!("main/saved_networks.rs");
 include!("main/widgets.rs");
 include!("main/tests_and_selection.rs");

@@ -55,6 +55,42 @@ object NativeActions {
     fun setParticipantEndpointHints(npub: String, endpointHints: List<String>) =
         action("set_participant_endpoint_hints", "npub" to npub, "endpointHints" to endpointHints)
 
+    fun setParticipantTunnelAddress(networkId: String, npub: String, address: String) =
+        action(
+            "set_participant_tunnel_address",
+            "networkId" to networkId,
+            "npub" to npub,
+            "address" to address,
+        )
+
+    fun setNetworkDns(networkId: String, dnsNodeNpubs: List<String>, dnsOverride: Boolean) =
+        action(
+            "set_network_dns",
+            "networkId" to networkId,
+            "dnsNodeNpubs" to dnsNodeNpubs,
+            "dnsOverride" to dnsOverride,
+        )
+
+    fun setNetworkSplitDns(networkId: String, domain: String, targets: List<String>) =
+        action(
+            "set_network_split_dns",
+            "networkId" to networkId,
+            "domain" to domain,
+            "targets" to targets,
+        )
+
+    fun setNetworkApprovedRoute(networkId: String, npub: String, cidr: String, approved: Boolean) =
+        action(
+            "set_network_approved_route",
+            "networkId" to networkId,
+            "npub" to npub,
+            "cidr" to cidr,
+            "approved" to approved,
+        )
+
+    fun setNetworkPolicyToml(networkId: String, policyToml: String) =
+        action("set_network_policy_toml", "networkId" to networkId, "policyToml" to policyToml)
+
     fun addPaidRouteWalletMint(url: String, label: String?) =
         action("add_paid_route_wallet_mint", "url" to url, "label" to label)
 

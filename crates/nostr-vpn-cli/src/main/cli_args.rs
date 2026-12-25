@@ -111,6 +111,14 @@ enum Command {
     AddAdmin(UpdateRosterArgs),
     /// Remove one or more admins from the active network roster.
     RemoveAdmin(UpdateRosterArgs),
+    /// List, set, or clear MagicDNS aliases on the active network.
+    Alias(AliasArgs),
+    /// Configure network-wide DNS override and per-domain split DNS.
+    Dns(DnsArgs),
+    /// Manage admin-approved subnet routes on the active network.
+    Route(RouteArgs),
+    /// Manage default-deny network access control policy.
+    Policy(PolicyArgs),
     /// Ping a peer by node ID or tunnel IP.
     Ping(PingArgs),
     /// Diagnose runtime/network issues and optionally write a support bundle.
@@ -530,6 +538,12 @@ struct SetArgs {
     advertise_routes: Option<String>,
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     advertise_exit_node: Option<bool>,
+    /// Accept admin-approved subnet routes from peers on this device.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    accept_routes: Option<bool>,
+    /// Admin-assigned member tunnel IPv4 (`<device>=<ipv4>` or `<device>=auto`). Repeatable.
+    #[arg(long = "member-ip", value_name = "DEVICE=IP|auto")]
+    member_ips: Vec<String>,
     #[cfg(feature = "paid-exit")]
     #[arg(long, num_args = 0..=1, default_missing_value = "true")]
     paid_exit_enabled: Option<bool>,

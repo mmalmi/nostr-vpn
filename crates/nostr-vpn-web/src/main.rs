@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use tower_http::services::{ServeDir, ServeFile};
 
 mod files;
+mod network_controls;
 mod ui_types;
 
 use crate::ui_types::{
@@ -48,12 +49,12 @@ struct Args {
 }
 
 #[derive(Clone)]
-struct ServerState {
+pub(crate) struct ServerState {
     core: Arc<FfiApp>,
 }
 
 #[derive(Debug)]
-struct ApiError {
+pub(crate) struct ApiError {
     status: StatusCode,
     message: String,
 }
@@ -86,8 +87,8 @@ impl IntoResponse for ApiError {
     }
 }
 
-type ApiResult<T> = std::result::Result<T, ApiError>;
-type UiStateResponse = Json<Value>;
+pub(crate) type ApiResult<T> = std::result::Result<T, ApiError>;
+pub(crate) type UiStateResponse = Json<Value>;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -153,6 +154,26 @@ async fn main() -> Result<()> {
         .route(
             "/api/set_participant_endpoint_hints",
             post(set_participant_endpoint_hints),
+        )
+        .route(
+            "/api/set_participant_tunnel_address",
+            post(network_controls::set_participant_tunnel_address),
+        )
+        .route(
+            "/api/set_network_dns",
+            post(network_controls::set_network_dns),
+        )
+        .route(
+            "/api/set_network_split_dns",
+            post(network_controls::set_network_split_dns),
+        )
+        .route(
+            "/api/set_network_approved_route",
+            post(network_controls::set_network_approved_route),
+        )
+        .route(
+            "/api/set_network_policy_toml",
+            post(network_controls::set_network_policy_toml),
         )
         .route("/api/qr_matrix", post(qr_matrix))
         .route("/api/update_settings", post(update_settings))
@@ -509,7 +530,7 @@ async fn qr_matrix(Json(request): Json<QrMatrixRequest>) -> ApiResult<Json<QrMat
     Ok(Json(build_qr_matrix(&request.text).map_err(bad_request)?))
 }
 
-fn dispatch(state: &ServerState, action: NativeAppAction) -> ApiResult<UiStateResponse> {
+pub(crate) fn dispatch(state: &ServerState, action: NativeAppAction) -> ApiResult<UiStateResponse> {
     let next = state.core.dispatch(action);
     let error = next.error.trim();
     if !error.is_empty() {

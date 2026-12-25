@@ -880,6 +880,7 @@ async fn send_local_fips_capabilities(
                 Vec::new()
             },
             dataplane_features: local_fips_dataplane_features(),
+            roster_versions: nostr_vpn_core::fips_control::local_supported_roster_versions(),
             signed_at,
         };
         if runtime

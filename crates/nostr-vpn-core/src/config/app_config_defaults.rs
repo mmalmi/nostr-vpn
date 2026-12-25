@@ -170,6 +170,7 @@ impl AppConfig {
             if network.shared_roster_signed_by.is_empty() {
                 network.shared_roster_updated_at = 0;
             }
+            normalize_network_v2_fields(network, own_pubkey_hex.as_deref());
             if !network.local_identity_confirmation_pending
                 && network.outbound_join_request.is_none()
                 && network.shared_roster_updated_at == 0
@@ -282,6 +283,7 @@ impl AppConfig {
             if network.shared_roster_signed_by.is_empty() {
                 network.shared_roster_updated_at = 0;
             }
+            canonicalize_network_v2_fields(network);
         }
 
         self.normalize_peer_aliases();
@@ -437,6 +439,7 @@ impl AppConfig {
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         });
         let _ = self.note_network_roster_local_change(&id);
         id

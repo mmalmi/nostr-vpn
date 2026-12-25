@@ -117,6 +117,7 @@ public sealed partial class AppViewModel
         }
         NetworkNameDraft = active?.Name ?? "";
         NetworkMeshIdDraft = DisplayNetworkId(active?.NetworkId ?? "");
+        SyncNetworkControlsDrafts(state);
     }
 
     private void SyncPaidRouteFilterDraft(NativePaidRouteMarketFilterState filter, bool force = false)
@@ -256,6 +257,7 @@ public sealed partial class AppViewModel
         OnPropertyChanged(nameof(PaidRouteWalletMintsStatusText));
         OnPropertyChanged(nameof(PaidRouteHasStreamablePayments));
         RaisePaidRouteWalletInputStateChanged();
+        RaiseNetworkControlsChanged();
     }
 
     private void RaisePaidRouteWalletInputStateChanged()
@@ -274,6 +276,7 @@ public sealed partial class AppViewModel
         OnPropertyChanged(nameof(SelectedParticipantCanRename));
         OnPropertyChanged(nameof(SelectedParticipantCanManage));
         OnPropertyChanged(nameof(SelectedParticipantCanSendFiles));
+        RaiseNetworkControlsChanged();
     }
 
     private void NormalizeSelectedParticipant(NativeAppState state)

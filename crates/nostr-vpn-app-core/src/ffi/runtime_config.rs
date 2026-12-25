@@ -119,6 +119,9 @@ impl NativeAppRuntime {
         if let Some(value) = patch.advertise_exit_node {
             self.config.node.advertise_exit_node = value;
         }
+        if let Some(value) = patch.accept_routes {
+            self.config.node.accept_routes = value;
+        }
         if let Some(value) = patch.advertised_routes {
             self.config.node.advertised_routes = parse_advertised_routes(&value);
         }

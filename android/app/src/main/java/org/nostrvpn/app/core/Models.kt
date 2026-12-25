@@ -41,6 +41,7 @@ data class AppState(
     val exitDnsCustomDohBootstrapIps: String = "",
     val exitDnsThroughExitServers: String = "",
     val advertiseExitNode: Boolean = false,
+    val acceptRoutes: Boolean = true,
     val advertisedRoutes: List<String> = emptyList(),
     val wireguardExitEnabled: Boolean = false,
     val wireguardExitConfigured: Boolean = false,
@@ -77,6 +78,12 @@ data class RelayState(
     val enabled: Boolean = true,
 )
 
+data class SplitDnsRuleState(
+    val domain: String = "",
+    val targets: List<String> = emptyList(),
+    val displayTargets: String = "",
+)
+
 data class NetworkState(
     val id: String = "",
     val name: String = "",
@@ -91,6 +98,15 @@ data class NetworkState(
     val onlineCount: Long = 0,
     val expectedCount: Long = 0,
     val participants: List<ParticipantState> = emptyList(),
+    val dnsNodeNpubs: List<String> = emptyList(),
+    val dnsOverride: Boolean = false,
+    val localIsDnsNode: Boolean = false,
+    val dnsStatusText: String = "",
+    val dnsBlocked: Boolean = false,
+    val splitDnsRules: List<SplitDnsRuleState> = emptyList(),
+    val policyEnabled: Boolean = false,
+    val policySummaryText: String = "",
+    val policyToml: String = "",
 )
 
 data class ParticipantState(
@@ -100,9 +116,14 @@ data class ParticipantState(
     val magicDnsAlias: String = "",
     val magicDnsName: String = "",
     val tunnelIp: String = "",
+    val customTunnelIp: String = "",
     val isAdmin: Boolean = false,
+    val servesNetworkDns: Boolean = false,
+    val servesNetworkDnsBackup: Boolean = false,
     val rosterAccepted: Boolean = false,
     val reachable: Boolean = false,
+    val advertisedRoutes: List<String> = emptyList(),
+    val approvedRoutes: List<String> = emptyList(),
     val offersExitNode: Boolean = false,
     val fipsEndpointNpub: String = "",
     val fipsEndpointHints: List<String> = emptyList(),
@@ -417,6 +438,7 @@ fun parseAppState(jsonText: String): AppState {
         exitDnsCustomDohBootstrapIps = json.optString("exitDnsCustomDohBootstrapIps"),
         exitDnsThroughExitServers = json.optString("exitDnsThroughExitServers"),
         advertiseExitNode = json.optBoolean("advertiseExitNode"),
+        acceptRoutes = json.optBoolean("acceptRoutes", true),
         advertisedRoutes = json.optJSONArray("advertisedRoutes").toStringList(),
         wireguardExitEnabled = json.optBoolean("wireguardExitEnabled"),
         wireguardExitConfigured = json.optBoolean("wireguardExitConfigured"),
@@ -481,6 +503,23 @@ private fun JSONArray?.toNetworkList(): List<NetworkState> = mapObjects { item -
         onlineCount = item.optLong("onlineCount"),
         expectedCount = item.optLong("expectedCount"),
         participants = item.optJSONArray("participants").toParticipantList(),
+        dnsNodeNpubs = item.optJSONArray("dnsNodeNpubs").toStringList(),
+        dnsOverride = item.optBoolean("dnsOverride"),
+        localIsDnsNode = item.optBoolean("localIsDnsNode"),
+        dnsStatusText = item.optString("dnsStatusText"),
+        dnsBlocked = item.optBoolean("dnsBlocked"),
+        splitDnsRules = item.optJSONArray("splitDnsRules").toSplitDnsRuleList(),
+        policyEnabled = item.optBoolean("policyEnabled"),
+        policySummaryText = item.optString("policySummaryText"),
+        policyToml = item.optString("policyToml"),
+    )
+}
+
+private fun JSONArray?.toSplitDnsRuleList(): List<SplitDnsRuleState> = mapObjects { item ->
+    SplitDnsRuleState(
+        domain = item.optString("domain"),
+        targets = item.optJSONArray("targets").toStringList(),
+        displayTargets = item.optString("displayTargets"),
     )
 }
 
@@ -492,9 +531,14 @@ private fun JSONArray?.toParticipantList(): List<ParticipantState> = mapObjects 
         magicDnsAlias = item.optString("magicDnsAlias"),
         magicDnsName = item.optString("magicDnsName"),
         tunnelIp = item.optString("tunnelIp"),
+        customTunnelIp = item.optString("customTunnelIp"),
         isAdmin = item.optBoolean("isAdmin"),
+        servesNetworkDns = item.optBoolean("servesNetworkDns"),
+        servesNetworkDnsBackup = item.optBoolean("servesNetworkDnsBackup"),
         rosterAccepted = item.optBoolean("rosterAccepted"),
         reachable = item.optBoolean("reachable"),
+        advertisedRoutes = item.optJSONArray("advertisedRoutes").toStringList(),
+        approvedRoutes = item.optJSONArray("approvedRoutes").toStringList(),
         offersExitNode = item.optBoolean("offersExitNode"),
         fipsEndpointNpub = item.optString("fipsEndpointNpub"),
         fipsEndpointHints = item.optJSONArray("fipsEndpointHints").toStringList(),

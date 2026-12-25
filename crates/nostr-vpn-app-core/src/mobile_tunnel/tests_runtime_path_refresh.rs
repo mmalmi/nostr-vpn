@@ -24,6 +24,7 @@ fn mobile_path_refresh_apps() -> [AppConfig; 3] {
             admins: vec![participants[0].clone()],
             aliases: HashMap::default(),
             signed_at: unix_timestamp(),
+            ..Default::default()
         },
         &keys[0],
     )

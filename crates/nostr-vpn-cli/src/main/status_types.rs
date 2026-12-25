@@ -285,7 +285,9 @@ fn build_daemon_reload_config(app: AppConfig, network_id: String) -> DaemonReloa
 
 struct ConnectMagicDnsRuntime {
     suffix: String,
+    extra_domains: Vec<String>,
     resolver_installed: bool,
+    last_records: std::sync::Mutex<HashMap<String, Ipv4Addr>>,
     server: MagicDnsServer,
 }
 
@@ -305,17 +307,31 @@ fn split_magic_dns_bind_fallback_port() -> Option<u16> {
 
 impl ConnectMagicDnsRuntime {
     fn start(app: &AppConfig) -> Option<Self> {
-        Self::start_records(&app.magic_dns_suffix, build_magic_dns_records(app))
+        Self::start_records_and_split_dns(
+            &app.magic_dns_suffix,
+            build_magic_dns_records(app),
+            app.effective_split_dns_servers(),
+        )
     }
 
     fn start_records(suffix: &str, records: HashMap<String, Ipv4Addr>) -> Option<Self> {
+        Self::start_records_and_split_dns(suffix, records, std::collections::BTreeMap::new())
+    }
+
+    fn start_records_and_split_dns(
+        suffix: &str,
+        records: HashMap<String, Ipv4Addr>,
+        split_dns: std::collections::BTreeMap<String, Vec<Ipv4Addr>>,
+    ) -> Option<Self> {
+        let extra_domains: Vec<String> = split_dns.keys().cloned().collect();
         #[cfg(target_os = "linux")]
         let bind_ip = crate::secure_dns_runtime::LINUX_DNS_IP;
         #[cfg(not(target_os = "linux"))]
         let bind_ip = Ipv4Addr::LOCALHOST;
-        let server = match MagicDnsServer::start(
+        let server = match MagicDnsServer::start_with_split_dns(
             SocketAddr::V4(SocketAddrV4::new(bind_ip, MAGIC_DNS_PORT)),
             records.clone(),
+            split_dns.clone(),
         ) {
             Ok(server) => server,
             Err(error) => {
@@ -328,9 +344,10 @@ impl ConnectMagicDnsRuntime {
                 eprintln!(
                     "magicdns: preferred port {MAGIC_DNS_PORT} unavailable ({error}); trying random local port"
                 );
-                match MagicDnsServer::start(
+                match MagicDnsServer::start_with_split_dns(
                     SocketAddr::V4(SocketAddrV4::new(bind_ip, fallback_port)),
                     records.clone(),
+                    split_dns,
                 ) {
                     Ok(server) => server,
                     Err(error) => {
@@ -349,7 +366,9 @@ impl ConnectMagicDnsRuntime {
                 eprintln!("magicdns: local dns unexpectedly bound to IPv6; split-dns disabled");
                 return Some(Self {
                     suffix,
+                    extra_domains,
                     resolver_installed: false,
+                    last_records: std::sync::Mutex::new(records),
                     server,
                 });
             }
@@ -359,7 +378,8 @@ impl ConnectMagicDnsRuntime {
             suffix: suffix.clone(),
             nameserver,
             port: local_addr.port(),
-            records,
+            records: records.clone(),
+            extra_domains: extra_domains.clone(),
         };
 
         match install_system_resolver(&resolver_config) {
@@ -370,7 +390,9 @@ impl ConnectMagicDnsRuntime {
                 );
                 Some(Self {
                     suffix,
+                    extra_domains,
                     resolver_installed: true,
+                    last_records: std::sync::Mutex::new(records),
                     server,
                 })
             }
@@ -390,7 +412,9 @@ impl ConnectMagicDnsRuntime {
                     );
                     Some(Self {
                         suffix,
+                        extra_domains,
                         resolver_installed: false,
+                        last_records: std::sync::Mutex::new(records),
                         server,
                     })
                 }
@@ -398,17 +422,34 @@ impl ConnectMagicDnsRuntime {
         }
     }
 
-    /// Rebuild MagicDNS records from the current `AppConfig` and push them
-    /// to the in-process responder (and the `/etc/hosts` fallback block on
-    /// Linux if it's active). Without this, the records map is frozen at
-    /// daemon-start time and any peer added later (via `add-participant`,
-    /// join approval, FIPS roster event, or peer-alias rename) returns
-    /// NXDOMAIN until the daemon is restarted.
     fn refresh_records(&self, app: &AppConfig) {
+        self.server.update_split_dns(app.effective_split_dns_servers());
         self.update_records(build_magic_dns_records(app));
     }
 
+    fn needs_resolver_reinstall(&self, app: &AppConfig) -> bool {
+        let desired_suffix = app
+            .magic_dns_suffix
+            .trim()
+            .trim_matches('.')
+            .to_ascii_lowercase();
+        let desired_extra: Vec<String> = app.effective_split_dns_servers().keys().cloned().collect();
+        self.suffix != desired_suffix || self.extra_domains != desired_extra
+    }
+
     fn update_records(&self, records: HashMap<String, Ipv4Addr>) {
+        let changed = self
+            .last_records
+            .lock()
+            .map(|mut prev| {
+                if *prev == records {
+                    false
+                } else {
+                    *prev = records.clone();
+                    true
+                }
+            })
+            .unwrap_or(true);
         #[cfg(target_os = "linux")]
         if !self.suffix.is_empty()
             && let Err(error) = nostr_vpn_core::magic_dns::refresh_linux_hosts_fallback_if_active(
@@ -419,11 +460,24 @@ impl ConnectMagicDnsRuntime {
             eprintln!("magicdns: failed to refresh hosts fallback: {error}");
         }
         self.server.update_records(records);
+        #[cfg(target_os = "macos")]
+        if changed && self.resolver_installed {
+            let _ = std::process::Command::new("/usr/bin/killall")
+                .args(["-HUP", "-u", "_mdnsresponder", "mDNSResponder"])
+                .status();
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = changed;
     }
 }
 
 fn secure_exit_dns_required(app: &AppConfig) -> bool {
     !app.internet_source.is_direct()
+        || matches!(
+            app.network_dns_route(),
+            nostr_vpn_core::config::NetworkDnsRoute::Nameservers(_)
+                | nostr_vpn_core::config::NetworkDnsRoute::Unavailable
+        )
 }
 
 fn split_magic_dns_should_start(app: &AppConfig, runtime_present: bool) -> bool {
@@ -442,6 +496,12 @@ fn refresh_or_start_split_magic_dns(runtime: &mut Option<ConnectMagicDnsRuntime>
     if secure_exit_dns_required(app) {
         runtime.take();
         return;
+    }
+    if runtime
+        .as_ref()
+        .is_some_and(|existing| existing.needs_resolver_reinstall(app))
+    {
+        runtime.take();
     }
     if let Some(runtime) = runtime.as_ref() {
         runtime.refresh_records(app);
@@ -470,7 +530,7 @@ fn macos_magic_dns_cache_refresh(
 impl Drop for ConnectMagicDnsRuntime {
     fn drop(&mut self) {
         if self.resolver_installed
-            && let Err(error) = uninstall_system_resolver(&self.suffix)
+            && let Err(error) = uninstall_system_resolver_with_domains(&self.suffix, &self.extra_domains)
         {
             eprintln!(
                 "magicdns: failed to remove system resolver for .{}: {error}",

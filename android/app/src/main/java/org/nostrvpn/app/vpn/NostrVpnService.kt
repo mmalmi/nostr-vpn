@@ -499,7 +499,7 @@ class NostrVpnService : VpnService() {
         // stub while only mesh routes are captured makes it Android's global
         // resolver and can break ordinary Internet even though no exit is
         // selected. Direct/split mode must retain the device resolver.
-        if (!AndroidVpnRoutingPolicy.installsVpnDns(routeTargets)) {
+        if (!AndroidVpnRoutingPolicy.installsVpnDns(routeTargets, AndroidVpnRoutingPolicy.ownsAllDns(config))) {
             return
         }
         val servers = config.optJSONArray("dnsServers") ?: return

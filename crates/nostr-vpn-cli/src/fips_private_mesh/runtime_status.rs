@@ -296,6 +296,7 @@ impl FipsPrivateMeshRuntime {
             peers,
             local_allowed_ips,
             paid_route_admissions,
+            None,
             #[cfg(feature = "paid-exit")]
             None,
         )
@@ -306,6 +307,7 @@ impl FipsPrivateMeshRuntime {
         peers: Vec<FipsMeshPeerConfig>,
         local_allowed_ips: Vec<String>,
         paid_route_admissions: Vec<FipsPaidRouteAdmission>,
+        mesh_policy: Option<&nostr_vpn_core::network_policy::NetworkPolicy>,
         #[cfg(feature = "paid-exit")] policy: Option<credit::ExitPolicy>,
     ) -> Result<()> {
         #[cfg(feature = "paid-exit")]
@@ -321,6 +323,7 @@ impl FipsPrivateMeshRuntime {
             paid_route_admissions,
         );
         mesh.set_local_host_ips(local_host_interface_ips());
+        mesh.set_mesh_policy(self.endpoint.npub(), mesh_policy);
         mesh.inherit_exit_flows(&previous_mesh);
         #[cfg(feature = "paid-exit")]
         {

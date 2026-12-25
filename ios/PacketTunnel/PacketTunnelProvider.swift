@@ -136,6 +136,15 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             magicDnsServer: parsedConfig.magicDnsServer,
             matchDomains: parsedConfig.dnsMatchDomains
         )
+        // An empty match domain means the tunnel owns every lookup (exit or
+        // network DNS override). Coming up without a resolver would show the
+        // VPN as connected while iOS resolves through the carrier: fail closed.
+        if dnsConfig.servers.isEmpty && dnsConfig.matchDomains.contains("") {
+            NSLog("nvpn-pkt: refusing to start: tunnel must own DNS but has no DNS server")
+            stopRustTunnel(generation: startGeneration)
+            completionHandler(PacketTunnelError.startFailed)
+            return
+        }
         if !dnsConfig.servers.isEmpty {
             let dns = NEDNSSettings(servers: dnsConfig.servers)
             dns.matchDomains = dnsConfig.matchDomains

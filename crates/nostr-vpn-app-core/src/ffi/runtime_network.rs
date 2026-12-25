@@ -164,6 +164,45 @@ impl NativeAppRuntime {
         }
     }
 
+    fn split_dns_rule_states(&self, network: &NetworkConfig) -> Vec<NativeSplitDnsRuleState> {
+        network
+            .split_dns
+            .iter()
+            .map(|(domain, targets)| {
+                let wire_targets = targets
+                    .iter()
+                    .map(|target| {
+                        if target.parse::<Ipv4Addr>().is_ok() {
+                            target.clone()
+                        } else {
+                            normalize_nostr_pubkey(target)
+                                .map_or_else(|_| target.clone(), |hex| npub_for_pubkey_hex(&hex))
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                let display_targets = targets
+                    .iter()
+                    .map(|target| {
+                        if target.parse::<Ipv4Addr>().is_ok() {
+                            target.clone()
+                        } else {
+                            normalize_nostr_pubkey(target).map_or_else(
+                                |_| target.clone(),
+                                |hex| exit_node_display_name(&self.config, network, &hex),
+                            )
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                NativeSplitDnsRuleState {
+                    domain: domain.clone(),
+                    targets: wire_targets,
+                    display_targets,
+                }
+            })
+            .collect()
+    }
+
     fn network_state(
         &self,
         network: &NetworkConfig,
@@ -208,6 +247,18 @@ impl NativeAppRuntime {
             .filter(|participant| participant.reachable && participant.roster_accepted)
             .count() as u64;
         let expected_count = participants.len() as u64;
+        let dns_node_npubs = network
+            .dns_nodes
+            .iter()
+            .map(|node| npub_for_pubkey_hex(node))
+            .collect::<Vec<_>>();
+        let local_is_dns_node = !own_pubkey_hex.is_empty()
+            && network.dns_nodes.iter().any(|node| node == own_pubkey_hex);
+        let (dns_status_text, dns_blocked) =
+            self.network_dns_ui_status(network, own_pubkey_hex, vpn_active, &participants);
+        let split_dns_rules = self.split_dns_rule_states(network);
+        let (policy_enabled, policy_summary_text, policy_toml) =
+            self.network_policy_ui_fields(network);
         NativeNetworkState {
             id: network.id.clone(),
             name: network.name.clone(),
@@ -235,7 +286,163 @@ impl NativeAppRuntime {
             expected_count,
             admins,
             participants,
+            dns_node_npubs,
+            dns_override: network.dns_override,
+            local_is_dns_node,
+            dns_status_text,
+            dns_blocked,
+            split_dns_rules,
+            policy_enabled,
+            policy_summary_text,
+            policy_toml,
         }
+    }
+
+    fn network_dns_ui_status(
+        &self,
+        network: &NetworkConfig,
+        own_pubkey_hex: &str,
+        vpn_active: bool,
+        participants: &[NativeParticipantState],
+    ) -> (String, bool) {
+        if let Some(index) = network
+            .dns_nodes
+            .iter()
+            .position(|node| !own_pubkey_hex.is_empty() && node == own_pubkey_hex)
+        {
+            let text = if index == 0 {
+                "This device serves network DNS".to_string()
+            } else {
+                "This device serves backup network DNS".to_string()
+            };
+            return (text, false);
+        }
+        let Some(primary_hex) = network.dns_nodes.first() else {
+            if network.dns_override {
+                return (
+                    "Network DNS unavailable — lookups paused".to_string(),
+                    true,
+                );
+            }
+            return (String::new(), false);
+        };
+        let primary_name = exit_node_display_name(&self.config, network, primary_hex);
+        let backup_suffix = if network.dns_nodes.len() > 1 {
+            format!(" (+{} backup)", network.dns_nodes.len() - 1)
+        } else {
+            String::new()
+        };
+        if !network.dns_override {
+            return (
+                format!("DNS server: {primary_name}{backup_suffix} (override off)"),
+                false,
+            );
+        }
+        if vpn_active {
+            let any_reachable = network.dns_nodes.iter().any(|node| {
+                participants
+                    .iter()
+                    .any(|participant| participant.pubkey_hex == *node && participant.reachable)
+            });
+            if !any_reachable {
+                return (
+                    format!("Network DNS offline ({primary_name}) — lookups paused"),
+                    true,
+                );
+            }
+        }
+        (format!("DNS via {primary_name}{backup_suffix}"), false)
+    }
+
+    fn network_policy_ui_fields(&self, network: &NetworkConfig) -> (bool, String, String) {
+        let Some(policy) = network.policy.as_ref() else {
+            return (false, "Allow all (no access rules)".to_string(), String::new());
+        };
+        let summary = format!(
+            "Restricted · {} {} · {} {}",
+            policy.groups.len(),
+            if policy.groups.len() == 1 {
+                "group"
+            } else {
+                "groups"
+            },
+            policy.grants.len(),
+            if policy.grants.len() == 1 {
+                "rule"
+            } else {
+                "rules"
+            }
+        );
+        let display_policy = self.policy_with_display_selectors(policy);
+        let toml_text = toml::to_string_pretty(&display_policy).unwrap_or_default();
+        (true, summary, toml_text)
+    }
+
+    fn policy_with_display_selectors(&self, policy: &NetworkPolicy) -> NetworkPolicy {
+        let mut alias_counts = HashMap::<String, usize>::new();
+        for alias in self.config.peer_aliases.values() {
+            let lower = alias.trim().to_ascii_lowercase();
+            if !lower.is_empty() {
+                *alias_counts.entry(lower).or_insert(0) += 1;
+            }
+        }
+        let own_pubkey = self.config.own_nostr_pubkey_hex().ok();
+        let self_label = self.config.self_magic_dns_label();
+        if let Some(label) = self_label.as_deref() {
+            *alias_counts.entry(label.to_ascii_lowercase()).or_insert(0) += 1;
+        }
+        let format_member = |member: &str| -> String {
+            let Ok(hex) = normalize_nostr_pubkey(member) else {
+                return member.to_string();
+            };
+            if let Some(alias) = self.config.peer_alias(&hex) {
+                let lower = alias.to_ascii_lowercase();
+                if alias_counts.get(&lower).copied().unwrap_or(0) == 1 {
+                    return alias;
+                }
+            } else if own_pubkey.as_deref() == Some(hex.as_str())
+                && let Some(label) = self_label.as_deref()
+                && alias_counts
+                    .get(&label.to_ascii_lowercase())
+                    .copied()
+                    .unwrap_or(0)
+                    == 1
+            {
+                return label.to_string();
+            }
+            npub_for_pubkey_hex(&hex)
+        };
+        let format_selector = |selector: &str| -> String {
+            let trimmed = selector.trim();
+            if trimmed == "*"
+                || trimmed == "internet"
+                || trimmed.starts_with("group:")
+                || trimmed.contains('/')
+            {
+                return trimmed.to_string();
+            }
+            format_member(trimmed)
+        };
+        let groups = policy
+            .groups
+            .iter()
+            .map(|(name, members)| {
+                (
+                    name.clone(),
+                    members.iter().map(|member| format_member(member)).collect(),
+                )
+            })
+            .collect();
+        let grants = policy
+            .grants
+            .iter()
+            .map(|grant| NetworkPolicyGrant {
+                src: format_selector(&grant.src),
+                dst: format_selector(&grant.dst),
+                services: grant.services.clone(),
+            })
+            .collect();
+        NetworkPolicy { groups, grants }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -280,7 +487,8 @@ impl NativeAppRuntime {
             .map(|peer| peer.tunnel_ip.clone())
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| {
-                derive_mesh_tunnel_ip(&network.network_id, participant)
+                self.config
+                    .effective_tunnel_cidr_for_member(&network.network_id, participant)
                     .unwrap_or_else(|| "-".to_string())
             });
         let advertised_routes = if is_local {
@@ -317,6 +525,23 @@ impl NativeAppRuntime {
             Self::peer_status_text(daemon_peer, is_local, &peer_state)
         };
 
+        let custom_tunnel_ip = network
+            .tunnel_addresses
+            .get(participant)
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        let dns_index = network
+            .dns_nodes
+            .iter()
+            .position(|node| node == participant);
+        let serves_network_dns = dns_index == Some(0);
+        let serves_network_dns_backup = dns_index.is_some_and(|index| index > 0);
+        let approved_routes = network
+            .approved_routes
+            .get(participant)
+            .cloned()
+            .unwrap_or_default();
+
         NativeParticipantState {
             npub: npub_for_pubkey_hex(participant),
             pubkey_hex: participant.to_string(),
@@ -324,12 +549,16 @@ impl NativeAppRuntime {
             magic_dns_alias,
             magic_dns_name,
             tunnel_ip,
+            custom_tunnel_ip,
             is_admin: network.admins.iter().any(|admin| admin == participant),
+            serves_network_dns,
+            serves_network_dns_backup,
             roster_accepted,
             reachable,
             tx_bytes: daemon_peer.map_or(0, |peer| peer.tx_bytes),
             rx_bytes: daemon_peer.map_or(0, |peer| peer.rx_bytes),
             advertised_routes,
+            approved_routes,
             offers_exit_node,
             fips_endpoint_npub: daemon_peer
                 .map(|peer| peer.fips_endpoint_npub.clone())

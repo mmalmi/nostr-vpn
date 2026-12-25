@@ -84,6 +84,46 @@ pub(crate) struct EndpointHintsRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub(crate) struct ParticipantTunnelAddressRequest {
+    pub network_id: String,
+    pub npub: String,
+    pub address: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NetworkDnsRequest {
+    pub network_id: String,
+    pub dns_node_npubs: Vec<String>,
+    pub dns_override: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NetworkSplitDnsRequest {
+    pub network_id: String,
+    pub domain: String,
+    pub targets: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NetworkApprovedRouteRequest {
+    pub network_id: String,
+    pub npub: String,
+    pub cidr: String,
+    pub approved: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NetworkPolicyTomlRequest {
+    pub network_id: String,
+    pub policy_toml: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct QrMatrixRequest {
     pub text: String,
 }

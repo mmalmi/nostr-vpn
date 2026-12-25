@@ -23,10 +23,9 @@ use fips_endpoint::{
 };
 use nostr_sdk::prelude::PublicKey;
 use nostr_vpn_core::config::{
-    AppConfig, ExitDnsConfig, ExitDnsResolverConfig, MESH_TUNNEL_IPV4_CIDR, WireGuardExitConfig,
-    derive_mesh_tunnel_ip, effective_nostr_relays, maybe_autoconfigure_node,
-    normalize_fips_transport_address, normalize_nostr_pubkey, normalize_runtime_network_id,
-    split_peer_transport_addr,
+    AppConfig, ExitDnsConfig, ExitDnsResolverConfig, WireGuardExitConfig, derive_mesh_tunnel_ip,
+    effective_nostr_relays, maybe_autoconfigure_node, normalize_fips_transport_address,
+    normalize_nostr_pubkey, normalize_runtime_network_id, split_peer_transport_addr,
 };
 use nostr_vpn_core::control_pubsub_runtime::{
     ControlPubsubClient, ControlPubsubEndpointConfig, ControlPubsubFipsRuntime, ControlRelayStatus,
@@ -157,4 +156,5 @@ mod tests {
     include!("mobile_tunnel/tests_runtime_path_refresh.rs");
     include!("mobile_tunnel/tests_paid_route.rs");
     include!("mobile_tunnel/tests_config.rs");
+    include!("mobile_tunnel/tests_v2_features.rs");
 }

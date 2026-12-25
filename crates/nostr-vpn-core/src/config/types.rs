@@ -464,6 +464,18 @@ pub struct NatConfig {
     pub discovery_timeout_secs: u64,
 }
 
+fn default_min_roster_version() -> u16 {
+    1
+}
+
+fn is_min_roster_version_default(version: &u16) -> bool {
+    *version <= 1
+}
+
+fn default_accept_routes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkConfig {
     #[serde(default)]
@@ -506,6 +518,63 @@ pub struct NetworkConfig {
     pub shared_roster_updated_at: u64,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub shared_roster_signed_by: String,
+    /// Admin-assigned per-member IPv4 tunnel addresses (pubkey -> IPv4).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tunnel_addresses: BTreeMap<String, Ipv4Addr>,
+    /// Ordered roster members serving network-wide DNS for this mesh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dns_nodes: Vec<String>,
+    /// When true, non-server members must resolve DNS through `dns_nodes`
+    /// (failing closed if none are usable).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dns_override: bool,
+    /// Per-domain Split DNS overrides: normalized suffix -> ordered targets
+    /// (roster member pubkey or IPv4 address).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub split_dns: BTreeMap<String, Vec<String>>,
+    /// Admin-approved non-default IPv4 subnet routes per advertising member.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub approved_routes: BTreeMap<String, Vec<String>>,
+    /// Optional default-deny access control policy enforced by receivers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<NetworkPolicy>,
+    /// Anti-downgrade roster version floor. Once a network signs or applies
+    /// a v2 roster, v1 rosters from older admin clients are rejected so an
+    /// outdated admin cannot silently strip ACLs, DNS, routes, or custom IPs.
+    #[serde(
+        default = "default_min_roster_version",
+        skip_serializing_if = "is_min_roster_version_default"
+    )]
+    pub min_roster_version: u16,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            enabled: default_network_enabled(),
+            network_id: String::new(),
+            join_secret: String::new(),
+            devices: Vec::new(),
+            removed_devices: Vec::new(),
+            admins: Vec::new(),
+            listen_for_join_requests: default_listen_for_join_requests(),
+            join_request_admin: String::new(),
+            local_identity_confirmation_pending: false,
+            outbound_join_request: None,
+            inbound_join_requests: Vec::new(),
+            shared_roster_updated_at: 0,
+            shared_roster_signed_by: String::new(),
+            tunnel_addresses: BTreeMap::new(),
+            dns_nodes: Vec::new(),
+            dns_override: false,
+            split_dns: BTreeMap::new(),
+            approved_routes: BTreeMap::new(),
+            policy: None,
+            min_roster_version: 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
@@ -542,19 +611,41 @@ pub struct SharedNetworkRoster {
     pub devices: Vec<String>,
     pub admins: Vec<String>,
     pub aliases: HashMap<String, String>,
+    pub tunnel_addresses: BTreeMap<String, Ipv4Addr>,
+    pub dns_nodes: Vec<String>,
+    pub dns_override: bool,
+    pub split_dns: BTreeMap<String, Vec<String>>,
+    pub approved_routes: BTreeMap<String, Vec<String>>,
+    pub policy: Option<NetworkPolicy>,
+    pub min_roster_version: u16,
     pub updated_at: u64,
     pub signed_by: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AdminSignedSharedRosterUpdate {
     pub network_id: String,
     pub network_name: String,
     pub devices: Vec<String>,
     pub admins: Vec<String>,
     pub aliases: HashMap<String, String>,
+    pub tunnel_addresses: BTreeMap<String, Ipv4Addr>,
+    pub dns_nodes: Vec<String>,
+    pub dns_override: bool,
+    pub split_dns: BTreeMap<String, Vec<String>>,
+    pub approved_routes: BTreeMap<String, Vec<String>>,
+    pub policy: Option<NetworkPolicy>,
+    pub version: u16,
     pub signed_at: u64,
     pub signed_by: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NetworkDnsRoute {
+    Off,
+    ServesNetwork,
+    Nameservers(Vec<Ipv4Addr>),
+    Unavailable,
 }
 
 impl Default for AppConfig {
@@ -576,6 +667,7 @@ impl Default for AppConfig {
                 inbound_join_requests: Vec::new(),
                 shared_roster_updated_at: 0,
                 shared_roster_signed_by: String::new(),
+                ..NetworkConfig::default()
             }],
             node_name: default_node_name(),
             lan_discovery_enabled: default_lan_discovery_enabled(),
@@ -644,6 +736,8 @@ pub struct NodeConfig {
     pub advertised_routes: Vec<String>,
     #[serde(default)]
     pub advertise_exit_node: bool,
+    #[serde(default = "default_accept_routes", skip_serializing_if = "is_true")]
+    pub accept_routes: bool,
     #[serde(default, skip_serializing_if = "ConnectedUdpConfig::is_default")]
     pub connected_udp: ConnectedUdpConfig,
 }
@@ -657,6 +751,7 @@ impl Default for NodeConfig {
             listen_port: default_listen_port(),
             advertised_routes: Vec::new(),
             advertise_exit_node: false,
+            accept_routes: default_accept_routes(),
             connected_udp: ConnectedUdpConfig::default(),
         }
     }

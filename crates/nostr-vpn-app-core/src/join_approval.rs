@@ -18,7 +18,6 @@ pub fn apply_join_roster(
 mod tests {
     use nostr_sdk::prelude::{Keys, ToBech32};
     use nostr_vpn_core::config::normalize_nostr_pubkey;
-    use nostr_vpn_core::fips_control::{NetworkRoster, SignedRoster};
     use nostr_vpn_core::identity_bridge::NostrIdentityDeviceApprovalBootstrap;
     use nostr_vpn_core::identity_bridge::nostr_identity_device_approval_bootstrap;
 
@@ -98,18 +97,10 @@ mod tests {
             roster.signed_at, shared.updated_at,
             "approval and durable config must use one canonical roster timestamp"
         );
-        let regenerated = SignedRoster::sign(
-            shared.network_id,
-            NetworkRoster {
-                network_name: shared.name,
-                devices: shared.devices,
-                admins: shared.admins,
-                aliases: shared.aliases,
-                signed_at: shared.updated_at,
-            },
-            &prepared.updated_config.nostr_keys().expect("admin keys"),
-        )
-        .expect("regenerate active roster");
+        let regenerated = prepared
+            .updated_config
+            .sign_network_roster(&network_id, shared.updated_at)
+            .expect("regenerate active roster");
         assert_eq!(
             prepared.join_roster.signed_roster.artifact_hash(),
             regenerated.artifact_hash(),

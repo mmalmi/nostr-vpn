@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::config::{AppConfig, normalize_nostr_pubkey, normalize_runtime_network_id};
-use crate::fips_control::{JoinRosterControl, NetworkRoster, SignedRoster};
+use crate::fips_control::{JoinRosterControl, SignedRoster};
 use crate::identity_bridge::{
     CreateNostrIdentityDeviceApprovalRequestOptions, NostrIdentityDeviceApprovalRequest,
     create_nostr_identity_device_approval_request, encode_nostr_identity_device_approval_bootstrap,
@@ -78,18 +78,9 @@ pub fn prepare_manual_join_delivery(
     if shared.updated_at == 0 {
         return Err(anyhow!("manual join roster has no signed update timestamp"));
     }
-    let signed_roster = SignedRoster::sign(
-        shared.network_id.clone(),
-        NetworkRoster {
-            network_name: shared.name,
-            devices: shared.devices,
-            admins: shared.admins,
-            aliases: shared.aliases,
-            signed_at: shared.updated_at,
-        },
-        &signer_keys,
-    )
-    .context("failed to sign manual join network roster")?;
+    let signed_roster = config
+        .sign_network_roster(network_entry_id, shared.updated_at)
+        .context("failed to sign manual join network roster")?;
     let token = manual_join_request_token(&shared.network_id, &signer, &recipient)?;
     JoinRosterControl::new(signed_roster, &token)
         .context("failed to bind roster to manual join identifiers")

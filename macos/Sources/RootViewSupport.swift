@@ -677,6 +677,7 @@ enum BadgeStyle {
     case ok
     case warn
     case bad
+    case dns
     case muted
     case selected
 
@@ -688,6 +689,8 @@ enum BadgeStyle {
             return .orange
         case .bad:
             return .red
+        case .dns:
+            return .blue
         case .muted:
             return .secondary
         case .selected:
@@ -703,6 +706,8 @@ enum BadgeStyle {
             return .orange.opacity(0.14)
         case .bad:
             return .red.opacity(0.14)
+        case .dns:
+            return .blue.opacity(0.14)
         case .muted:
             return .secondary.opacity(0.12)
         case .selected:

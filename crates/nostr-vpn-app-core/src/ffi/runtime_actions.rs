@@ -263,6 +263,81 @@ impl NativeAppRuntime {
                     .set_fips_peer_endpoint_hints(&npub, &endpoint_hints)?;
                 self.save_reload_and_refresh()
             }
+            NativeAppAction::SetParticipantTunnelAddress {
+                network_id,
+                npub,
+                address,
+            } => {
+                let trimmed = address.trim();
+                let parsed = if trimmed.is_empty() {
+                    None
+                } else {
+                    let ip_text = trimmed.strip_suffix("/32").unwrap_or(trimmed);
+                    let ip = ip_text
+                        .parse::<Ipv4Addr>()
+                        .with_context(|| format!("invalid IPv4 tunnel address '{trimmed}'"))?;
+                    Some(ip)
+                };
+                self.config
+                    .set_network_member_tunnel_address(&network_id, &npub, parsed)?;
+                self.save_reload_and_refresh()
+            }
+            NativeAppAction::SetNetworkDns {
+                network_id,
+                dns_node_npubs,
+                dns_override,
+            } => {
+                self.config
+                    .set_network_dns(&network_id, dns_node_npubs, dns_override)?;
+                self.save_reload_and_refresh()
+            }
+            NativeAppAction::SetNetworkSplitDns {
+                network_id,
+                domain,
+                targets,
+            } => {
+                let aliases = self.policy_alias_to_pubkey_map();
+                let resolved_targets = targets
+                    .into_iter()
+                    .map(|raw| {
+                        let trimmed = raw.trim();
+                        if trimmed.parse::<Ipv4Addr>().is_ok() {
+                            return trimmed.to_string();
+                        }
+                        aliases
+                            .get(&trimmed.to_ascii_lowercase())
+                            .cloned()
+                            .unwrap_or_else(|| trimmed.to_string())
+                    })
+                    .collect::<Vec<_>>();
+                self.config
+                    .set_network_split_dns(&network_id, &domain, resolved_targets)?;
+                self.save_reload_and_refresh()
+            }
+            NativeAppAction::SetNetworkApprovedRoute {
+                network_id,
+                npub,
+                cidr,
+                approved,
+            } => {
+                self.config
+                    .set_network_approved_route(&network_id, &npub, &cidr, approved)?;
+                self.save_reload_and_refresh()
+            }
+            NativeAppAction::SetNetworkPolicyToml {
+                network_id,
+                policy_toml,
+            } => {
+                let trimmed = policy_toml.trim();
+                let policy = if trimmed.is_empty() {
+                    None
+                } else {
+                    let aliases = self.policy_alias_to_pubkey_map();
+                    Some(parse_policy_document(trimmed, &aliases)?)
+                };
+                self.config.set_network_policy(&network_id, policy)?;
+                self.save_reload_and_refresh()
+            }
             NativeAppAction::SetPaidRouteMarketFilter {
                 query,
                 country_code,
@@ -607,5 +682,24 @@ impl NativeAppRuntime {
             .ok_or_else(|| anyhow!("no pending join request from {requester_npub}"))?;
 
         self.add_join_requester_to_network(network_id, &requester, &requester_node_name)
+    }
+
+    fn policy_alias_to_pubkey_map(&self) -> BTreeMap<String, String> {
+        let mut map = BTreeMap::new();
+        for (pubkey, alias) in &self.config.peer_aliases {
+            let trimmed = alias.trim().to_ascii_lowercase();
+            if !trimmed.is_empty()
+                && let Ok(hex) = normalize_nostr_pubkey(pubkey)
+            {
+                map.insert(trimmed, hex);
+            }
+        }
+        if let Ok(own_pubkey) = self.config.own_nostr_pubkey_hex()
+            && let Some(self_label) = self.config.self_magic_dns_label()
+        {
+            map.entry(self_label.to_ascii_lowercase())
+                .or_insert(own_pubkey);
+        }
+        map
     }
 }

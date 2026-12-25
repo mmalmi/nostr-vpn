@@ -71,6 +71,7 @@ fn check_persistent_qr(legacy: bool) {
         admins: vec![admin.public_key().to_hex()],
         aliases: Default::default(),
         signed_at: approved_at,
+        ..NetworkRoster::default()
     };
     let control = JoinRosterControl::new(
         SignedRoster::sign("home", roster.clone(), &admin).unwrap(),

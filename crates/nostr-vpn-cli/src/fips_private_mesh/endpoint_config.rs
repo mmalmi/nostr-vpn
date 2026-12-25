@@ -785,6 +785,9 @@ pub(crate) struct FipsPrivateTunnelConfig {
     /// The selected internet source owns system DNS even while its default
     /// route is pending. This keeps roster MagicDNS alive during exit setup.
     secure_dns_requested: bool,
+    pub(crate) network_dns: nostr_vpn_core::config::NetworkDnsRoute,
+    pub(crate) split_dns: std::collections::BTreeMap<String, Vec<Ipv4Addr>>,
+    pub(crate) mesh_policy: Option<nostr_vpn_core::network_policy::NetworkPolicy>,
     #[cfg(feature = "paid-exit")]
     public_paid_exit_selected: bool,
     public_paid_exit_waiting_for_admission: bool,

@@ -12,6 +12,9 @@ pub(crate) fn linux_exit_node_source_cidr(tunnel_ip: &str) -> Option<String> {
     if octets[0] == 10 && octets[1] == 44 {
         return Some("10.44.0.0/16".to_string());
     }
+    if octets[0] == 100 && (64..=127).contains(&octets[1]) {
+        return Some("100.64.0.0/10".to_string());
+    }
 
     Some(format!("{}.{}.{}.0/24", octets[0], octets[1], octets[2]))
 }
@@ -36,6 +39,21 @@ pub(crate) fn linux_exit_node_default_route_families(
 ) -> LinuxExitNodeDefaultRouteFamilies {
     LinuxExitNodeDefaultRouteFamilies {
         ipv4: routes.iter().any(|route| route == "0.0.0.0/0"),
+        ipv6: routes.iter().any(|route| route == "::/0"),
+    }
+}
+
+/// Returns whether IPv4/IPv6 forwarding and NAT should be enabled for this
+/// host's advertised routes: covers both default exit routes (`0.0.0.0/0`) and
+/// non-default advertised IPv4 subnet routes (e.g. `172.31.99.0/24`).
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+pub(crate) fn linux_exit_node_forwarding_route_families(
+    routes: &[String],
+) -> LinuxExitNodeDefaultRouteFamilies {
+    LinuxExitNodeDefaultRouteFamilies {
+        ipv4: routes.iter().any(|route| {
+            route == "0.0.0.0/0" || nostr_vpn_core::config::parse_ipv4_cidr(route).is_some()
+        }),
         ipv6: routes.iter().any(|route| route == "::/0"),
     }
 }

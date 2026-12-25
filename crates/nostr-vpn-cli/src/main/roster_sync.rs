@@ -28,7 +28,7 @@ fn apply_cached_active_network_roster(app: &mut AppConfig, path: &Path) -> Resul
 
 fn runtime_local_tunnel_ip(app: &AppConfig, network_id: &str) -> String {
     if let Ok(own_pubkey) = app.own_nostr_pubkey_hex()
-        && let Some(tunnel_ip) = derive_mesh_tunnel_ip(network_id, &own_pubkey)
+        && let Some(tunnel_ip) = app.effective_tunnel_cidr_for_member(network_id, &own_pubkey)
     {
         return tunnel_ip;
     }
@@ -41,7 +41,7 @@ fn runtime_peer_tunnel_ips(app: &AppConfig, network_id: &str) -> Vec<String> {
         .participant_pubkeys_hex()
         .into_iter()
         .filter(|participant| Some(participant) != own_pubkey.as_ref())
-        .filter_map(|participant| derive_mesh_tunnel_ip(network_id, &participant))
+        .filter_map(|participant| app.effective_tunnel_cidr_for_member(network_id, &participant))
         .collect::<Vec<_>>();
     ips.sort();
     ips.dedup();
@@ -55,7 +55,7 @@ fn configured_fips_peer_announcements(app: &AppConfig, network_id: &str) -> Vec<
         .into_iter()
         .filter(|participant| Some(participant) != own_pubkey.as_ref())
         .filter_map(|participant| {
-            let tunnel_ip = derive_mesh_tunnel_ip(network_id, &participant)?;
+            let tunnel_ip = app.effective_tunnel_cidr_for_member(network_id, &participant)?;
             let node_id = app
                 .magic_dns_name_for_participant(&participant)
                 .or_else(|| app.peer_alias(&participant))
@@ -94,17 +94,7 @@ pub(crate) fn shared_roster_publish_allowed(
 }
 
 fn network_roster_from_shared(shared: &SharedNetworkRoster) -> NetworkRoster {
-    NetworkRoster {
-        network_name: shared.name.clone(),
-        devices: shared.devices.clone(),
-        admins: shared.admins.clone(),
-        aliases: shared.aliases.clone(),
-        signed_at: if shared.updated_at > 0 {
-            shared.updated_at
-        } else {
-            unix_timestamp()
-        },
-    }
+    nostr_vpn_core::fips_control::network_roster_from_shared_roster(shared, unix_timestamp())
 }
 
 fn signed_roster_matches_shared(

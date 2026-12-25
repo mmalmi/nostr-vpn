@@ -39,8 +39,19 @@ internal object AndroidVpnRoutingPolicy {
     fun supportsAlwaysOn(routeTargets: List<String>): Boolean =
         !requiresBypass(routeTargets)
 
-    fun installsVpnDns(routeTargets: List<String>): Boolean =
-        !requiresBypass(routeTargets)
+    // Network DNS override is the split-tunnel case that owns all lookups via
+    // the in-tunnel stub forwarding to mesh DNS servers. Rust signals this with
+    // an empty match domain ("") in dnsMatchDomains.
+    fun installsVpnDns(routeTargets: List<String>, ownsAllDns: Boolean = false): Boolean =
+        ownsAllDns || !requiresBypass(routeTargets)
+
+    fun ownsAllDns(config: JSONObject): Boolean {
+        val domains = config.optJSONArray("dnsMatchDomains") ?: return false
+        for (index in 0 until domains.length()) {
+            if (domains.optString(index, "x").trim().isEmpty()) return true
+        }
+        return false
+    }
 
     fun hasDefaultRoute(config: JSONObject): Boolean =
         routeTargets(config).any { route ->

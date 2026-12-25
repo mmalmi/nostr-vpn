@@ -127,6 +127,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(
             }
         }
     }
+    item { NetworkDnsStatusBanner(network) }
     item { FileTransfersCard(state, dispatch) }
     if (network.localIsAdmin) {
         item {

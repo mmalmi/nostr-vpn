@@ -255,6 +255,7 @@ mod tests {
             admins: vec![admin.public_key().to_hex()],
             aliases: HashMap::new(),
             signed_at,
+            ..NetworkRoster::default()
         };
         SignedRoster::sign("mesh", roster, &admin).expect("sign roster")
     }
@@ -308,6 +309,7 @@ mod tests {
                     admins: vec![admin.public_key().to_hex()],
                     aliases: HashMap::new(),
                     signed_at,
+                    ..NetworkRoster::default()
                 },
                 &admin,
             )

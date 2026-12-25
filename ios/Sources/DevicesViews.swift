@@ -21,6 +21,7 @@ struct DevicesPage: View {
                     )
                 }
                 if let network {
+                    NetworkDnsStatusBanner(network: network)
                     if !network.enabled {
                         Button {
                             model.dispatch(

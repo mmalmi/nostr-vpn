@@ -10,7 +10,7 @@ impl FipsPrivateTunnelRuntime {
         let wireguard_exit = &config.wireguard_exit;
         let ipv4_mss_clamp = exit_node_ipv4_mss_clamp(config.mesh_mtu.tunnel);
         let mut route_families =
-            crate::linux_exit_node_default_route_families(&config.local_exit_forwarding_routes);
+            crate::linux_exit_node_forwarding_route_families(&config.local_exit_forwarding_routes);
         if route_families.ipv6 {
             eprintln!(
                 "fips: IPv6 exit-node forwarding is disabled until nvpn has IPv6 mesh source filtering"

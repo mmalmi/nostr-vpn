@@ -82,6 +82,7 @@ extension RootView {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                        networkDnsStatusLine(network)
                     }
                     Spacer()
                     if network.localIsAdmin {
@@ -168,6 +169,11 @@ extension RootView {
                     if participant.isAdmin {
                         badge("Admin", style: selected ? .selected : .muted)
                     }
+                    if participant.servesNetworkDns {
+                        badge("DNS server", style: selected ? .selected : .dns)
+                    } else if participant.servesNetworkDnsBackup {
+                        badge("Backup DNS", style: selected ? .selected : .dns)
+                    }
                     if network.enabled && participant.offersExitNode {
                         badge(exitNodeBadgeText(participant), style: selected ? .selected : exitNodeBadgeStyle(participant))
                     }
@@ -248,13 +254,19 @@ extension RootView {
                     Text(deviceName(participant))
                         .font(.system(size: 24, weight: .semibold))
                         .lineLimit(2)
-                    if isSelf(participant) || participant.isAdmin || participant.offersExitNode || participant.reachable {
+                    if isSelf(participant) || participant.isAdmin || participant.offersExitNode
+                        || participant.servesNetworkDns || participant.servesNetworkDnsBackup || participant.reachable {
                         HStack(spacing: 6) {
                             if isSelf(participant) {
                                 badge("This device", style: .ok)
                             }
                             if participant.isAdmin {
                                 badge("Admin", style: .muted)
+                            }
+                            if participant.servesNetworkDns {
+                                badge("DNS server", style: .dns)
+                            } else if participant.servesNetworkDnsBackup {
+                                badge("Backup DNS", style: .dns)
                             }
                             if network.enabled && participant.offersExitNode {
                                 badge(exitNodeBadgeText(participant), style: exitNodeBadgeStyle(participant))
@@ -312,6 +324,11 @@ extension RootView {
                         endpointHints: endpointHints(from: draft)
                     )
                 }
+            }
+
+            deviceNetworkAdminControls(participant, network: network)
+
+            if !isSelf(participant) {
                 deviceActionButtons(participant, network: network)
             }
         }
@@ -323,6 +340,9 @@ extension RootView {
                 .font(.headline)
             detailValueRow("MagicDNS", deviceMagicDnsName(participant))
             detailValueRow("VPN IP", cleanIp(participant.tunnelIp))
+            if !participant.approvedRoutes.isEmpty {
+                detailValueRow("Shared networks", participant.approvedRoutes.joined(separator: ", "))
+            }
             detailValueRow("Device ID", participant.npub)
         }
     }

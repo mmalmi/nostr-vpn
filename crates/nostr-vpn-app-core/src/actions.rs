@@ -101,6 +101,31 @@ pub enum NativeAppAction {
         npub: String,
         endpoint_hints: Vec<String>,
     },
+    SetParticipantTunnelAddress {
+        network_id: String,
+        npub: String,
+        address: String,
+    },
+    SetNetworkDns {
+        network_id: String,
+        dns_node_npubs: Vec<String>,
+        dns_override: bool,
+    },
+    SetNetworkSplitDns {
+        network_id: String,
+        domain: String,
+        targets: Vec<String>,
+    },
+    SetNetworkApprovedRoute {
+        network_id: String,
+        npub: String,
+        cidr: String,
+        approved: bool,
+    },
+    SetNetworkPolicyToml {
+        network_id: String,
+        policy_toml: String,
+    },
     AddPaidRouteWalletMint {
         url: String,
         label: Option<String>,
@@ -636,5 +661,50 @@ mod tests {
             }
             other => panic!("unexpected action: {other:?}"),
         }
+    }
+
+    #[test]
+    fn v2_network_control_actions_use_camel_case_fields() {
+        assert_action_json_roundtrip(
+            &NativeAppAction::SetParticipantTunnelAddress {
+                network_id: "net-1".to_string(),
+                npub: "npub1peer".to_string(),
+                address: "100.64.0.10".to_string(),
+            },
+            r#"{"type":"set_participant_tunnel_address","networkId":"net-1","npub":"npub1peer","address":"100.64.0.10"}"#,
+        );
+        assert_action_json_roundtrip(
+            &NativeAppAction::SetNetworkDns {
+                network_id: "net-1".to_string(),
+                dns_node_npubs: vec!["npub1dns".to_string()],
+                dns_override: true,
+            },
+            r#"{"type":"set_network_dns","networkId":"net-1","dnsNodeNpubs":["npub1dns"],"dnsOverride":true}"#,
+        );
+        assert_action_json_roundtrip(
+            &NativeAppAction::SetNetworkSplitDns {
+                network_id: "net-1".to_string(),
+                domain: "corp.internal".to_string(),
+                targets: vec!["npub1dns".to_string(), "10.20.0.53".to_string()],
+            },
+            r#"{"type":"set_network_split_dns","networkId":"net-1","domain":"corp.internal","targets":["npub1dns","10.20.0.53"]}"#,
+        );
+        assert_action_json_roundtrip(
+            &NativeAppAction::SetNetworkApprovedRoute {
+                network_id: "net-1".to_string(),
+                npub: "npub1router".to_string(),
+                cidr: "172.31.99.0/24".to_string(),
+                approved: true,
+            },
+            r#"{"type":"set_network_approved_route","networkId":"net-1","npub":"npub1router","cidr":"172.31.99.0/24","approved":true}"#,
+        );
+        assert_action_json_roundtrip(
+            &NativeAppAction::SetNetworkPolicyToml {
+                network_id: "net-1".to_string(),
+                policy_toml: "[[grants]]\nsrc = \"*\"\ndst = \"*\"\nservices = [\"*\"]\n"
+                    .to_string(),
+            },
+            r#"{"type":"set_network_policy_toml","networkId":"net-1","policyToml":"[[grants]]\nsrc = \"*\"\ndst = \"*\"\nservices = [\"*\"]\n"}"#,
+        );
     }
 }

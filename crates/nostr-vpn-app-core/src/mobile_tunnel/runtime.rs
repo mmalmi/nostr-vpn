@@ -157,10 +157,10 @@ impl MobileTunnel {
             .context("failed to start mobile FIPS-TCP state-control service")?;
         let state_control_sender = state_control.sender();
         let local_routes = vec![config.local_address.clone()];
-        let mesh = new_mobile_mesh(FipsMeshRuntime::with_local_routes(
-            initial_peers.clone(),
-            local_routes,
-        ));
+        let mut initial_mesh =
+            FipsMeshRuntime::with_local_routes(initial_peers.clone(), local_routes);
+        initial_mesh.set_mesh_policy(endpoint.npub(), config.mesh_policy.as_ref());
+        let mesh = new_mobile_mesh(initial_mesh);
         let peer_identities = Arc::new(RwLock::new(mobile_peer_identity_map(
             &initial_peers,
             &config.bootstrap_peers,
@@ -249,7 +249,12 @@ impl MobileTunnel {
         let exit_dns_nat = parse_ipv4(&config.magic_dns_server)
             .and_then(|local_dns_server| {
                 active_mobile_exit_dns_servers(&config)
-                    .map(|servers| MobileExitDnsNat::new(local_dns_server, servers))
+                    .map(|servers| {
+                        MobileExitDnsNat::new(local_dns_server, servers).or_else(|| {
+                            (!config.split_dns.is_empty())
+                                .then(|| MobileExitDnsNat::new_split_only(local_dns_server))
+                        })
+                    })
                     .transpose()
             })
             .transpose()?
@@ -310,10 +315,11 @@ impl MobileTunnel {
         }
 
         let magic_dns_server = parse_ipv4(&config.magic_dns_server);
-        let secure_dns = (magic_dns_server.is_some() && exit_dns_nat.is_none())
-            .then(|| SecureDnsResolver::from_resolver_config(&exit_dns_resolver_config))
-            .transpose()
-            .context("failed to initialize mobile secure DNS")?;
+        let secure_dns = (magic_dns_server.is_some()
+            && matches!(exit_dns_resolver_config, ExitDnsResolverConfig::Doh { .. }))
+        .then(|| SecureDnsResolver::from_resolver_config(&exit_dns_resolver_config))
+        .transpose()
+        .context("failed to initialize mobile secure DNS")?;
         let secure_dns_dispatch = secure_dns
             .as_ref()
             .map(|resolver| MobileSecureDnsDispatch::new(resolver.clone()));

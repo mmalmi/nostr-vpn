@@ -347,10 +347,12 @@ async fn apply_mobile_roster_runtime_update(
     let updated_peer_identities =
         mobile_peer_identity_map(&updated_peers, &updated.bootstrap_peers);
     let updated_hints = updated.peer_hints.clone();
-    replace_mobile_mesh(
-        control.mesh,
-        FipsMeshRuntime::with_local_routes(updated_peers.clone(), local_routes),
-    )?;
+    let mut updated_mesh = FipsMeshRuntime::with_local_routes(updated_peers.clone(), local_routes);
+    updated_mesh.set_mesh_policy(control.endpoint.npub(), updated.mesh_policy.as_ref());
+    if let Ok(previous) = control.mesh.read() {
+        updated_mesh.inherit_exit_flows(&previous);
+    }
+    replace_mobile_mesh(control.mesh, updated_mesh)?;
     *control
         .mesh_peers
         .write()
@@ -667,6 +669,8 @@ fn route_mobile_outbound_packet_cached<'a>(
     }?;
     if peer.via_default_route {
         mesh.note_cached_exit_outbound(*peer.endpoint_node_addr, packet);
+    } else if let Some(key) = peer.participant_pubkey_bytes {
+        mesh.note_cached_policy_outbound(key, packet);
     }
     Some((
         peer.participant_pubkey_bytes
@@ -677,7 +681,7 @@ fn route_mobile_outbound_packet_cached<'a>(
     ))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 async fn dispatch_mobile_outbound_packets(
     endpoint: &FipsEndpoint,
     mesh: &MobileMesh,
@@ -702,28 +706,12 @@ async fn dispatch_mobile_outbound_packets(
     for mut packet in packets {
         let targets_magic_dns = magic_dns_octets
             .is_some_and(|dns_octets| packet_targets_ipv4_destination(&packet, dns_octets));
-        // With the Android app UID captured, reqwest's DoH connection returns
-        // through this same TUN. Resolve off-loop so its TCP packets can reach
-        // WG. The tunnel-owned JoinSet bounds work, aborts it on tunnel stop,
-        // and lets saturation fall through to the SERVFAIL path below.
-        if targets_magic_dns
-            && let (Some(secure_dns), Some(magic_dns_server)) =
-                (secure_dns.as_mut(), magic_dns_server)
-            && exit_dns_nat.is_none()
-            && parse_mobile_magic_dns_query(&packet, magic_dns_server).is_some()
-            && secure_dns.try_spawn_response(
-                packet.as_slice().to_vec(),
-                Arc::clone(app_config_for_dns),
-                magic_dns_server,
-                inbound_tx_for_dns.clone(),
-            )
-        {
-            continue;
-        }
+        let mut split_dns_targets: Option<Vec<Ipv4Addr>> = None;
+        let has_global_dns_nat = exit_dns_nat.is_some_and(MobileExitDnsNat::has_global_servers);
 
-        // Local MagicDNS responder. The well-known DNS address is owned by this
-        // tunnel instance, so answer before mesh/WG routing and never treat it
-        // as a remote nvpn node.
+        // Local MagicDNS & Split DNS responder. The well-known DNS address is
+        // owned by this tunnel instance, so check local records and split-DNS
+        // suffixes before global DoH or exit forwarding.
         if targets_magic_dns
             && let Some(magic_dns_server) = magic_dns_server
             && let Some(action) = mobile_dns_packet_action(
@@ -731,7 +719,7 @@ async fn dispatch_mobile_outbound_packets(
                 app_config_for_dns,
                 None,
                 magic_dns_server,
-                exit_dns_nat.is_some(),
+                has_global_dns_nat || secure_dns.is_some(),
             )
             .await
         {
@@ -746,7 +734,23 @@ async fn dispatch_mobile_outbound_packets(
                     pending_dns_responses.push(MobileInboundPacket::Owned(response));
                     continue;
                 }
-                MobileDnsPacketAction::ForwardViaExit => {}
+                MobileDnsPacketAction::ForwardToServers(servers) => {
+                    split_dns_targets = Some(servers);
+                }
+                MobileDnsPacketAction::ForwardViaExit => {
+                    if !has_global_dns_nat
+                        && let Some(secure_dns) = secure_dns.as_mut()
+                        && parse_mobile_magic_dns_query(&packet, magic_dns_server).is_some()
+                        && secure_dns.try_spawn_response(
+                            packet.as_slice().to_vec(),
+                            Arc::clone(app_config_for_dns),
+                            magic_dns_server,
+                            inbound_tx_for_dns.clone(),
+                        )
+                    {
+                        continue;
+                    }
+                }
             }
         }
 
@@ -755,7 +759,11 @@ async fn dispatch_mobile_outbound_packets(
         }
 
         if targets_magic_dns && let Some(exit_dns_nat) = exit_dns_nat {
-            exit_dns_nat.rewrite_query(&mut packet);
+            if let Some(servers) = split_dns_targets.as_deref() {
+                exit_dns_nat.rewrite_query_to_servers(&mut packet, servers);
+            } else if has_global_dns_nat {
+                exit_dns_nat.rewrite_query(&mut packet);
+            }
         }
 
         let outgoing_peer = mesh.as_deref().and_then(|mesh| {

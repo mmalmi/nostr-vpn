@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-#[cfg(any(test, target_os = "windows"))]
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
 #[cfg(target_os = "macos")]
@@ -143,6 +142,7 @@ pub(crate) struct SecureDnsRuntime {
     udp_task: Option<JoinHandle<()>>,
     tcp_task: Option<JoinHandle<()>>,
     records: Arc<RwLock<HashMap<String, Ipv4Addr>>>,
+    split_dns: Arc<RwLock<BTreeMap<String, Vec<Ipv4Addr>>>>,
     resolver: ResolverState,
     resolver_config: ExitDnsResolverConfig,
     system_dns: SystemDnsGuard,
@@ -175,16 +175,19 @@ impl SecureDnsRuntime {
         let cleanup_intent = system_dns_cleanup_intent(interface, interface_index)?;
         let resolver = Arc::new(RwLock::new(dns_resolver(&resolver_config)?));
         let records = Arc::new(RwLock::new(records));
+        let split_dns = Arc::new(RwLock::new(BTreeMap::new()));
         let udp_task = tokio::spawn(run_udp(
             udp,
             Arc::clone(&resolver),
             Arc::clone(&records),
+            Arc::clone(&split_dns),
             fips_endpoint.clone(),
         ));
         let tcp_task = tokio::spawn(run_tcp(
             tcp,
             Arc::clone(&resolver),
             Arc::clone(&records),
+            Arc::clone(&split_dns),
             fips_endpoint,
         ));
         if let Err(error) = persist_cleanup_intent(&cleanup_intent) {
@@ -200,6 +203,7 @@ impl SecureDnsRuntime {
                     udp_task: Some(udp_task),
                     tcp_task: Some(tcp_task),
                     records,
+                    split_dns,
                     resolver,
                     resolver_config,
                     system_dns,
@@ -217,6 +221,7 @@ impl SecureDnsRuntime {
                         udp_task: Some(udp_task),
                         tcp_task: Some(tcp_task),
                         records,
+                        split_dns,
                         resolver,
                         resolver_config,
                         system_dns,
@@ -259,6 +264,12 @@ impl SecureDnsRuntime {
     pub(crate) fn update_records(&self, records: HashMap<String, Ipv4Addr>) {
         if let Ok(mut current) = self.records.write() {
             *current = records;
+        }
+    }
+
+    pub(crate) fn update_split_dns(&self, split_dns: BTreeMap<String, Vec<Ipv4Addr>>) {
+        if let Ok(mut current) = self.split_dns.write() {
+            *current = split_dns;
         }
     }
 
@@ -327,6 +338,7 @@ async fn run_udp(
     socket: Arc<tokio::net::UdpSocket>,
     resolver: ResolverState,
     records: Arc<RwLock<HashMap<String, Ipv4Addr>>>,
+    split_dns: Arc<RwLock<BTreeMap<String, Vec<Ipv4Addr>>>>,
     fips_endpoint: FipsDnsEndpoint,
 ) {
     let permits = Arc::new(Semaphore::new(SECURE_DNS_MAX_IN_FLIGHT));
@@ -362,6 +374,7 @@ async fn run_udp(
                 let socket = Arc::clone(&socket);
                 let resolver = current_resolver(&resolver);
                 let records = Arc::clone(&records);
+                let split_dns = Arc::clone(&split_dns);
                 let fips_endpoint = fips_endpoint.clone();
                 requests.spawn(async move {
                     let _permit = permit;
@@ -370,6 +383,7 @@ async fn run_udp(
                             resolve_or_servfail(
                                 resolver.as_ref(),
                                 &records,
+                                &split_dns,
                                 fips_endpoint.as_deref(),
                                 &query,
                             ).await,
@@ -389,6 +403,7 @@ async fn run_tcp(
     listener: tokio::net::TcpListener,
     resolver: ResolverState,
     records: Arc<RwLock<HashMap<String, Ipv4Addr>>>,
+    split_dns: Arc<RwLock<BTreeMap<String, Vec<Ipv4Addr>>>>,
     fips_endpoint: FipsDnsEndpoint,
 ) {
     let permits = Arc::new(Semaphore::new(SECURE_DNS_MAX_IN_FLIGHT));
@@ -408,10 +423,11 @@ async fn run_tcp(
                 };
                 let resolver = Arc::clone(&resolver);
                 let records = Arc::clone(&records);
+                let split_dns = Arc::clone(&split_dns);
                 let fips_endpoint = fips_endpoint.clone();
                 requests.spawn(async move {
                     let _permit = permit;
-                    handle_tcp(stream, resolver, records, fips_endpoint).await;
+                    handle_tcp(stream, resolver, records, split_dns, fips_endpoint).await;
                 });
             }
         }
@@ -423,6 +439,7 @@ async fn handle_tcp(
     mut stream: tokio::net::TcpStream,
     resolver: ResolverState,
     records: Arc<RwLock<HashMap<String, Ipv4Addr>>>,
+    split_dns: Arc<RwLock<BTreeMap<String, Vec<Ipv4Addr>>>>,
     fips_endpoint: FipsDnsEndpoint,
 ) {
     loop {
@@ -445,6 +462,7 @@ async fn handle_tcp(
                 resolve_or_servfail(
                     resolver.as_ref(),
                     &records,
+                    &split_dns,
                     fips_endpoint.as_deref(),
                     &query,
                 )
@@ -469,6 +487,7 @@ async fn handle_tcp(
 async fn resolve_or_servfail(
     resolver: &dyn SecureDnsLookup,
     records: &Arc<RwLock<HashMap<String, Ipv4Addr>>>,
+    split_dns: &Arc<RwLock<BTreeMap<String, Vec<Ipv4Addr>>>>,
     fips_endpoint: Option<&FipsEndpoint>,
     query: &[u8],
 ) -> Option<Vec<u8>> {
@@ -488,6 +507,25 @@ async fn resolve_or_servfail(
             }
         }
         return Some(response);
+    }
+    let matched_split_servers =
+        nostr_vpn_core::magic_dns::query_first_name(query).and_then(|name| {
+            split_dns.read().ok().and_then(|map| {
+                nostr_vpn_core::magic_dns::match_split_dns_domain_servers(&name, &map)
+            })
+        });
+    if let Some(servers) = matched_split_servers {
+        let ips: Vec<IpAddr> = servers.into_iter().map(IpAddr::V4).collect();
+        return match nostr_vpn_core::secure_dns::WireGuardDnsResolver::new(&ips) {
+            Ok(split_resolver) => match split_resolver.resolve(query).await {
+                Ok(response) => Some(response),
+                Err(error) => {
+                    tracing::debug!(%error, "split DNS resolution failed closed");
+                    build_servfail_response(query)
+                }
+            },
+            Err(_) => build_servfail_response(query),
+        };
     }
     match resolver.resolve(query).await {
         Ok(response) => Some(response),

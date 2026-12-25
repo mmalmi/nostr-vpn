@@ -9,6 +9,7 @@ struct MobileDnsQuery<'a> {
 enum MobileDnsPacketAction {
     Respond(Vec<u8>),
     ForwardViaExit,
+    ForwardToServers(Vec<Ipv4Addr>),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -39,6 +40,19 @@ impl MobileExitDnsNat {
         })
     }
 
+    fn new_split_only(local_dns_server: Ipv4Addr) -> Self {
+        Self {
+            local_dns_server,
+            servers: Vec::new(),
+            next_server: AtomicUsize::new(0),
+            flows: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn has_global_servers(&self) -> bool {
+        !self.servers.is_empty()
+    }
+
     fn flow_ttl(protocol: u8) -> Duration {
         if protocol == 17 {
             MOBILE_EXIT_DNS_UDP_TTL
@@ -48,14 +62,28 @@ impl MobileExitDnsNat {
     }
 
     fn rewrite_query(&self, packet: &mut [u8]) -> Option<Ipv4Addr> {
+        if self.servers.is_empty() {
+            return None;
+        }
+        let index = self.next_server.fetch_add(1, Ordering::Relaxed) % self.servers.len();
+        self.rewrite_query_to_server(packet, self.servers[index])
+    }
+
+    fn rewrite_query_to_servers(&self, packet: &mut [u8], servers: &[Ipv4Addr]) -> Option<Ipv4Addr> {
+        if servers.is_empty() {
+            return None;
+        }
+        let index = self.next_server.fetch_add(1, Ordering::Relaxed) % servers.len();
+        self.rewrite_query_to_server(packet, servers[index])
+    }
+
+    fn rewrite_query_to_server(&self, packet: &mut [u8], server: Ipv4Addr) -> Option<Ipv4Addr> {
         let (source, destination, source_port, destination_port, protocol) =
             ipv4_transport_endpoints(packet)?;
         let _ = source;
         if destination != self.local_dns_server || destination_port != 53 {
             return None;
         }
-        let index = self.next_server.fetch_add(1, Ordering::Relaxed) % self.servers.len();
-        let server = self.servers[index];
         let now = Instant::now();
         {
             let mut flows = self.flows.lock().ok()?;
@@ -134,26 +162,46 @@ async fn mobile_dns_packet_action(
     forward_public_via_wireguard: bool,
 ) -> Option<MobileDnsPacketAction> {
     let query = parse_mobile_magic_dns_query(packet, magic_dns_server)?;
-    let response = {
+    let (response, split_servers, fail_closed_network_dns) = {
         let app = app_config.read().ok()?;
         let records = build_magic_dns_records(&app);
-        build_magic_dns_response_if_handled(query.payload, &records)
+        let local = build_magic_dns_response_if_handled(query.payload, &records);
+        let split = if local.is_none() {
+            nostr_vpn_core::magic_dns::query_first_name(query.payload).and_then(|name| {
+                let split_map = app.effective_split_dns_servers();
+                nostr_vpn_core::magic_dns::match_split_dns_domain_servers(&name, &split_map)
+            })
+        } else {
+            None
+        };
+        let fail_closed =
+            app.network_dns_route() == nostr_vpn_core::config::NetworkDnsRoute::Unavailable;
+        (local, split, fail_closed)
     };
-    let response = match response {
-        Some(response) => response,
-        None if forward_public_via_wireguard => {
-            return Some(MobileDnsPacketAction::ForwardViaExit);
-        }
-        None => match secure_dns {
-            Some(resolver) => match resolver.resolve(query.payload).await {
-                Ok(response) => response,
-                Err(error) => {
-                    tracing::debug!(%error, "mobile secure DNS resolution failed closed");
-                    build_servfail_response(query.payload)?
-                }
-            },
-            None => build_magic_dns_server_failure_response(query.payload)?,
+    if let Some(response) = response {
+        return build_mobile_dns_response_packet(&query, &response)
+            .map(MobileDnsPacketAction::Respond);
+    }
+    if let Some(servers) = split_servers {
+        return Some(MobileDnsPacketAction::ForwardToServers(servers));
+    }
+    if fail_closed_network_dns {
+        let response = build_magic_dns_server_failure_response(query.payload)?;
+        return build_mobile_dns_response_packet(&query, &response)
+            .map(MobileDnsPacketAction::Respond);
+    }
+    if forward_public_via_wireguard {
+        return Some(MobileDnsPacketAction::ForwardViaExit);
+    }
+    let response = match secure_dns {
+        Some(resolver) => match resolver.resolve(query.payload).await {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::debug!(%error, "mobile secure DNS resolution failed closed");
+                build_servfail_response(query.payload)?
+            }
         },
+        None => build_magic_dns_server_failure_response(query.payload)?,
     };
     build_mobile_dns_response_packet(&query, &response).map(MobileDnsPacketAction::Respond)
 }
@@ -175,7 +223,7 @@ async fn mobile_magic_dns_response_packet(
     .await?
     {
         MobileDnsPacketAction::Respond(response) => Some(response),
-        MobileDnsPacketAction::ForwardViaExit => None,
+        MobileDnsPacketAction::ForwardViaExit | MobileDnsPacketAction::ForwardToServers(_) => None,
     }
 }
 
@@ -348,6 +396,10 @@ fn empty_config() -> MobileTunnelConfig {
         excluded_routes: Vec::new(),
         dns_servers: Vec::new(),
         magic_dns_server: String::new(),
+        network_dns_servers: Vec::new(),
+        network_dns_unavailable: false,
+        split_dns: std::collections::BTreeMap::new(),
+        mesh_policy: None,
         dns_match_domains: Vec::new(),
         exit_dns: ExitDnsConfig::default(),
         wireguard_exit: None,

@@ -27,6 +27,7 @@
 		6ADAF17D2A1AFFF173D92686 /* RootViewWalletFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410B4EED6AFCA5FF64CF152C /* RootViewWalletFlow.swift */; };
 		703B3FB6AD815B06CB5F6804 /* RootViewPaidMarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABBE014E9003A7A9F1F86AF /* RootViewPaidMarket.swift */; };
 		7069DCC8153F231D6CCEA556 /* RootViewSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6130D91DC91E5C3A2E4CB1D /* RootViewSettings.swift */; };
+		71A2B3C4D5E6F708192A3B4C /* RootViewNetworkControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B2C3D4E5F60718293A4B5C /* RootViewNetworkControls.swift */; };
 		781779343E101727212353FD /* AppLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1501E9AC6FA4FD40D3382268 /* AppLifecycle.swift */; };
 		7FCA3C62DAB322C0AFFB369E /* AppManagerUpdateSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F13C4142EE24AF3AC701CD /* AppManagerUpdateSupport.swift */; };
 		8B424DEC54A877B52D2B1254 /* FileTransferPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F3448D1FC20971F58E2B70 /* FileTransferPresentation.swift */; };
@@ -98,6 +99,7 @@
 		623962F3C7284CF3BFE3DF43 /* InternetExitIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InternetExitIndicator.swift; sourceTree = "<group>"; };
 		70F9EAC8173DD49E1B488249 /* QRCodeScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeScannerView.swift; sourceTree = "<group>"; };
 		84816A1BA75599C5E1AC796B /* RootViewPaidSeller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewPaidSeller.swift; sourceTree = "<group>"; };
+		81B2C3D4E5F60718293A4B5C /* RootViewNetworkControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewNetworkControls.swift; sourceTree = "<group>"; };
 		8DB8D1B04DE6E0EDEEF05F54 /* SharedFileRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFileRequests.swift; sourceTree = "<group>"; };
 		8E30559BC947B43034A6216A /* MacShareStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacShareStorage.swift; sourceTree = "<group>"; };
 		93B8ACCA4B0D1E131227B6DB /* AppManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppManager.swift; sourceTree = "<group>"; };
@@ -187,6 +189,7 @@
 				CB5956B2DC39CF6AF9008CA2 /* RootView.swift */,
 				491D74DB56359B486F076A4E /* RootViewDevices.swift */,
 				D7B7F3AA932CCD30A5382B64 /* RootViewInternet.swift */,
+				81B2C3D4E5F60718293A4B5C /* RootViewNetworkControls.swift */,
 				AABBE014E9003A7A9F1F86AF /* RootViewPaidMarket.swift */,
 				84816A1BA75599C5E1AC796B /* RootViewPaidSeller.swift */,
 				F2424A65BBB219CB4A0CC31A /* RootViewPaidUsage.swift */,
@@ -386,6 +389,7 @@
 				A6FE74EA26F6B11DB0807665 /* RootView.swift in Sources */,
 				E4C95A432A0BA971C1DEE23B /* RootViewDevices.swift in Sources */,
 				1980FDDACB1543C7FE5629A9 /* RootViewInternet.swift in Sources */,
+				71A2B3C4D5E6F708192A3B4C /* RootViewNetworkControls.swift in Sources */,
 				703B3FB6AD815B06CB5F6804 /* RootViewPaidMarket.swift in Sources */,
 				2B872AF5953978062DBB9BCF /* RootViewPaidSeller.swift in Sources */,
 				E8BD91360A4C272C64FDB91B /* RootViewPaidUsage.swift in Sources */,

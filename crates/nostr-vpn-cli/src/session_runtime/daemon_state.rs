@@ -256,7 +256,7 @@ pub(crate) fn set_windows_service_status(
 }
 
 pub(crate) fn daemon_peer_state_from_fips_status(
-    network_id: &str,
+    tunnel_ip: String,
     participant: &str,
     status: Option<&MeshPeerStatus>,
     advertised_routes: Vec<String>,
@@ -274,7 +274,7 @@ pub(crate) fn daemon_peer_state_from_fips_status(
     DaemonPeerState {
         participant_pubkey: participant.to_string(),
         node_id: String::new(),
-        tunnel_ip: derive_mesh_tunnel_ip(network_id, participant).unwrap_or_default(),
+        tunnel_ip,
         endpoint: "fips".to_string(),
         runtime_endpoint: fips_transport_addr
             .clone()
@@ -392,8 +392,11 @@ pub(crate) fn build_daemon_runtime_state(input: DaemonRuntimeStateInput<'_>) -> 
         } else {
             None
         };
+        let tunnel_ip = app
+            .effective_tunnel_cidr_for_member(&network_id, participant)
+            .unwrap_or_default();
         peers.push(daemon_peer_state_from_fips_status(
-            &network_id,
+            tunnel_ip,
             participant,
             status,
             advertised_routes_by_participant

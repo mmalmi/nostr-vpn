@@ -2,12 +2,12 @@
 use crate::macos_file_io as fs;
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use fs::OpenOptions;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 #[cfg(not(target_os = "macos"))]
 use std::fs;
 #[cfg(not(target_os = "macos"))]
 use std::io::Write;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 #[cfg(all(unix, not(target_os = "macos")))]
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -21,9 +21,15 @@ pub use crate::config_magic_dns::{
     default_node_name_for_pubkey, default_node_name_from_hostname, normalize_magic_dns_label,
     normalize_magic_dns_suffix,
 };
+pub use crate::network_policy::{
+    NetworkPolicy, NetworkPolicyGrant, PolicyExplainOutcome, PolicyQueryService, PolicyQueryTarget,
+    PortRange, ServiceSpec, parse_policy_document,
+};
 pub use crate::network_routes::{
     MESH_TUNNEL_IPV4_CIDR, derive_mesh_tunnel_ip, effective_advertised_routes,
-    exit_node_default_routes, normalize_advertised_route, normalize_advertised_routes,
+    effective_mesh_tunnel_ipv4s, exit_node_default_routes, ipv4_cidr_contains, ipv4_cidrs_overlap,
+    is_assignable_tunnel_ipv4, normalize_advertised_route, normalize_advertised_routes,
+    normalize_approved_subnet_route_ipv4, normalize_split_dns_domain, parse_ipv4_cidr,
     route_is_ipv6,
 };
 
@@ -68,6 +74,7 @@ include!("config/app_config_persistence.rs");
 include!("config/app_config_defaults.rs");
 include!("config/app_config_networks.rs");
 include!("config/app_config_rosters.rs");
+include!("config/app_config_policy_and_dns.rs");
 include!("config/app_config_fips.rs");
 include!("config/app_config_identity_dns.rs");
 include!("config/file_io.rs");

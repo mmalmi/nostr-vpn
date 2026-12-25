@@ -218,6 +218,7 @@ fn apply_verified_admin_signed_shared_roster_applies_newer_admin_event_name() {
         admins: vec![current_admin_hex],
         aliases: std::collections::HashMap::new(),
         signed_at: 1_726_000_001,
+        ..NetworkRoster::default()
     };
     let signed = SignedRoster::sign("mesh-home", roster, &current_admin).expect("sign roster");
 
@@ -436,6 +437,7 @@ fn manual_join_stays_pending_until_a_signed_roster_contains_this_device() {
             admins: vec![admin_hex.clone()],
             aliases: std::collections::HashMap::new(),
             signed_at: now,
+            ..NetworkRoster::default()
         },
         &admin_keys,
     )
@@ -531,6 +533,7 @@ fn apply_verified_admin_signed_shared_roster_rejects_tampered_event() {
         admins: vec![current_admin_hex],
         aliases: std::collections::HashMap::new(),
         signed_at: 1_726_000_000,
+        ..NetworkRoster::default()
     };
     let signed = SignedRoster::sign("mesh-home", roster, &current_admin).expect("sign roster");
     let mut event = signed.event.clone();
@@ -570,6 +573,7 @@ fn apply_verified_admin_signed_shared_roster_ignores_non_admin_author() {
         admins: vec![known_admin_hex, outsider_hex],
         aliases: std::collections::HashMap::new(),
         signed_at: 1_726_000_000,
+        ..NetworkRoster::default()
     };
     let signed = SignedRoster::sign("mesh-home", roster, &outsider).expect("sign roster");
     let changed = config
@@ -612,4 +616,91 @@ fn apply_admin_signed_shared_roster_clears_data_peers_when_own_key_is_removed() 
     assert!(changed);
     assert!(config.networks[0].devices.is_empty());
     assert_eq!(config.networks[0].admins, vec![current_admin_hex]);
+}
+
+#[test]
+fn v2_roster_ratchet_rejects_v1_downgrade_but_accepts_explicit_v2_clear() {
+    let own = Keys::generate();
+    let admin = Keys::generate();
+    let old_admin = Keys::generate();
+    let own_hex = own.public_key().to_hex();
+    let admin_hex = admin.public_key().to_hex();
+    let old_admin_hex = old_admin.public_key().to_hex();
+
+    let mut config = AppConfig::generated();
+    config.nostr.secret_key = own.secret_key().to_secret_hex();
+    config.nostr.public_key = own_hex.clone();
+    config.networks[0].network_id = "mesh-home".to_string();
+    config.networks[0].admins = vec![admin_hex.clone(), old_admin_hex.clone()];
+    config.networks[0].devices = vec![own_hex.clone(), admin_hex.clone(), old_admin_hex.clone()];
+    config.ensure_defaults();
+
+    let policy = nostr_vpn_core::config::NetworkPolicy::allow_all();
+    let v2_roster = SignedRoster::sign(
+        "mesh-home",
+        NetworkRoster {
+            network_name: "Home".to_string(),
+            devices: vec![own_hex.clone(), admin_hex.clone(), old_admin_hex.clone()],
+            admins: vec![admin_hex.clone(), old_admin_hex.clone()],
+            policy: Some(policy.clone()),
+            version: 2,
+            signed_at: 1_726_000_010,
+            ..NetworkRoster::default()
+        },
+        &admin,
+    )
+    .expect("sign v2 roster");
+    assert!(
+        config
+            .apply_verified_admin_signed_shared_roster(&v2_roster)
+            .expect("apply v2 roster")
+    );
+    assert_eq!(config.networks[0].min_roster_version, 2);
+    assert_eq!(config.networks[0].policy, Some(policy.clone()));
+
+    // An older admin client signing a v1 roster must not silently strip policy.
+    let v1_downgrade = SignedRoster::sign(
+        "mesh-home",
+        NetworkRoster {
+            network_name: "Home".to_string(),
+            devices: vec![own_hex.clone(), admin_hex.clone(), old_admin_hex.clone()],
+            admins: vec![admin_hex.clone(), old_admin_hex.clone()],
+            version: 1,
+            signed_at: 1_726_000_020,
+            ..NetworkRoster::default()
+        },
+        &old_admin,
+    )
+    .expect("sign v1 roster");
+    let error = config
+        .apply_verified_admin_signed_shared_roster(&v1_downgrade)
+        .expect_err("v1 downgrade must be rejected");
+    assert!(
+        error.to_string().contains("rejecting v1 roster downgrade"),
+        "{error:#}"
+    );
+    assert_eq!(config.networks[0].policy, Some(policy));
+
+    // A v2-aware admin explicitly clearing policy signs a v2 roster with no policy.
+    let v2_clear = SignedRoster::sign(
+        "mesh-home",
+        NetworkRoster {
+            network_name: "Home".to_string(),
+            devices: vec![own_hex, admin_hex.clone(), old_admin_hex.clone()],
+            admins: vec![admin_hex, old_admin_hex],
+            policy: None,
+            version: 2,
+            signed_at: 1_726_000_030,
+            ..NetworkRoster::default()
+        },
+        &admin,
+    )
+    .expect("sign v2 policy-clear roster");
+    assert!(
+        config
+            .apply_verified_admin_signed_shared_roster(&v2_clear)
+            .expect("apply explicit v2 clear")
+    );
+    assert_eq!(config.networks[0].policy, None);
+    assert_eq!(config.networks[0].min_roster_version, 2);
 }

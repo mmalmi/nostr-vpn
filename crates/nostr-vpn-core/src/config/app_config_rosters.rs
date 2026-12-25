@@ -49,6 +49,34 @@ impl AppConfig {
             })
             .collect::<HashMap<_, _>>();
 
+        let mut tunnel_addresses = network.tunnel_addresses.clone();
+        tunnel_addresses.retain(|member, _| devices.contains(member));
+        let dns_nodes = network
+            .dns_nodes
+            .iter()
+            .filter(|node| devices.contains(node))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut split_dns = BTreeMap::new();
+        for (domain, targets) in &network.split_dns {
+            let filtered = targets
+                .iter()
+                .filter(|target| {
+                    target.parse::<Ipv4Addr>().is_ok() || devices.contains(*target)
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if !filtered.is_empty() {
+                split_dns.insert(domain.clone(), filtered);
+            }
+        }
+        let mut approved_routes = BTreeMap::new();
+        for (member, routes) in &network.approved_routes {
+            if devices.contains(member) && !routes.is_empty() {
+                approved_routes.insert(member.clone(), routes.clone());
+            }
+        }
+
         Ok(SharedNetworkRoster {
             id: network.id.clone(),
             network_id: normalize_runtime_network_id(&network.network_id),
@@ -56,6 +84,13 @@ impl AppConfig {
             devices,
             admins,
             aliases,
+            tunnel_addresses,
+            dns_nodes,
+            dns_override: network.dns_override,
+            split_dns,
+            approved_routes,
+            policy: network.policy.clone(),
+            min_roster_version: network.min_roster_version.max(1),
             updated_at: network.shared_roster_updated_at,
             signed_by: network.shared_roster_signed_by.clone(),
         })
@@ -71,9 +106,28 @@ impl AppConfig {
             devices,
             admins,
             aliases,
+            tunnel_addresses,
+            dns_nodes,
+            dns_override,
+            split_dns,
+            approved_routes,
+            policy,
+            version,
             signed_at,
             signed_by,
         } = update;
+        let effective_version = if version >= 2
+            || !tunnel_addresses.is_empty()
+            || !dns_nodes.is_empty()
+            || dns_override
+            || !split_dns.is_empty()
+            || !approved_routes.is_empty()
+            || policy.is_some()
+        {
+            2
+        } else {
+            1
+        };
 
         let normalized_network_id = normalize_runtime_network_id(&network_id);
         if normalized_network_id.is_empty() {
@@ -106,6 +160,12 @@ impl AppConfig {
             }
             if signed_at <= network.shared_roster_updated_at {
                 return Ok(false);
+            }
+            if network.min_roster_version >= 2 && effective_version < 2 {
+                return Err(anyhow::anyhow!(
+                    "rejecting v{effective_version} roster downgrade from older admin {normalized_signed_by} while network requires v{}",
+                    network.min_roster_version
+                ));
             }
         }
 
@@ -173,9 +233,25 @@ impl AppConfig {
         }
         network.shared_roster_updated_at = signed_at;
         network.shared_roster_signed_by = normalized_signed_by;
+        if effective_version >= 2 {
+            network.min_roster_version = network.min_roster_version.max(effective_version);
+            network.tunnel_addresses = tunnel_addresses;
+            network.dns_nodes = dns_nodes;
+            network.dns_override = dns_override;
+            network.split_dns = split_dns;
+            network.approved_routes = approved_routes;
+            network.policy = policy;
+        }
         if own_in_shared_roster {
             network.local_identity_confirmation_pending = false;
         }
+        let mut active_members = network.devices.clone();
+        if own_in_shared_roster && let Some(own_pubkey) = &own_pubkey {
+            active_members.push(own_pubkey.clone());
+        }
+        active_members.sort();
+        active_members.dedup();
+        prune_network_v2_fields_to_members(network, &active_members);
         if (suppressed_stale_devices || suppressed_stale_admins)
             && own_pubkey
                 .as_deref()
@@ -237,12 +313,20 @@ impl AppConfig {
         let network_id = signed_roster.network_id()?;
         let roster = signed_roster.roster()?;
         let signed_by = signed_roster.signer_pubkey_hex()?;
+        let version = roster.effective_version();
         self.apply_admin_signed_shared_roster(AdminSignedSharedRosterUpdate {
             network_id,
             network_name: roster.network_name,
             devices: roster.devices,
             admins: roster.admins,
             aliases: roster.aliases,
+            tunnel_addresses: roster.tunnel_addresses,
+            dns_nodes: roster.dns_nodes,
+            dns_override: roster.dns_override,
+            split_dns: roster.split_dns,
+            approved_routes: roster.approved_routes,
+            policy: roster.policy,
+            version,
             signed_at: roster.signed_at,
             signed_by,
         })

@@ -216,6 +216,7 @@ impl FipsPrivateTunnelRuntime {
             config.peers.clone(),
             config.local_allowed_ips(),
             paid_route_admissions_for_egress(config, egress_ready),
+            config.mesh_policy.as_ref(),
             #[cfg(feature = "paid-exit")]
             (egress_ready && config.paid_exit.enabled)
                 .then(|| credit::ExitPolicy::from_config(config)),
@@ -450,6 +451,7 @@ impl FipsPrivateTunnelRuntime {
             started?;
         }
         if let Some(secure_dns) = self.secure_dns.as_mut() {
+            secure_dns.update_split_dns(config.split_dns.clone());
             secure_dns.update_config(
                 config.magic_dns_records.clone(),
                 config.exit_dns_resolver_config(wireguard_active)?,
@@ -466,6 +468,7 @@ impl FipsPrivateTunnelRuntime {
         {
             let resolver_config = config.exit_dns_resolver_config(wireguard_active)?;
             secure_dns.update_records(config.magic_dns_records.clone());
+            secure_dns.update_split_dns(config.split_dns.clone());
             // Drop connections opened before the route handoff; pooled DoH
             // sockets keep their original path and otherwise fail until idle expiry.
             secure_dns.reset_resolver(resolver_config)?;
@@ -806,7 +809,7 @@ impl FipsPrivateTunnelRuntime {
         seller_egress: Option<&PaidExitSellerEgress>,
         seller_egress_ready: bool,
     ) -> Result<()> {
-        let route_families = crate::linux_exit_node_default_route_families(routes);
+        let route_families = crate::linux_exit_node_forwarding_route_families(routes);
         if !route_families.ipv4 {
             return self.cleanup_macos_exit_node_forwarding_checked();
         }

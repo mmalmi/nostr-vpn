@@ -176,9 +176,23 @@ pub(crate) struct MobileTunnelConfig {
     /// `MagicDNS` requires nvpn to own DNS resolution.
     #[serde(default)]
     pub(crate) magic_dns_server: String,
+    /// Ordered mesh IPv4 addresses of admin-selected network DNS servers when
+    /// global network DNS override is active.
+    #[serde(default)]
+    pub(crate) network_dns_servers: Vec<Ipv4Addr>,
+    /// True when admin turned network DNS override on without any usable
+    /// nameserver: mobile must fail closed (SERVFAIL) instead of leaking DNS.
+    #[serde(default)]
+    pub(crate) network_dns_unavailable: bool,
+    /// Per-domain Split DNS overrides: normalized domain suffix -> IPv4 servers.
+    #[serde(default)]
+    pub(crate) split_dns: std::collections::BTreeMap<String, Vec<Ipv4Addr>>,
+    /// Optional default-deny ACL policy enforced on inbound mesh packets.
+    #[serde(default)]
+    pub(crate) mesh_policy: Option<nostr_vpn_core::network_policy::NetworkPolicy>,
     /// Empty-string means all DNS should use the tunnel. A direct/split
-    /// tunnel lists only the `MagicDNS` suffix so ordinary device DNS remains
-    /// on the underlay.
+    /// tunnel lists only the `MagicDNS` suffix (and split-DNS domains) so
+    /// ordinary device DNS remains on the underlay.
     #[serde(default)]
     pub(crate) dns_match_domains: Vec<String>,
     /// Shared Exit DNS policy. Existing configs deserialize to Automatic.
@@ -286,18 +300,8 @@ fn mobile_admin_signed_roster(app: &AppConfig) -> Result<Option<SignedRoster>> {
     if shared.network_id.is_empty() {
         return Ok(None);
     }
-    SignedRoster::sign(
-        shared.network_id,
-        NetworkRoster {
-            network_name: shared.name,
-            devices: shared.devices,
-            admins: shared.admins,
-            aliases: shared.aliases,
-            signed_at: shared.updated_at,
-        },
-        &app.nostr_keys()?,
-    )
-    .map(Some)
+    app.sign_network_roster(&network.id, shared.updated_at)
+        .map(Some)
 }
 
 fn default_true() -> bool {
@@ -337,6 +341,19 @@ fn serialized_mobile_internet_source(app: &AppConfig) -> Option<String> {
 fn mobile_exit_dns_resolver_config(
     config: &MobileTunnelConfig,
 ) -> Result<ExitDnsResolverConfig> {
+    if !config.network_dns_servers.is_empty() {
+        return Ok(ExitDnsResolverConfig::ThroughExit {
+            servers: config
+                .network_dns_servers
+                .iter()
+                .copied()
+                .map(IpAddr::V4)
+                .collect(),
+        });
+    }
+    if config.network_dns_unavailable {
+        return Ok(ExitDnsResolverConfig::FailClosed);
+    }
     let exit_active = config.wireguard_exit.is_some()
         || config
             .route_targets
@@ -432,6 +449,11 @@ impl MobileTunnelConfig {
         {
             signal_pubkeys.push(provider);
         }
+        let approved_routes = if !manual_roster_pending && app.node.accept_routes {
+            app.active_network_approved_routes()
+        } else {
+            std::collections::BTreeMap::new()
+        };
         for participant in signal_pubkeys
             .into_iter()
             .filter(|participant| !participant.trim().is_empty() && participant != &own_pubkey)
@@ -439,12 +461,18 @@ impl MobileTunnelConfig {
             let mut allowed_ips = if !manual_roster_pending
                 && participant_pubkeys.contains(&participant)
             {
-                let Some(tunnel_ip) = derive_mesh_tunnel_ip(&network_id, &participant) else {
+                let Some(tunnel_ip) = app.effective_tunnel_cidr_for_member(&network_id, &participant)
+                else {
                     continue;
                 };
                 let route = format!("{}/32", strip_cidr(&tunnel_ip));
                 route_targets.push(route.clone());
-                vec![route]
+                let mut routes = vec![route];
+                if let Some(subnet_routes) = approved_routes.get(&participant) {
+                    route_targets.extend(subnet_routes.iter().cloned());
+                    routes.extend(subnet_routes.iter().cloned());
+                }
+                routes
             } else {
                 Vec::new()
             };
@@ -464,12 +492,48 @@ impl MobileTunnelConfig {
             )?);
         }
 
-        if !network_id.trim().is_empty()
-            && !route_targets
-                .iter()
-                .any(|route| route == MESH_TUNNEL_IPV4_CIDR)
+        let (network_dns_servers, network_dns_unavailable) = if manual_roster_pending {
+            (Vec::new(), false)
+        } else {
+            match app.network_dns_route() {
+                nostr_vpn_core::config::NetworkDnsRoute::Nameservers(servers) => (servers, false),
+                nostr_vpn_core::config::NetworkDnsRoute::Unavailable => (Vec::new(), true),
+                nostr_vpn_core::config::NetworkDnsRoute::Off
+                | nostr_vpn_core::config::NetworkDnsRoute::ServesNetwork => (Vec::new(), false),
+            }
+        };
+        let network_dns_enforced = !network_dns_servers.is_empty() || network_dns_unavailable;
+        let split_dns = if manual_roster_pending {
+            std::collections::BTreeMap::new()
+        } else {
+            app.effective_split_dns_servers()
+        };
+        let mesh_policy = if manual_roster_pending {
+            None
+        } else {
+            app.active_network_policy().cloned()
+        };
+
+        // Route exact member /32s plus the /32 MagicDNS address instead of the
+        // entire 10.44.0.0/16 prefix so local LANs inside 10.44.0.0/16 stay
+        // reachable and custom 100.64.x.y/32 addresses work cleanly (#158/#159).
+        let has_pending_outbound_join = app
+            .active_network_opt()
+            .is_some_and(|network| network.outbound_join_request.is_some());
+        if !manual_roster_pending
+            && !has_pending_outbound_join
+            && !network_id.trim().is_empty()
         {
-            route_targets.push(MESH_TUNNEL_IPV4_CIDR.to_string());
+            let magic_dns_cidr = format!("{}/32", nostr_vpn_core::MESH_MAGIC_DNS_SERVER);
+            if !route_targets.iter().any(|route| route == &magic_dns_cidr) {
+                route_targets.push(magic_dns_cidr);
+            }
+        }
+        for server in &network_dns_servers {
+            let cidr = format!("{server}/32");
+            if !route_targets.iter().any(|route| route == &cidr) {
+                route_targets.push(cidr);
+            }
         }
         let internet_source = serialized_mobile_internet_source(app);
         preserve_mobile_pending_exit_default_routes(
@@ -483,10 +547,12 @@ impl MobileTunnelConfig {
         route_targets.sort();
         route_targets.dedup();
 
-        let local_address = derive_mesh_tunnel_ip(&network_id, &own_pubkey).map_or_else(
-            || local_interface_address_for_tunnel(&app.node.tunnel_ip),
-            |tunnel_ip| local_interface_address_for_tunnel(&tunnel_ip),
-        );
+        let local_address = app
+            .effective_tunnel_cidr_for_member(&network_id, &own_pubkey)
+            .map_or_else(
+                || local_interface_address_for_tunnel(&app.node.tunnel_ip),
+                |tunnel_ip| local_interface_address_for_tunnel(&tunnel_ip),
+            );
 
         // WireGuard upstream: when the user has enabled it AND the
         // config is fully populated, expand the tunnel's route set to
@@ -523,6 +589,8 @@ impl MobileTunnelConfig {
             };
         let local_dns_required = wireguard_exit.is_some()
             || selected_peer_exit
+            || network_dns_enforced
+            || !split_dns.is_empty()
             || (!network_id.trim().is_empty() && !app.magic_dns_suffix.trim().is_empty());
         let (dns_servers, magic_dns_server) = if local_dns_required {
             let server = nostr_vpn_core::MESH_MAGIC_DNS_SERVER.to_string();
@@ -530,19 +598,27 @@ impl MobileTunnelConfig {
         } else {
             (Vec::new(), String::new())
         };
-        let dns_match_domains = if wireguard_exit.is_some() || selected_peer_exit {
+        let dns_match_domains = if wireguard_exit.is_some()
+            || selected_peer_exit
+            || network_dns_enforced
+        {
             vec![String::new()]
         } else if local_dns_required {
+            let mut domains = Vec::new();
             let suffix = app
                 .magic_dns_suffix
                 .trim()
                 .trim_start_matches('.')
                 .to_string();
-            if suffix.is_empty() {
-                Vec::new()
-            } else {
-                vec![suffix]
+            if !suffix.is_empty() {
+                domains.push(suffix);
             }
+            for domain in split_dns.keys() {
+                if !domains.contains(domain) {
+                    domains.push(domain.clone());
+                }
+            }
+            domains
         } else {
             Vec::new()
         };
@@ -593,6 +669,10 @@ impl MobileTunnelConfig {
             excluded_routes,
             dns_servers,
             magic_dns_server,
+            network_dns_servers,
+            network_dns_unavailable,
+            split_dns,
+            mesh_policy,
             dns_match_domains,
             exit_dns: app.exit_dns.clone(),
             wireguard_exit,

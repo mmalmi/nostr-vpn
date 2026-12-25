@@ -24,6 +24,14 @@ pub struct NativeFileTransferState {
     pub error: Option<String>,
 }
 
+#[derive(uniffi::Record, Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSplitDnsRuleState {
+    pub domain: String,
+    pub targets: Vec<String>,
+    pub display_targets: String,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 #[derive(uniffi::Record, Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,12 +42,20 @@ pub struct NativeParticipantState {
     pub magic_dns_alias: String,
     pub magic_dns_name: String,
     pub tunnel_ip: String,
+    #[serde(default)]
+    pub custom_tunnel_ip: String,
     pub is_admin: bool,
+    #[serde(default)]
+    pub serves_network_dns: bool,
+    #[serde(default)]
+    pub serves_network_dns_backup: bool,
     pub roster_accepted: bool,
     pub reachable: bool,
     pub tx_bytes: u64,
     pub rx_bytes: u64,
     pub advertised_routes: Vec<String>,
+    #[serde(default)]
+    pub approved_routes: Vec<String>,
     pub offers_exit_node: bool,
     pub fips_endpoint_npub: String,
     pub fips_endpoint_hints: Vec<String>,
@@ -81,6 +97,7 @@ pub struct NativeInboundJoinRequestState {
     pub requested_at_text: String,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 #[derive(uniffi::Record, Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeNetworkState {
@@ -99,6 +116,24 @@ pub struct NativeNetworkState {
     pub expected_count: u64,
     pub admins: Vec<String>,
     pub participants: Vec<NativeParticipantState>,
+    #[serde(default)]
+    pub dns_node_npubs: Vec<String>,
+    #[serde(default)]
+    pub dns_override: bool,
+    #[serde(default)]
+    pub local_is_dns_node: bool,
+    #[serde(default)]
+    pub dns_status_text: String,
+    #[serde(default)]
+    pub dns_blocked: bool,
+    #[serde(default)]
+    pub split_dns_rules: Vec<NativeSplitDnsRuleState>,
+    #[serde(default)]
+    pub policy_enabled: bool,
+    #[serde(default)]
+    pub policy_summary_text: String,
+    #[serde(default)]
+    pub policy_toml: String,
 }
 
 #[derive(uniffi::Record, Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -510,6 +545,8 @@ pub struct NativeAppState {
     pub exit_dns_custom_doh_bootstrap_ips: String,
     pub exit_dns_through_exit_servers: String,
     pub advertise_exit_node: bool,
+    #[serde(default)]
+    pub accept_routes: bool,
     pub advertised_routes: Vec<String>,
     pub effective_advertised_routes: Vec<String>,
     pub wireguard_exit_enabled: bool,

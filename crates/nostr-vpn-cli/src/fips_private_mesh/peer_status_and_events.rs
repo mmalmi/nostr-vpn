@@ -725,7 +725,7 @@ fn fips_tunnel_endpoint_hosts(app: &AppConfig, network_id: &str) -> HashSet<IpAd
         hosts.insert(ip);
     }
     for participant in app.participant_pubkeys_hex() {
-        if let Some(tunnel_ip) = derive_mesh_tunnel_ip(network_id, &participant)
+        if let Some(tunnel_ip) = app.effective_tunnel_cidr_for_member(network_id, &participant)
             && let Ok(ip) = strip_cidr(&tunnel_ip).parse::<IpAddr>()
         {
             hosts.insert(ip);

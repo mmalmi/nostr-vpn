@@ -232,12 +232,20 @@ impl FipsPrivateTunnelConfig {
         } else {
             app.participant_pubkeys_hex()
         };
+        let iface_name = iface.into();
+        let local_underlay_subnets = local_underlay_ipv4_subnets(&iface_name);
+        let approved_routes = if !local_identity_confirmation_pending && app.node.accept_routes {
+            app.active_network_approved_routes()
+        } else {
+            std::collections::BTreeMap::new()
+        };
         let mut route_by_participant = HashMap::<String, Vec<String>>::new();
         for participant in participants {
             if Some(participant.as_str()) == own_pubkey {
                 continue;
             }
-            let Some(tunnel_ip) = derive_mesh_tunnel_ip(network_id, &participant) else {
+            let Some(tunnel_ip) = app.effective_tunnel_cidr_for_member(network_id, &participant)
+            else {
                 continue;
             };
             let allowed_ip = format!("{}/32", strip_cidr(&tunnel_ip));
@@ -246,6 +254,21 @@ impl FipsPrivateTunnelConfig {
                 .entry(participant.clone())
                 .or_default()
                 .push(allowed_ip);
+            if let Some(subnet_routes) = approved_routes.get(&participant) {
+                for cidr in subnet_routes {
+                    if subnet_overlaps_local_underlay(cidr, &local_underlay_subnets) {
+                        eprintln!(
+                            "fips: skipping approved subnet route {cidr} via {participant} (overlaps local underlay)"
+                        );
+                        continue;
+                    }
+                    route_targets.push(cidr.clone());
+                    route_by_participant
+                        .entry(participant.clone())
+                        .or_default()
+                        .push(cidr.clone());
+                }
+            }
             if app.exit_node == participant {
                 let exit_routes = crate::runtime_exit_node_default_routes();
                 route_targets.extend(exit_routes.iter().cloned());
@@ -526,9 +549,9 @@ impl FipsPrivateTunnelConfig {
         Ok(Self {
             identity_nsec: app.nostr.secret_key.clone(),
             network_id: network_id.to_string(),
-            iface: iface.into(),
+            iface: iface_name,
             local_address: own_pubkey
-                .and_then(|pubkey| derive_mesh_tunnel_ip(network_id, pubkey))
+                .and_then(|pubkey| app.effective_tunnel_cidr_for_member(network_id, pubkey))
                 .map(|tunnel_ip| local_interface_address_for_tunnel(&tunnel_ip))
                 .unwrap_or_else(|| local_interface_address_for_tunnel(&app.node.tunnel_ip)),
             listen_port: app.node.listen_port,
@@ -549,6 +572,21 @@ impl FipsPrivateTunnelConfig {
             route_targets,
             secure_dns_requested: !app.internet_source.is_direct()
                 && (!local_identity_confirmation_pending || independent_internet),
+            network_dns: if local_identity_confirmation_pending {
+                nostr_vpn_core::config::NetworkDnsRoute::Off
+            } else {
+                app.network_dns_route()
+            },
+            split_dns: if local_identity_confirmation_pending {
+                std::collections::BTreeMap::new()
+            } else {
+                app.effective_split_dns_servers()
+            },
+            mesh_policy: if local_identity_confirmation_pending {
+                None
+            } else {
+                app.active_network_policy().cloned()
+            },
             #[cfg(feature = "paid-exit")]
             public_paid_exit_selected: app.public_paid_exit_node_pubkey_hex().is_some(),
             public_paid_exit_waiting_for_admission: false,
@@ -636,6 +674,8 @@ impl FipsPrivateTunnelConfig {
             peer.allowed_ips.clear();
         }
         self.secure_dns_requested = false;
+        self.network_dns = nostr_vpn_core::config::NetworkDnsRoute::Off;
+        self.split_dns.clear();
         #[cfg(feature = "paid-exit")]
         {
             self.public_paid_exit_selected = false;
@@ -707,7 +747,20 @@ impl FipsPrivateTunnelConfig {
             && !self.exit_node_leak_protection
     }
 
+    fn network_dns_override_active(&self) -> bool {
+        matches!(
+            self.network_dns,
+            nostr_vpn_core::config::NetworkDnsRoute::Nameservers(_)
+                | nostr_vpn_core::config::NetworkDnsRoute::Unavailable
+        )
+    }
+
     fn secure_dns_required(&self) -> bool {
+        // Admin network DNS override owns system DNS on any connection,
+        // including Direct and pending paid exits.
+        if self.client_dataplane_enabled && self.network_dns_override_active() {
+            return true;
+        }
         // Until a public paid seller authenticates and admits the selected
         // session there is no usable exit path for forwarded DNS. Keep the
         // system resolver on the direct underlay while ordinary Internet is
@@ -768,6 +821,20 @@ impl FipsPrivateTunnelConfig {
         &self,
         wireguard_active: bool,
     ) -> Result<ExitDnsResolverConfig> {
+        if self.client_dataplane_enabled {
+            match &self.network_dns {
+                nostr_vpn_core::config::NetworkDnsRoute::Nameservers(servers) => {
+                    return Ok(ExitDnsResolverConfig::ThroughExit {
+                        servers: servers.iter().copied().map(IpAddr::V4).collect(),
+                    });
+                }
+                nostr_vpn_core::config::NetworkDnsRoute::Unavailable => {
+                    return Ok(ExitDnsResolverConfig::FailClosed);
+                }
+                nostr_vpn_core::config::NetworkDnsRoute::Off
+                | nostr_vpn_core::config::NetworkDnsRoute::ServesNetwork => {}
+            }
+        }
         if !self.client_dataplane_enabled || !self.secure_dns_requested {
             return ExitDnsConfig::default().resolver_config(None);
         }
@@ -821,153 +888,4 @@ impl FipsPrivateTunnelConfig {
         hosts.dedup();
         hosts
     }
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn route_targets_include_ipv4_host(route_targets: &[String], host: Ipv4Addr) -> bool {
-    route_targets.iter().any(|route| {
-        let Some((target, bits)) = route.split_once('/') else {
-            return route.parse::<Ipv4Addr>() == Ok(host);
-        };
-        bits == "32" && target.parse::<Ipv4Addr>() == Ok(host)
-    })
-}
-
-fn local_interface_address_for_tunnel(tunnel_ip: &str) -> String {
-    let tunnel_ip = tunnel_ip.trim();
-    if tunnel_ip.is_empty() {
-        return "10.44.0.1/32".to_string();
-    }
-    if tunnel_ip.contains('/') {
-        return tunnel_ip.to_string();
-    }
-    format!("{}/32", strip_cidr(tunnel_ip))
-}
-
-fn strip_cidr(value: &str) -> &str {
-    value.split('/').next().unwrap_or(value)
-}
-
-fn fips_tunnel_requires_endpoint_restart(
-    current: &FipsPrivateTunnelConfig,
-    next: &FipsPrivateTunnelConfig,
-) -> bool {
-    // `endpoint_peers` is deliberately not in this list. Its addresses are fed
-    // from recent-peer and live hint refreshes, so treating hint drift as a
-    // restart requirement creates endpoint flap loops. Peer roster changes
-    // still propagate through `apply_config` -> `mesh.replace_peers`.
-    current.identity_nsec != next.identity_nsec
-        || current.network_id != next.network_id
-        || current.local_address != next.local_address
-        || current.listen_port != next.listen_port
-        || fips_tunnel_public_udp_external_addr(current)
-            != fips_tunnel_public_udp_external_addr(next)
-        || current.advertise_public_endpoint != next.advertise_public_endpoint
-        || current.stun_servers != next.stun_servers
-        || current.nostr_relays != next.nostr_relays
-        || current.nostr_pubsub != next.nostr_pubsub
-        || current.control_pubsub_store_path != next.control_pubsub_store_path
-        || current.ethernet_underlay != next.ethernet_underlay
-        || current.websocket != next.websocket
-        || current.nostr_discovery_enabled != next.nostr_discovery_enabled
-        || current.webrtc_enabled != next.webrtc_enabled
-        || current.share_local_candidates != next.share_local_candidates
-        || current.nostr_discovery_policy != next.nostr_discovery_policy
-        // Authenticated recent transit peers are a live cache, not a transport
-        // setting. Their bounded deduction changes `open_discovery_max_pending`
-        // during ordinary reloads; restarting here would discard the carrier
-        // that delivered a join approval. Durable capacity or static-seed
-        // changes still differ in `open_discovery_restart_max_pending`.
-        || current.open_discovery_restart_max_pending
-            != next.open_discovery_restart_max_pending
-        || current.mesh_mtu.underlay_udp != next.mesh_mtu.underlay_udp
-        || fips_host_config_changed(current, next)
-}
-
-fn fips_tunnel_public_udp_external_addr(config: &FipsPrivateTunnelConfig) -> Option<String> {
-    config
-        .advertise_public_endpoint
-        .then(|| fips_udp_external_addr(&config.advertised_endpoint))
-        .flatten()
-}
-
-fn fips_host_config_changed(
-    current: &FipsPrivateTunnelConfig,
-    next: &FipsPrivateTunnelConfig,
-) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        current.fips_host != next.fips_host
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    {
-        let _ = (current, next);
-        false
-    }
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn endpoint_transport_ipv4_host(addr: &str) -> Option<Ipv4Addr> {
-    if let Ok(socket_addr) = addr.parse::<SocketAddr>() {
-        return match socket_addr.ip() {
-            std::net::IpAddr::V4(ip) => Some(ip),
-            std::net::IpAddr::V6(_) => None,
-        };
-    }
-
-    let (host, _) = crate::split_host_port(addr, 0)?;
-    host.parse::<Ipv4Addr>().ok()
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) struct FipsPrivateTunnelRuntime {
-    iface: String,
-    mesh: Arc<FipsPrivateMeshRuntime>,
-    control_pubsub: Option<crate::control_pubsub_runtime::ControlPubsubFipsRuntime>,
-    state_control: FipsControlTcpRuntime,
-    file_transfers: nostr_vpn_core::file_transfers::FileTransferService,
-    secure_dns: Option<crate::secure_dns_runtime::SecureDnsRuntime>,
-    pending_paid_exit_dns: Option<crate::ConnectMagicDnsRuntime>,
-    manages_secure_dns: bool,
-    config: FipsPrivateTunnelConfig,
-    cleanup_journal_config_path: std::path::PathBuf,
-    _tun: Arc<SystemTun>,
-    fips_host: Option<crate::fips_host_tunnel::FipsHostTunnelRuntime>,
-    fips_host_disabled_artifacts_cleaned: bool,
-    tun_send_worker: Option<FipsTunSendWorker>,
-    mesh_recv_worker: Option<FipsMeshRecvWorker>,
-    fips_host_recv_worker: Option<FipsHostRecvWorker>,
-    event_rx: mpsc::Receiver<FipsPrivateMeshEvent>,
-    exit_route_ready: bool,
-    local_exit_seller_egress_ready: bool,
-    active_listen_port: Option<u16>,
-    #[cfg(target_os = "macos")]
-    endpoint_bypass_routes: Vec<String>,
-    #[cfg(target_os = "linux")]
-    endpoint_bypass_routes: Vec<crate::LinuxManagedEndpointBypassRoute>,
-    #[cfg(target_os = "macos")]
-    endpoint_bypass_underlay: Option<crate::MacosRouteSpec>,
-    #[cfg(target_os = "macos")]
-    macos_underlay_refresh_pending: bool,
-    #[cfg(target_os = "macos")]
-    macos_endpoint_bypass_verified_at: Option<Instant>,
-    #[cfg(target_os = "linux")]
-    original_default_route: Option<String>,
-    #[cfg(target_os = "linux")]
-    original_default_ipv6_route: Option<String>,
-    #[cfg(target_os = "linux")]
-    linux_network_state_initialized: bool,
-    #[cfg(target_os = "linux")]
-    exit_node_runtime: crate::LinuxExitNodeRuntime,
-    #[cfg(target_os = "macos")]
-    exit_node_runtime: crate::MacosExitNodeRuntime,
-    /// Userspace WG upstream tunnel (Mullvad/Proton-style). Owned for
-    /// the lifetime of "WG upstream is enabled in config"; dropped on
-    /// disable. Populated by `reconcile_macos_wg_upstream` after a
-    /// successful handshake — `None` means either WG upstream is
-    /// disabled in the config or the most recent reconcile attempt
-    /// could not complete a handshake (in which case the routing
-    /// table was deliberately left untouched).
-    #[cfg(target_os = "macos")]
-    wg_upstream: Option<crate::wg_upstream_runtime::DaemonWgUpstream>,
 }

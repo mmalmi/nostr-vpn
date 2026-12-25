@@ -82,5 +82,18 @@ async fn bind_mesh_endpoint(
         )
         .await?,
     );
+    if config.mesh_policy.is_some() {
+        runtime.replace_peers_with_policy(
+            config.peers.clone(),
+            config.local_allowed_ips(),
+            paid_route_admissions_for_egress(
+                config,
+                local_exit_seller_egress_ready(config, &HashSet::new(), false, None),
+            ),
+            config.mesh_policy.as_ref(),
+            #[cfg(feature = "paid-exit")]
+            None,
+        )?;
+    }
     Ok(runtime)
 }

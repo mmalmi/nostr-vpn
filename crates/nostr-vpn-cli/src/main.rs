@@ -118,7 +118,7 @@ use nostr_vpn_core::fips_mesh::FipsPaidRouteAdmission;
 use nostr_vpn_core::join_requests::{FIPS_JOIN_REQUEST_RETRY_SECS, MeshJoinRequest};
 use nostr_vpn_core::magic_dns::{
     MagicDnsResolverConfig, MagicDnsServer, build_magic_dns_records, install_system_resolver,
-    uninstall_system_resolver,
+    uninstall_system_resolver_with_domains,
 };
 #[cfg(feature = "paid-exit")]
 use nostr_vpn_core::paid_route_probe::{
@@ -275,6 +275,7 @@ include!("main/runtime_roster.rs");
 include!("main/daemon_commands.rs");
 include!("main/doctor_and_parsing.rs");
 include!("main/file_transfers.rs");
+include!("main/network_admin_commands.rs");
 
 #[cfg(test)]
 mod tests {

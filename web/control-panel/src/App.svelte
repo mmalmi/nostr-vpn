@@ -7,6 +7,8 @@
   import QRCode from './lib/QRCode.svelte';
   import FileSend from './lib/FileSend.svelte';
   import FileTransfers from './lib/FileTransfers.svelte';
+  import DeviceNetworkControls from './lib/DeviceNetworkControls.svelte';
+  import NetworkControls from './lib/NetworkControls.svelte';
   import { formatBytes, nonEmpty, shortMiddle } from './lib/format';
   import nostrVpnIcon from './lib/nostr-vpn-icon.svg';
   import type {
@@ -74,6 +76,7 @@
     nostrPubsubMaxHops: 2,
     nostrPubsubMaxEventBytes: 65536,
     advertisedRoutes: '',
+    acceptRoutes: true,
     fipsHostTunnelEnabled: false,
     connectToNonRosterFipsPeers: true,
     fipsNostrDiscoveryEnabled: true,
@@ -215,6 +218,7 @@
       nostrPubsubMaxHops: next.nostrPubsubMaxHops || 2,
       nostrPubsubMaxEventBytes: next.nostrPubsubMaxEventBytes || 65536,
       advertisedRoutes: next.advertisedRoutes.join(', '),
+      acceptRoutes: next.acceptRoutes ?? true,
       fipsHostTunnelEnabled: next.fipsHostTunnelEnabled,
       connectToNonRosterFipsPeers: next.connectToNonRosterFipsPeers,
       fipsNostrDiscoveryEnabled: next.fipsNostrDiscoveryEnabled,
@@ -1259,6 +1263,11 @@
                         {#if participant.isAdmin}
                           <span class="badge muted">Admin</span>
                         {/if}
+                        {#if participant.servesNetworkDns}
+                          <span class="badge active">DNS server</span>
+                        {:else if participant.servesNetworkDnsBackup}
+                          <span class="badge muted">Backup DNS</span>
+                        {/if}
                         {#if exitNodeBadgeText(participant)}
                           <span
                             class="badge"
@@ -1302,13 +1311,18 @@
                   </button>
                   <div>
                     <h2>{participantName(selectedParticipant)}</h2>
-                    {#if isSelf(selectedParticipant) || selectedParticipant.isAdmin || exitNodeBadgeText(selectedParticipant) || fipsPathBadgeText(selectedParticipant)}
+                    {#if isSelf(selectedParticipant) || selectedParticipant.isAdmin || selectedParticipant.servesNetworkDns || selectedParticipant.servesNetworkDnsBackup || exitNodeBadgeText(selectedParticipant) || fipsPathBadgeText(selectedParticipant)}
                       <div class="badge-row">
                         {#if isSelf(selectedParticipant)}
                           <span class="badge active">Self</span>
                         {/if}
                         {#if selectedParticipant.isAdmin}
                           <span class="badge muted">Admin</span>
+                        {/if}
+                        {#if selectedParticipant.servesNetworkDns}
+                          <span class="badge active">DNS server</span>
+                        {:else if selectedParticipant.servesNetworkDnsBackup}
+                          <span class="badge muted">Backup DNS</span>
                         {/if}
                         {#if exitNodeBadgeText(selectedParticipant)}
                           <span
@@ -1365,6 +1379,12 @@
                         Save
                       </button>
                     </div>
+                    <DeviceNetworkControls
+                      network={shownNetwork}
+                      participant={selectedParticipant}
+                      busy={Boolean(busyAction)}
+                      {run}
+                    />
                     {#if !isSelf(selectedParticipant)}
                       <div class="inline-form">
                         <input
@@ -1418,6 +1438,12 @@
                       <span>VPN IP</span>
                       <strong>{nonEmpty(selectedParticipant.tunnelIp)}</strong>
                     </div>
+                    {#if selectedParticipant.approvedRoutes?.length}
+                      <div>
+                        <span>Shared networks</span>
+                        <strong>{selectedParticipant.approvedRoutes.join(', ')}</strong>
+                      </div>
+                    {/if}
                     <div class="detail-copy-row">
                       <div>
                         <span>Device ID</span>
@@ -1743,6 +1769,15 @@
               </div>
 
               <label class="switch-row">
+                <span>Accept shared local networks</span>
+                <input
+                  type="checkbox"
+                  bind:checked={settingsDraft.acceptRoutes}
+                  on:change={() => (settingsDirty = true)}
+                />
+              </label>
+
+              <label class="switch-row">
                 <span>Connect to non-roster FIPS peers</span>
                 <input
                   type="checkbox"
@@ -1901,6 +1936,15 @@
               {/each}
             </div>
           </div>
+
+          {#if shownNetwork}
+            <NetworkControls
+              network={shownNetwork}
+              busy={Boolean(busyAction)}
+              {participantName}
+              {run}
+            />
+          {/if}
 
           <div class="panel">
             <div class="section-heading">

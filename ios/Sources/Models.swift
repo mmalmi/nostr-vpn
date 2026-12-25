@@ -42,6 +42,7 @@ struct AppState: Decodable {
     var exitDnsCustomDohBootstrapIps = ""
     var exitDnsThroughExitServers = ""
     var advertiseExitNode = false
+    var acceptRoutes = true
     var advertisedRoutes: [String] = []
     var wireguardExitEnabled = false
     var wireguardExitConfigured = false
@@ -87,7 +88,7 @@ struct AppState: Decodable {
         case meshReady, internetSource, exitNode, exitNodeLeakProtection
         case exitNodeActive, exitNodeBlocked, exitNodeStatusText
         case exitDnsMode, exitDnsDohProvider, exitDnsCustomDohUrl
-        case exitDnsCustomDohBootstrapIps, exitDnsThroughExitServers, advertiseExitNode
+        case exitDnsCustomDohBootstrapIps, exitDnsThroughExitServers, advertiseExitNode, acceptRoutes
         case advertisedRoutes
         case wireguardExitEnabled, wireguardExitConfigured, wireguardExitInterface, wireguardExitAddress
         case wireguardExitPrivateKey, wireguardExitPeerPublicKey, wireguardExitPeerPresharedKey
@@ -147,6 +148,7 @@ struct AppState: Decodable {
         exitDnsCustomDohBootstrapIps = container.string(.exitDnsCustomDohBootstrapIps)
         exitDnsThroughExitServers = container.string(.exitDnsThroughExitServers)
         advertiseExitNode = container.bool(.advertiseExitNode)
+        acceptRoutes = container.bool(.acceptRoutes, default: true)
         advertisedRoutes = container.array(.advertisedRoutes)
         wireguardExitEnabled = container.bool(.wireguardExitEnabled)
         wireguardExitConfigured = container.bool(.wireguardExitConfigured)
@@ -187,6 +189,13 @@ struct RelayState: Decodable, Identifiable {
     var connected: Bool { enabled && status == "connected" }
 }
 
+struct SplitDnsRuleState: Decodable, Identifiable {
+    var domain = ""
+    var targets: [String] = []
+    var displayTargets = ""
+    var id: String { domain }
+}
+
 struct NetworkState: Decodable, Identifiable {
     var id = ""
     var name = ""
@@ -201,6 +210,15 @@ struct NetworkState: Decodable, Identifiable {
     var onlineCount: UInt64 = 0
     var expectedCount: UInt64 = 0
     var participants: [ParticipantState] = []
+    var dnsNodeNpubs: [String] = []
+    var dnsOverride = false
+    var localIsDnsNode = false
+    var dnsStatusText = ""
+    var dnsBlocked = false
+    var splitDnsRules: [SplitDnsRuleState] = []
+    var policyEnabled = false
+    var policySummaryText = ""
+    var policyToml = ""
 
     var displayName: String {
         name.isEmpty ? "Private network" : name
@@ -210,6 +228,8 @@ struct NetworkState: Decodable, Identifiable {
         case id, name, enabled, networkId, localIsAdmin, joinRequestsEnabled
         case joinRequestAdminNpub, outboundJoinRequest, joinRequestQrCodeOrLink, inboundJoinRequests
         case onlineCount, expectedCount, participants
+        case dnsNodeNpubs, dnsOverride, localIsDnsNode, dnsStatusText, dnsBlocked
+        case splitDnsRules, policyEnabled, policySummaryText, policyToml
     }
 
     init() {}
@@ -229,6 +249,15 @@ struct NetworkState: Decodable, Identifiable {
         onlineCount = container.uint64(.onlineCount)
         expectedCount = container.uint64(.expectedCount)
         participants = container.array(.participants)
+        dnsNodeNpubs = container.array(.dnsNodeNpubs)
+        dnsOverride = container.bool(.dnsOverride)
+        localIsDnsNode = container.bool(.localIsDnsNode)
+        dnsStatusText = container.string(.dnsStatusText)
+        dnsBlocked = container.bool(.dnsBlocked)
+        splitDnsRules = container.array(.splitDnsRules)
+        policyEnabled = container.bool(.policyEnabled)
+        policySummaryText = container.string(.policySummaryText)
+        policyToml = container.string(.policyToml)
     }
 }
 
@@ -240,9 +269,14 @@ struct ParticipantState: Decodable, Identifiable {
     var magicDnsAlias = ""
     var magicDnsName = ""
     var tunnelIp = ""
+    var customTunnelIp = ""
     var isAdmin = false
+    var servesNetworkDns = false
+    var servesNetworkDnsBackup = false
     var rosterAccepted = false
     var reachable = false
+    var advertisedRoutes: [String] = []
+    var approvedRoutes: [String] = []
     var offersExitNode = false
     var fipsEndpointNpub = ""
     var fipsEndpointHints: [String] = []
@@ -273,8 +307,9 @@ struct ParticipantState: Decodable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case npub, pubkeyHex, alias, magicDnsAlias, magicDnsName, tunnelIp
-        case isAdmin, rosterAccepted, reachable, offersExitNode
+        case npub, pubkeyHex, alias, magicDnsAlias, magicDnsName, tunnelIp, customTunnelIp
+        case isAdmin, servesNetworkDns, servesNetworkDnsBackup, rosterAccepted, reachable
+        case advertisedRoutes, approvedRoutes, offersExitNode
         case fipsEndpointNpub, fipsEndpointHints, fipsTransportAddr, fipsTransportType, fipsSrttMs
         case fipsSrttAgeMs
         case fipsPacketsSent, fipsPacketsRecv, fipsBytesSent, fipsBytesRecv
@@ -294,9 +329,14 @@ struct ParticipantState: Decodable, Identifiable {
         magicDnsAlias = container.string(.magicDnsAlias)
         magicDnsName = container.string(.magicDnsName)
         tunnelIp = container.string(.tunnelIp)
+        customTunnelIp = container.string(.customTunnelIp)
         isAdmin = container.bool(.isAdmin)
+        servesNetworkDns = container.bool(.servesNetworkDns)
+        servesNetworkDnsBackup = container.bool(.servesNetworkDnsBackup)
         rosterAccepted = container.bool(.rosterAccepted)
         reachable = container.bool(.reachable)
+        advertisedRoutes = container.array(.advertisedRoutes)
+        approvedRoutes = container.array(.approvedRoutes)
         offersExitNode = container.bool(.offersExitNode)
         fipsEndpointNpub = container.string(.fipsEndpointNpub)
         fipsEndpointHints = container.array(.fipsEndpointHints)

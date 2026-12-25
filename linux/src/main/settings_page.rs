@@ -42,6 +42,18 @@ fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
             },
         },
     );
+    switch_row(
+        app,
+        &general,
+        "Accept shared local networks",
+        state.accept_routes,
+        |enabled| NativeAppAction::UpdateSettings {
+            patch: SettingsPatch {
+                accept_routes: Some(enabled),
+                ..SettingsPatch::default()
+            },
+        },
+    );
     if state.startup_settings_supported {
         switch_row(
             app,
@@ -433,6 +445,7 @@ fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     saved.set_child(Some(&saved_body));
     network.append(&saved);
     page.append(&network);
+    build_network_controls_settings(app, page, state);
 
     let system = card();
     {

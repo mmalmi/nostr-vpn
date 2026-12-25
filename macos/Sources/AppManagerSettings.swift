@@ -91,6 +91,10 @@ extension AppManager {
         dispatch(.updateSettings(patch: settingsPatch(advertisedRoutes: routes)), status: "Saving routes")
     }
 
+    func setAcceptRoutes(_ enabled: Bool) {
+        dispatch(.updateSettings(patch: settingsPatch(acceptRoutes: enabled)), status: "Saving routing option")
+    }
+
     func selectDirectExit() {
         dispatch(
             .updateSettings(patch: settingsPatch(internetSource: "direct")),
@@ -192,6 +196,70 @@ extension AppManager {
         dispatch(
             .setParticipantEndpointHints(npub: npub, endpointHints: endpointHints),
             status: "Saving address hints"
+        )
+    }
+
+    func setParticipantTunnelAddress(networkId: String, npub: String, address: String) {
+        dispatch(
+            .setParticipantTunnelAddress(networkId: networkId, npub: npub, address: address),
+            status: address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Resetting VPN IP" : "Saving VPN IP"
+        )
+    }
+
+    enum NetworkDnsRole {
+        case primary
+        case backup
+        case none
+    }
+
+    func setNetworkDns(networkId: String, dnsNodeNpubs: [String], dnsOverride: Bool) {
+        dispatch(
+            .setNetworkDns(
+                networkId: networkId,
+                dnsNodeNpubs: dnsNodeNpubs,
+                dnsOverride: dnsOverride
+            ),
+            status: "Saving network DNS"
+        )
+    }
+
+    func setNetworkDnsRole(network: NativeNetworkState, participantNpub: String, role: NetworkDnsRole) {
+        var next = network.dnsNodeNpubs.filter { $0 != participantNpub }
+        switch role {
+        case .primary:
+            next.insert(participantNpub, at: 0)
+        case .backup:
+            next.append(participantNpub)
+        case .none:
+            break
+        }
+        let nextOverride = next.isEmpty ? false : network.dnsOverride
+        setNetworkDns(networkId: network.id, dnsNodeNpubs: next, dnsOverride: nextOverride)
+    }
+
+    func setNetworkSplitDns(networkId: String, domain: String, targets: [String]) {
+        dispatch(
+            .setNetworkSplitDns(networkId: networkId, domain: domain, targets: targets),
+            status: targets.isEmpty ? "Removing split DNS rule" : "Saving split DNS rule"
+        )
+    }
+
+    func setNetworkApprovedRoute(networkId: String, npub: String, cidr: String, approved: Bool) {
+        dispatch(
+            .setNetworkApprovedRoute(
+                networkId: networkId,
+                npub: npub,
+                cidr: cidr,
+                approved: approved
+            ),
+            status: approved ? "Approving subnet route" : "Removing subnet route"
+        )
+    }
+
+    func setNetworkPolicyToml(networkId: String, policyToml: String) {
+        dispatch(
+            .setNetworkPolicyToml(networkId: networkId, policyToml: policyToml),
+            status: policyToml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Clearing access rules" : "Saving access rules"
         )
     }
 

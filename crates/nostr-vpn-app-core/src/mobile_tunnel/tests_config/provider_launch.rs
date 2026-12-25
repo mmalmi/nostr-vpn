@@ -28,6 +28,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.wireguard_exit = WireGuardExitConfig {
             enabled: true,
@@ -50,6 +51,7 @@
                 admins: vec![own],
                 aliases: HashMap::new(),
                 signed_at: unix_timestamp(),
+                ..Default::default()
             },
             &app.nostr_keys().expect("admin keys"),
         )

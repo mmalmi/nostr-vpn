@@ -576,6 +576,11 @@ fn device_row(
     if participant.is_admin {
         details.append(&badge("Admin", "muted"));
     }
+    if participant.serves_network_dns {
+        details.append(&badge("DNS server", "ok"));
+    } else if participant.serves_network_dns_backup {
+        details.append(&badge("Backup DNS", "muted"));
+    }
     if participant.offers_exit_node {
         details.append(&badge(
             exit_node_badge_text(participant, state),

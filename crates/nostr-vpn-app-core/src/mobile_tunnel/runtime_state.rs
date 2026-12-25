@@ -306,7 +306,17 @@ fn mobile_runtime_state_with_tun_counters(
                 })
                 .map(|peer| peer.advertised_routes.clone())
                 .unwrap_or_default();
-            let tunnel_ip = derive_mesh_tunnel_ip(&config.network_id, &status.pubkey)
+            let tunnel_ip = config
+                .peers
+                .iter()
+                .find(|peer| peer.participant_pubkey == status.pubkey)
+                .and_then(|peer| {
+                    peer.allowed_ips
+                        .iter()
+                        .find(|route| route.ends_with("/32"))
+                        .cloned()
+                })
+                .or_else(|| derive_mesh_tunnel_ip(&config.network_id, &status.pubkey))
                 .map(|ip| strip_cidr(&ip).to_string())
                 .unwrap_or_default();
 
@@ -831,6 +841,7 @@ async fn broadcast_mobile_capabilities(
             advertised_routes: Vec::new(),
             endpoint_hints,
             dataplane_features: local_fips_dataplane_features(),
+            roster_versions: nostr_vpn_core::fips_control::local_supported_roster_versions(),
             signed_at: unix_timestamp(),
         },
     };

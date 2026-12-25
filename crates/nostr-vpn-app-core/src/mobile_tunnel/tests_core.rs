@@ -22,6 +22,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         Arc::new(RwLock::new(app))
     }
@@ -150,6 +151,7 @@
                 admins: vec![known_admin_hex, outsider_hex],
                 aliases: HashMap::new(),
                 signed_at: 1_726_000_000,
+                ..Default::default()
             },
             &outsider,
         )
@@ -185,6 +187,7 @@
                 admins: vec![admin_hex],
                 aliases: std::collections::HashMap::new(),
                 signed_at: 1_726_000_000,
+                ..Default::default()
             },
             &admin,
         )
@@ -230,6 +233,7 @@
                 admins: vec![admin.public_key().to_hex()],
                 aliases: HashMap::new(),
                 signed_at: now,
+                ..Default::default()
             },
             &admin,
         )
@@ -271,6 +275,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
 
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
@@ -278,16 +283,17 @@
         assert_eq!(config.peers.len(), 1);
         assert_eq!(config.route_targets.len(), 2);
         assert_eq!(config.peers[0].allowed_ips.len(), 1);
+        let magic_dns_cidr = format!("{}/32", nostr_vpn_core::MESH_MAGIC_DNS_SERVER);
         assert!(
             config
                 .route_targets
                 .iter()
-                .any(|route| route == MESH_TUNNEL_IPV4_CIDR)
+                .any(|route| route == &magic_dns_cidr)
         );
         let peer_route = config
             .route_targets
             .iter()
-            .find(|route| route.as_str() != MESH_TUNNEL_IPV4_CIDR)
+            .find(|route| route.as_str() != magic_dns_cidr.as_str())
             .expect("peer route");
         assert!(peer_route.starts_with("10."));
         assert!(
@@ -328,13 +334,17 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.set_internet_source(nostr_vpn_core::config::InternetSource::Direct);
 
         let config = MobileTunnelConfig::from_app(&app).expect("direct mobile config");
 
         assert_eq!(config.peers, [] as [nostr_vpn_core::fips_mesh::FipsMeshPeerConfig; 0]);
-        assert_eq!(config.route_targets, vec![MESH_TUNNEL_IPV4_CIDR]);
+        assert_eq!(
+            config.route_targets,
+            vec![format!("{}/32", nostr_vpn_core::MESH_MAGIC_DNS_SERVER)]
+        );
         assert!(config.wireguard_exit.is_none());
     }
 
@@ -360,6 +370,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.exit_node = peer.to_string();
 
@@ -370,7 +381,7 @@
             config
                 .route_targets
                 .iter()
-                .any(|route| route == MESH_TUNNEL_IPV4_CIDR)
+                .any(|route| route == &format!("{}/32", nostr_vpn_core::MESH_MAGIC_DNS_SERVER))
         );
         assert!(
             config
@@ -535,6 +546,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.set_peer_alias(peer, "fixture-peer")
             .expect("peer alias");
@@ -874,6 +886,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.fips_peer_endpoints
             .insert(peer.to_string(), vec!["192.168.50.10:51820".to_string()]);
@@ -921,6 +934,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.fips_peer_endpoints
             .insert(admin.clone(), vec!["192.168.50.10:51820".to_string()]);

@@ -259,11 +259,29 @@ impl WireGuardDnsResolver {
 
     async fn resolve_query(&self, query: &[u8]) -> Result<Vec<u8>, SecureDnsError> {
         let request = validated_query(query)?;
+        if self.servers.len() == 1 {
+            return self
+                .resolve_via_server(self.servers[0], query, &request)
+                .await;
+        }
+        // Race all configured nameservers concurrently and take the first valid
+        // answer so an offline primary DNS box does not stall every lookup.
+        let mut tasks = tokio::task::JoinSet::new();
+        for &server in &self.servers {
+            let resolver = self.clone();
+            let query = query.to_vec();
+            let request = request.clone();
+            tasks.spawn(async move { resolver.resolve_via_server(server, &query, &request).await });
+        }
         let mut last_error = None;
-        for server in &self.servers {
-            match self.resolve_via_server(*server, query, &request).await {
-                Ok(response) => return Ok(response),
-                Err(error) => last_error = Some(error),
+        while let Some(joined) = tasks.join_next().await {
+            match joined {
+                Ok(Ok(response)) => {
+                    tasks.abort_all();
+                    return Ok(response);
+                }
+                Ok(Err(error)) => last_error = Some(error),
+                Err(_) => {}
             }
         }
         Err(last_error.unwrap_or(SecureDnsError::NoWireGuardDnsServers))

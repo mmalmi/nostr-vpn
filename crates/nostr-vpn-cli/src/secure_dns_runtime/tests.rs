@@ -758,7 +758,8 @@ async fn magic_dns_is_answered_locally_before_doh() {
     )])));
     let resolver = SecureDnsResolver::new().expect("secure resolver");
 
-    let response = resolve_or_servfail(&resolver, &records, None, &packet)
+    let split_dns = Arc::new(RwLock::new(BTreeMap::new()));
+    let response = resolve_or_servfail(&resolver, &records, &split_dns, None, &packet)
         .await
         .expect("local response");
     let response = Message::from_vec(&response).expect("DNS response");
@@ -798,7 +799,8 @@ async fn local_stub_resolves_fips_without_host_access_or_upstream_dns() {
         dns_resolver(&ExitDnsResolverConfig::FailClosed).unwrap(),
     ));
     let records = Arc::new(RwLock::new(HashMap::new()));
-    let task = tokio::spawn(run_udp(server, resolver, records, None));
+    let split_dns = Arc::new(RwLock::new(BTreeMap::new()));
+    let task = tokio::spawn(run_udp(server, resolver, records, split_dns, None));
     let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let identity = fips_core::Identity::generate();
     for (name, kind, expected_code) in [
@@ -860,7 +862,8 @@ async fn local_stub_serves_udp_and_fails_closed() {
         answer: None,
     })));
     let records = Arc::new(RwLock::new(HashMap::new()));
-    let task = tokio::spawn(run_udp(server, resolver, records, None));
+    let split_dns = Arc::new(RwLock::new(BTreeMap::new()));
+    let task = tokio::spawn(run_udp(server, resolver, records, split_dns, None));
     let client = tokio::net::UdpSocket::bind("127.0.0.1:0")
         .await
         .expect("UDP client");
@@ -896,7 +899,14 @@ async fn windows_udp_stub_survives_port_unreachable_from_expired_client() {
         "alive.nvpn".to_string(),
         Ipv4Addr::new(10, 44, 1, 9),
     )])));
-    let task = tokio::spawn(run_udp(Arc::clone(&server), resolver, records, None));
+    let split_dns = Arc::new(RwLock::new(BTreeMap::new()));
+    let task = tokio::spawn(run_udp(
+        Arc::clone(&server),
+        resolver,
+        records,
+        split_dns,
+        None,
+    ));
 
     // A DNS client can abandon its ephemeral UDP port before a delayed
     // response is sent. Windows reports the resulting local ICMP Port
@@ -946,7 +956,8 @@ async fn local_stub_serves_framed_tcp_dns() {
         answer: None,
     })));
     let records = Arc::new(RwLock::new(HashMap::new()));
-    let task = tokio::spawn(run_tcp(listener, resolver, records, None));
+    let split_dns = Arc::new(RwLock::new(BTreeMap::new()));
+    let task = tokio::spawn(run_tcp(listener, resolver, records, split_dns, None));
     let mut client = tokio::net::TcpStream::connect(address)
         .await
         .expect("TCP client");

@@ -91,6 +91,11 @@ internal fun ParticipantRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isSelf) Pill("This device", Color(0xFFECFDF5), Ok)
                     if (participant.isAdmin) Pill("Admin", Color(0xFFF5F3FF), Accent)
+                    if (participant.servesNetworkDns) {
+                        Pill("DNS server", Color(0xFFEFF6FF), Color(0xFF1D4ED8))
+                    } else if (participant.servesNetworkDnsBackup) {
+                        Pill("Backup DNS", Color(0xFFEFF6FF), Color(0xFF1D4ED8))
+                    }
                     if (participant.offersExitNode) {
                         Pill(
                             participant.exitNodeLabel(state),
@@ -150,6 +155,11 @@ private fun DeviceDetailDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isSelf) Pill("This device", Color(0xFFECFDF5), Ok)
                     if (participant.isAdmin) Pill("Admin", Color(0xFFF5F3FF), Accent)
+                    if (participant.servesNetworkDns) {
+                        Pill("DNS server", Color(0xFFEFF6FF), Color(0xFF1D4ED8))
+                    } else if (participant.servesNetworkDnsBackup) {
+                        Pill("Backup DNS", Color(0xFFEFF6FF), Color(0xFF1D4ED8))
+                    }
                     if (participant.offersExitNode) {
                         Pill(
                             participant.exitNodeLabel(state),
@@ -167,6 +177,10 @@ private fun DeviceDetailDialog(
                 if (participant.tunnelIp.isNotBlank()) {
                     Text("Tunnel IP", style = MaterialTheme.typography.labelMedium, color = Muted)
                     CopyLine(participant.tunnelIp)
+                }
+                if (participant.approvedRoutes.isNotEmpty()) {
+                    Text("Shared networks", style = MaterialTheme.typography.labelMedium, color = Muted)
+                    Text(participant.approvedRoutes.joinToString(", "))
                 }
                 Text("FIPS path", style = MaterialTheme.typography.labelMedium, color = Muted)
                 Text(participant.fipsPathLabel(state))
@@ -199,6 +213,7 @@ private fun DeviceDetailDialog(
                         manageDispatch(JSONObject().put("type", "set_participant_alias")
                             .put("npub", participant.npub).put("alias", aliasDraft))
                     }) { Text("Save alias") }
+                    DeviceNetworkAdminControls(manageNetwork, participant, manageDispatch)
                     if (!isSelf) {
                         OutlinedTextField(
                             value = endpointHintsDraft,
@@ -470,6 +485,15 @@ internal fun GeneralSettingsCard(state: AppState, dispatch: (JSONObject) -> Unit
                 },
             )
             Text("Block internet if selected source disconnects")
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(
+                checked = state.acceptRoutes,
+                onCheckedChange = { enabled ->
+                    dispatch(NativeActions.updateSettings("acceptRoutes" to enabled))
+                },
+            )
+            Text("Accept shared local networks")
         }
     }
 }

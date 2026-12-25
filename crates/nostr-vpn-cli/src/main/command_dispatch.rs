@@ -245,6 +245,11 @@ async fn run_command(command: Command) -> Result<()> {
                         "network_id": network_id,
                         "device_id": app.nostr.public_key.clone(),
                         "magic_dns_suffix": app.magic_dns_suffix,
+                        "magic_dns": magic_dns_status_json(&app),
+                        "network_dns": network_dns_status_json(&app, daemon_peers.as_deref()),
+                        "accept_routes": app.node.accept_routes,
+                        "approved_routes": app.active_network_approved_routes(),
+                        "policy": app.active_network_policy(),
                         "autoconnect": app.autoconnect,
                         "internet_source": app.internet_source.as_str(),
                         "node_id": app.node.id,
@@ -291,6 +296,36 @@ async fn run_command(command: Command) -> Result<()> {
                 println!("network: {network_id}");
                 println!("device_id={}", app.nostr.public_key);
                 println!("magic_dns_suffix: {}", app.magic_dns_suffix);
+                let magic_dns_records = build_magic_dns_records(&app);
+                if magic_dns_records.is_empty() {
+                    let reason = if !app.active_network_has_confirmed_local_identity() {
+                        "waiting for network approval"
+                    } else {
+                        "no aliases configured"
+                    };
+                    println!("magic_dns: inactive ({reason})");
+                } else {
+                    println!(
+                        "magic_dns: active ({} records, .{})",
+                        magic_dns_records.len(),
+                        app.magic_dns_suffix
+                    );
+                }
+                println!(
+                    "network_dns: {}",
+                    network_dns_status_text(&app, daemon_peers.as_deref())
+                );
+                let split_dns = app.effective_split_dns_servers();
+                if !split_dns.is_empty() {
+                    println!("split_dns_domains: {}", split_dns.len());
+                }
+                if let Some(policy) = app.active_network_policy() {
+                    println!(
+                        "policy: deny ({} groups, {} grants)",
+                        policy.groups.len(),
+                        policy.grants.len()
+                    );
+                }
                 println!("autoconnect: {}", app.autoconnect);
                 println!("internet_source: {}", app.internet_source.as_str());
                 println!("node: {}", app.node.id);
@@ -486,6 +521,38 @@ async fn run_command(command: Command) -> Result<()> {
             if let Some(value) = args.advertise_exit_node {
                 app.node.advertise_exit_node = value;
             }
+            if let Some(value) = args.accept_routes {
+                app.node.accept_routes = value;
+            }
+            if !args.member_ips.is_empty() {
+                let network_id = app
+                    .active_network_opt()
+                    .ok_or_else(|| anyhow!("activate a network before assigning tunnel IPs"))?
+                    .id
+                    .clone();
+                for entry in &args.member_ips {
+                    let Some((target, ip_raw)) = entry.split_once('=') else {
+                        return Err(anyhow!(
+                            "invalid --member-ip '{entry}'; expected <device>=<ipv4> or <device>=auto"
+                        ));
+                    };
+                    let member_hex = resolve_member_selector(&app, target)?;
+                    let assigned = if ip_raw.trim().is_empty()
+                        || ip_raw.trim().eq_ignore_ascii_case("auto")
+                    {
+                        None
+                    } else {
+                        let ip: Ipv4Addr = ip_raw
+                            .trim()
+                            .strip_suffix("/32")
+                            .unwrap_or(ip_raw.trim())
+                            .parse()
+                            .with_context(|| format!("invalid IPv4 address '{ip_raw}'"))?;
+                        Some(ip)
+                    };
+                    app.set_network_member_tunnel_address(&network_id, &member_hex, assigned)?;
+                }
+            }
             #[cfg(feature = "paid-exit")]
             {
                 if let Some(value) = args.paid_exit_enabled {
@@ -675,6 +742,10 @@ async fn run_command(command: Command) -> Result<()> {
         Command::RemoveAdmin(args) => {
             update_active_network_roster(args, RosterEditAction::RemoveAdmin).await?;
         }
+        Command::Alias(args) => run_alias_command(args)?,
+        Command::Dns(args) => run_dns_command(args)?,
+        Command::Route(args) => run_route_command(args)?,
+        Command::Policy(args) => run_policy_command(args)?,
         Command::Ping(args) => {
             let config_path = args.config.unwrap_or_else(default_config_path);
             let (app, network_id) = load_config_with_overrides(

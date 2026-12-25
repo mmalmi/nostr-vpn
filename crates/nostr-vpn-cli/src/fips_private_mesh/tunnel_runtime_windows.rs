@@ -181,6 +181,7 @@ impl FipsPrivateTunnelRuntime {
                 config.exit_dns_resolver_config(wireguard_interface.is_some())?;
             let servers = resolver_config.through_exit_servers().to_vec();
             if let Some(secure_dns) = runtime.secure_dns.as_mut() {
+                secure_dns.update_split_dns(config.split_dns.clone());
                 secure_dns.update_config(config.magic_dns_records.clone(), resolver_config)?;
                 secure_dns
                     .update_windows_wireguard_dns(wireguard_interface.as_deref(), &servers)?;
@@ -228,10 +229,13 @@ impl FipsPrivateTunnelRuntime {
             self.reconcile_windows_wg_upstream(&config.wireguard_exit)
                 .await?;
         }
-        self.mesh.replace_peers(
+        self.mesh.replace_peers_with_policy(
             config.peers.clone(),
             config.local_allowed_ips(),
             config.paid_route_admissions.clone(),
+            config.mesh_policy.as_ref(),
+            #[cfg(feature = "paid-exit")]
+            None,
         )?;
         #[cfg(feature = "paid-exit")]
         self.mesh
@@ -258,6 +262,7 @@ impl FipsPrivateTunnelRuntime {
         }
         if let Some(secure_dns) = self.secure_dns.as_mut() {
             secure_dns.update_records(config.magic_dns_records.clone());
+            secure_dns.update_split_dns(config.split_dns.clone());
             secure_dns.update_config(
                 config.magic_dns_records.clone(),
                 config.exit_dns_resolver_config(existing_wireguard_upstream_matches)?,

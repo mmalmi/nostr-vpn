@@ -920,6 +920,7 @@ public func FfiConverterTypePrivilegedCommandRunner_lower(_ value: PrivilegedCom
 
 
 public struct NativeAppState {
+    public var fileTransfers: [NativeFileTransferState]
     public var rev: UInt64
     public var platform: String
     public var mobile: Bool
@@ -973,6 +974,7 @@ public struct NativeAppState {
     public var exitDnsCustomDohBootstrapIps: String
     public var exitDnsThroughExitServers: String
     public var advertiseExitNode: Bool
+    public var acceptRoutes: Bool
     public var advertisedRoutes: [String]
     public var effectiveAdvertisedRoutes: [String]
     public var wireguardExitEnabled: Bool
@@ -1024,13 +1026,14 @@ public struct NativeAppState {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(rev: UInt64, platform: String, mobile: Bool, vpnControlSupported: Bool, cliInstallSupported: Bool, startupSettingsSupported: Bool, trayBehaviorSupported: Bool, runtimeStatusDetail: String, appVersion: String, configPath: String, error: String, cliInstalled: Bool, serviceSupported: Bool, serviceEnablementSupported: Bool, serviceInstalled: Bool, serviceDisabled: Bool, serviceRunning: Bool, serviceStatusDetail: String, daemonRunning: Bool, vpnEnabled: Bool, vpnActive: Bool, vpnStatus: String, daemonBinaryVersion: String, serviceBinaryVersion: String, expectedServiceBinaryVersion: String, ownNpub: String, ownPubkeyHex: String, nodeId: String, nodeName: String, selfMagicDnsName: String, endpoint: String, tunnelIp: String, listenPort: UInt32, relays: [NativeRelayState], nostrPubsubMode: String, nostrPubsubFanout: UInt32, nostrPubsubMaxHops: UInt8, nostrPubsubMaxEventBytes: UInt32, networkId: String, joinRequestQrCodeOrLink: String, internetSource: String, exitNode: String, exitNodeLeakProtection: Bool, exitNodeActive: Bool, exitNodeBlocked: Bool, exitNodeNeedsAttention: Bool, exitNodeStatusText: String, exitDnsMode: String, exitDnsDohProvider: String, exitDnsCustomDohUrl: String, exitDnsCustomDohBootstrapIps: String, exitDnsThroughExitServers: String, advertiseExitNode: Bool, advertisedRoutes: [String], effectiveAdvertisedRoutes: [String], wireguardExitEnabled: Bool, wireguardExitConfigured: Bool, wireguardExitInterface: String, wireguardExitAddress: String, wireguardExitPrivateKey: String, wireguardExitPeerPublicKey: String, wireguardExitPeerPresharedKey: String, wireguardExitEndpoint: String, wireguardExitAllowedIps: String, wireguardExitDns: String, wireguardExitMtu: UInt16, wireguardExitPersistentKeepaliveSecs: UInt16, wireguardExitConfig: String, walletFiatEnabled: Bool, walletFiatCurrency: String, paidExitSeller: NativePaidExitSellerState, paidRouteMarket: NativePaidRouteMarketState, fipsHostTunnelEnabled: Bool, connectToNonRosterFipsPeers: Bool, fipsNostrDiscoveryEnabled: Bool, fipsWebrtcEnabled: Bool, fipsBootstrapEnabled: Bool,
+    public init(fileTransfers: [NativeFileTransferState], rev: UInt64, platform: String, mobile: Bool, vpnControlSupported: Bool, cliInstallSupported: Bool, startupSettingsSupported: Bool, trayBehaviorSupported: Bool, runtimeStatusDetail: String, appVersion: String, configPath: String, error: String, cliInstalled: Bool, serviceSupported: Bool, serviceEnablementSupported: Bool, serviceInstalled: Bool, serviceDisabled: Bool, serviceRunning: Bool, serviceStatusDetail: String, daemonRunning: Bool, vpnEnabled: Bool, vpnActive: Bool, vpnStatus: String, daemonBinaryVersion: String, serviceBinaryVersion: String, expectedServiceBinaryVersion: String, ownNpub: String, ownPubkeyHex: String, nodeId: String, nodeName: String, selfMagicDnsName: String, endpoint: String, tunnelIp: String, listenPort: UInt32, relays: [NativeRelayState], nostrPubsubMode: String, nostrPubsubFanout: UInt32, nostrPubsubMaxHops: UInt8, nostrPubsubMaxEventBytes: UInt32, networkId: String, joinRequestQrCodeOrLink: String, internetSource: String, exitNode: String, exitNodeLeakProtection: Bool, exitNodeActive: Bool, exitNodeBlocked: Bool, exitNodeNeedsAttention: Bool, exitNodeStatusText: String, exitDnsMode: String, exitDnsDohProvider: String, exitDnsCustomDohUrl: String, exitDnsCustomDohBootstrapIps: String, exitDnsThroughExitServers: String, advertiseExitNode: Bool, acceptRoutes: Bool, advertisedRoutes: [String], effectiveAdvertisedRoutes: [String], wireguardExitEnabled: Bool, wireguardExitConfigured: Bool, wireguardExitInterface: String, wireguardExitAddress: String, wireguardExitPrivateKey: String, wireguardExitPeerPublicKey: String, wireguardExitPeerPresharedKey: String, wireguardExitEndpoint: String, wireguardExitAllowedIps: String, wireguardExitDns: String, wireguardExitMtu: UInt16, wireguardExitPersistentKeepaliveSecs: UInt16, wireguardExitConfig: String, walletFiatEnabled: Bool, walletFiatCurrency: String, paidExitSeller: NativePaidExitSellerState, paidRouteMarket: NativePaidRouteMarketState, fipsHostTunnelEnabled: Bool, connectToNonRosterFipsPeers: Bool, fipsNostrDiscoveryEnabled: Bool, fipsWebrtcEnabled: Bool, fipsBootstrapEnabled: Bool,
         /**
          * Editable bootstrap/transit peers (npub -> transport-tagged addresses).
          */fipsBootstrapPeers: [String: [String]],
         /**
          * Identity-neutral bootstrap defaults, so the UI can clear operator overrides.
          */fipsBootstrapPeerDefaults: [String: [String]], fipsHostInboundTcpPorts: String, magicDnsSuffix: String, magicDnsStatus: String, autoconnect: Bool, launchOnStartup: Bool, closeToTrayOnClose: Bool, connectedPeerCount: UInt64, expectedPeerCount: UInt64, fipsConnectedPeerCount: UInt64, fipsRosterPeerCount: UInt64, nonFipsRosterPeerCount: UInt64, meshReady: Bool, health: [NativeHealthIssue], network: NativeNetworkSummary, portMapping: NativePortMappingStatus, networks: [NativeNetworkState]) {
+        self.fileTransfers = fileTransfers
         self.rev = rev
         self.platform = platform
         self.mobile = mobile
@@ -1084,6 +1087,7 @@ public struct NativeAppState {
         self.exitDnsCustomDohBootstrapIps = exitDnsCustomDohBootstrapIps
         self.exitDnsThroughExitServers = exitDnsThroughExitServers
         self.advertiseExitNode = advertiseExitNode
+        self.acceptRoutes = acceptRoutes
         self.advertisedRoutes = advertisedRoutes
         self.effectiveAdvertisedRoutes = effectiveAdvertisedRoutes
         self.wireguardExitEnabled = wireguardExitEnabled
@@ -1136,6 +1140,9 @@ extension NativeAppState: Sendable {}
 
 extension NativeAppState: Equatable, Hashable {
     public static func ==(lhs: NativeAppState, rhs: NativeAppState) -> Bool {
+        if lhs.fileTransfers != rhs.fileTransfers {
+            return false
+        }
         if lhs.rev != rhs.rev {
             return false
         }
@@ -1295,6 +1302,9 @@ extension NativeAppState: Equatable, Hashable {
         if lhs.advertiseExitNode != rhs.advertiseExitNode {
             return false
         }
+        if lhs.acceptRoutes != rhs.acceptRoutes {
+            return false
+        }
         if lhs.advertisedRoutes != rhs.advertisedRoutes {
             return false
         }
@@ -1425,6 +1435,7 @@ extension NativeAppState: Equatable, Hashable {
     }
 
     public func hash(into hasher: inout Hasher) {
+        hasher.combine(fileTransfers)
         hasher.combine(rev)
         hasher.combine(platform)
         hasher.combine(mobile)
@@ -1478,6 +1489,7 @@ extension NativeAppState: Equatable, Hashable {
         hasher.combine(exitDnsCustomDohBootstrapIps)
         hasher.combine(exitDnsThroughExitServers)
         hasher.combine(advertiseExitNode)
+        hasher.combine(acceptRoutes)
         hasher.combine(advertisedRoutes)
         hasher.combine(effectiveAdvertisedRoutes)
         hasher.combine(wireguardExitEnabled)
@@ -1532,6 +1544,7 @@ public struct FfiConverterTypeNativeAppState: FfiConverterRustBuffer {
     public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeAppState {
         return
             try NativeAppState(
+                fileTransfers: FfiConverterSequenceTypeNativeFileTransferState.read(from: &buf),
                 rev: FfiConverterUInt64.read(from: &buf),
                 platform: FfiConverterString.read(from: &buf),
                 mobile: FfiConverterBool.read(from: &buf),
@@ -1585,6 +1598,7 @@ public struct FfiConverterTypeNativeAppState: FfiConverterRustBuffer {
                 exitDnsCustomDohBootstrapIps: FfiConverterString.read(from: &buf),
                 exitDnsThroughExitServers: FfiConverterString.read(from: &buf),
                 advertiseExitNode: FfiConverterBool.read(from: &buf),
+                acceptRoutes: FfiConverterBool.read(from: &buf),
                 advertisedRoutes: FfiConverterSequenceString.read(from: &buf),
                 effectiveAdvertisedRoutes: FfiConverterSequenceString.read(from: &buf),
                 wireguardExitEnabled: FfiConverterBool.read(from: &buf),
@@ -1631,6 +1645,7 @@ public struct FfiConverterTypeNativeAppState: FfiConverterRustBuffer {
     }
 
     public static func write(_ value: NativeAppState, into buf: inout [UInt8]) {
+        FfiConverterSequenceTypeNativeFileTransferState.write(value.fileTransfers, into: &buf)
         FfiConverterUInt64.write(value.rev, into: &buf)
         FfiConverterString.write(value.platform, into: &buf)
         FfiConverterBool.write(value.mobile, into: &buf)
@@ -1684,6 +1699,7 @@ public struct FfiConverterTypeNativeAppState: FfiConverterRustBuffer {
         FfiConverterString.write(value.exitDnsCustomDohBootstrapIps, into: &buf)
         FfiConverterString.write(value.exitDnsThroughExitServers, into: &buf)
         FfiConverterBool.write(value.advertiseExitNode, into: &buf)
+        FfiConverterBool.write(value.acceptRoutes, into: &buf)
         FfiConverterSequenceString.write(value.advertisedRoutes, into: &buf)
         FfiConverterSequenceString.write(value.effectiveAdvertisedRoutes, into: &buf)
         FfiConverterBool.write(value.wireguardExitEnabled, into: &buf)
@@ -1742,6 +1758,132 @@ public func FfiConverterTypeNativeAppState_lift(_ buf: RustBuffer) throws -> Nat
 #endif
 public func FfiConverterTypeNativeAppState_lower(_ value: NativeAppState) -> RustBuffer {
     return FfiConverterTypeNativeAppState.lower(value)
+}
+
+
+public struct NativeFileTransferState {
+    public var id: String
+    public var peerNpub: String
+    public var peerName: String
+    public var isSender: Bool
+    public var files: [NativeTransferFileState]
+    public var status: String
+    public var transferredBytes: UInt64
+    public var totalBytes: UInt64
+    public var error: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, peerNpub: String, peerName: String, isSender: Bool, files: [NativeTransferFileState], status: String, transferredBytes: UInt64, totalBytes: UInt64, error: String?) {
+        self.id = id
+        self.peerNpub = peerNpub
+        self.peerName = peerName
+        self.isSender = isSender
+        self.files = files
+        self.status = status
+        self.transferredBytes = transferredBytes
+        self.totalBytes = totalBytes
+        self.error = error
+    }
+}
+
+#if compiler(>=6)
+extension NativeFileTransferState: Sendable {}
+#endif
+
+
+extension NativeFileTransferState: Equatable, Hashable {
+    public static func ==(lhs: NativeFileTransferState, rhs: NativeFileTransferState) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.peerNpub != rhs.peerNpub {
+            return false
+        }
+        if lhs.peerName != rhs.peerName {
+            return false
+        }
+        if lhs.isSender != rhs.isSender {
+            return false
+        }
+        if lhs.files != rhs.files {
+            return false
+        }
+        if lhs.status != rhs.status {
+            return false
+        }
+        if lhs.transferredBytes != rhs.transferredBytes {
+            return false
+        }
+        if lhs.totalBytes != rhs.totalBytes {
+            return false
+        }
+        if lhs.error != rhs.error {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(peerNpub)
+        hasher.combine(peerName)
+        hasher.combine(isSender)
+        hasher.combine(files)
+        hasher.combine(status)
+        hasher.combine(transferredBytes)
+        hasher.combine(totalBytes)
+        hasher.combine(error)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeFileTransferState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeFileTransferState {
+        return
+            try NativeFileTransferState(
+                id: FfiConverterString.read(from: &buf),
+                peerNpub: FfiConverterString.read(from: &buf),
+                peerName: FfiConverterString.read(from: &buf),
+                isSender: FfiConverterBool.read(from: &buf),
+                files: FfiConverterSequenceTypeNativeTransferFileState.read(from: &buf),
+                status: FfiConverterString.read(from: &buf),
+                transferredBytes: FfiConverterUInt64.read(from: &buf),
+                totalBytes: FfiConverterUInt64.read(from: &buf),
+                error: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NativeFileTransferState, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.peerNpub, into: &buf)
+        FfiConverterString.write(value.peerName, into: &buf)
+        FfiConverterBool.write(value.isSender, into: &buf)
+        FfiConverterSequenceTypeNativeTransferFileState.write(value.files, into: &buf)
+        FfiConverterString.write(value.status, into: &buf)
+        FfiConverterUInt64.write(value.transferredBytes, into: &buf)
+        FfiConverterUInt64.write(value.totalBytes, into: &buf)
+        FfiConverterOptionString.write(value.error, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeFileTransferState_lift(_ buf: RustBuffer) throws -> NativeFileTransferState {
+    return try FfiConverterTypeNativeFileTransferState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeFileTransferState_lower(_ value: NativeFileTransferState) -> RustBuffer {
+    return FfiConverterTypeNativeFileTransferState.lower(value)
 }
 
 
@@ -1933,10 +2075,19 @@ public struct NativeNetworkState {
     public var expectedCount: UInt64
     public var admins: [String]
     public var participants: [NativeParticipantState]
+    public var dnsNodeNpubs: [String]
+    public var dnsOverride: Bool
+    public var localIsDnsNode: Bool
+    public var dnsStatusText: String
+    public var dnsBlocked: Bool
+    public var splitDnsRules: [NativeSplitDnsRuleState]
+    public var policyEnabled: Bool
+    public var policySummaryText: String
+    public var policyToml: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, enabled: Bool, networkId: String, localIsAdmin: Bool, joinRequestsEnabled: Bool, joinRequestAdminNpub: String, adminNpubs: [String], outboundJoinRequest: NativeOutboundJoinRequestState?, joinRequestQrCodeOrLink: String, inboundJoinRequests: [NativeInboundJoinRequestState], onlineCount: UInt64, expectedCount: UInt64, admins: [String], participants: [NativeParticipantState]) {
+    public init(id: String, name: String, enabled: Bool, networkId: String, localIsAdmin: Bool, joinRequestsEnabled: Bool, joinRequestAdminNpub: String, adminNpubs: [String], outboundJoinRequest: NativeOutboundJoinRequestState?, joinRequestQrCodeOrLink: String, inboundJoinRequests: [NativeInboundJoinRequestState], onlineCount: UInt64, expectedCount: UInt64, admins: [String], participants: [NativeParticipantState], dnsNodeNpubs: [String], dnsOverride: Bool, localIsDnsNode: Bool, dnsStatusText: String, dnsBlocked: Bool, splitDnsRules: [NativeSplitDnsRuleState], policyEnabled: Bool, policySummaryText: String, policyToml: String) {
         self.id = id
         self.name = name
         self.enabled = enabled
@@ -1952,6 +2103,15 @@ public struct NativeNetworkState {
         self.expectedCount = expectedCount
         self.admins = admins
         self.participants = participants
+        self.dnsNodeNpubs = dnsNodeNpubs
+        self.dnsOverride = dnsOverride
+        self.localIsDnsNode = localIsDnsNode
+        self.dnsStatusText = dnsStatusText
+        self.dnsBlocked = dnsBlocked
+        self.splitDnsRules = splitDnsRules
+        self.policyEnabled = policyEnabled
+        self.policySummaryText = policySummaryText
+        self.policyToml = policyToml
     }
 }
 
@@ -2007,6 +2167,33 @@ extension NativeNetworkState: Equatable, Hashable {
         if lhs.participants != rhs.participants {
             return false
         }
+        if lhs.dnsNodeNpubs != rhs.dnsNodeNpubs {
+            return false
+        }
+        if lhs.dnsOverride != rhs.dnsOverride {
+            return false
+        }
+        if lhs.localIsDnsNode != rhs.localIsDnsNode {
+            return false
+        }
+        if lhs.dnsStatusText != rhs.dnsStatusText {
+            return false
+        }
+        if lhs.dnsBlocked != rhs.dnsBlocked {
+            return false
+        }
+        if lhs.splitDnsRules != rhs.splitDnsRules {
+            return false
+        }
+        if lhs.policyEnabled != rhs.policyEnabled {
+            return false
+        }
+        if lhs.policySummaryText != rhs.policySummaryText {
+            return false
+        }
+        if lhs.policyToml != rhs.policyToml {
+            return false
+        }
         return true
     }
 
@@ -2026,6 +2213,15 @@ extension NativeNetworkState: Equatable, Hashable {
         hasher.combine(expectedCount)
         hasher.combine(admins)
         hasher.combine(participants)
+        hasher.combine(dnsNodeNpubs)
+        hasher.combine(dnsOverride)
+        hasher.combine(localIsDnsNode)
+        hasher.combine(dnsStatusText)
+        hasher.combine(dnsBlocked)
+        hasher.combine(splitDnsRules)
+        hasher.combine(policyEnabled)
+        hasher.combine(policySummaryText)
+        hasher.combine(policyToml)
     }
 }
 
@@ -2052,7 +2248,16 @@ public struct FfiConverterTypeNativeNetworkState: FfiConverterRustBuffer {
                 onlineCount: FfiConverterUInt64.read(from: &buf),
                 expectedCount: FfiConverterUInt64.read(from: &buf),
                 admins: FfiConverterSequenceString.read(from: &buf),
-                participants: FfiConverterSequenceTypeNativeParticipantState.read(from: &buf)
+                participants: FfiConverterSequenceTypeNativeParticipantState.read(from: &buf),
+                dnsNodeNpubs: FfiConverterSequenceString.read(from: &buf),
+                dnsOverride: FfiConverterBool.read(from: &buf),
+                localIsDnsNode: FfiConverterBool.read(from: &buf),
+                dnsStatusText: FfiConverterString.read(from: &buf),
+                dnsBlocked: FfiConverterBool.read(from: &buf),
+                splitDnsRules: FfiConverterSequenceTypeNativeSplitDnsRuleState.read(from: &buf),
+                policyEnabled: FfiConverterBool.read(from: &buf),
+                policySummaryText: FfiConverterString.read(from: &buf),
+                policyToml: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2072,6 +2277,15 @@ public struct FfiConverterTypeNativeNetworkState: FfiConverterRustBuffer {
         FfiConverterUInt64.write(value.expectedCount, into: &buf)
         FfiConverterSequenceString.write(value.admins, into: &buf)
         FfiConverterSequenceTypeNativeParticipantState.write(value.participants, into: &buf)
+        FfiConverterSequenceString.write(value.dnsNodeNpubs, into: &buf)
+        FfiConverterBool.write(value.dnsOverride, into: &buf)
+        FfiConverterBool.write(value.localIsDnsNode, into: &buf)
+        FfiConverterString.write(value.dnsStatusText, into: &buf)
+        FfiConverterBool.write(value.dnsBlocked, into: &buf)
+        FfiConverterSequenceTypeNativeSplitDnsRuleState.write(value.splitDnsRules, into: &buf)
+        FfiConverterBool.write(value.policyEnabled, into: &buf)
+        FfiConverterString.write(value.policySummaryText, into: &buf)
+        FfiConverterString.write(value.policyToml, into: &buf)
     }
 }
 
@@ -4718,12 +4932,16 @@ public struct NativeParticipantState {
     public var magicDnsAlias: String
     public var magicDnsName: String
     public var tunnelIp: String
+    public var customTunnelIp: String
     public var isAdmin: Bool
+    public var servesNetworkDns: Bool
+    public var servesNetworkDnsBackup: Bool
     public var rosterAccepted: Bool
     public var reachable: Bool
     public var txBytes: UInt64
     public var rxBytes: UInt64
     public var advertisedRoutes: [String]
+    public var approvedRoutes: [String]
     public var offersExitNode: Bool
     public var fipsEndpointNpub: String
     public var fipsEndpointHints: [String]
@@ -4749,19 +4967,23 @@ public struct NativeParticipantState {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(npub: String, pubkeyHex: String, alias: String, magicDnsAlias: String, magicDnsName: String, tunnelIp: String, isAdmin: Bool, rosterAccepted: Bool, reachable: Bool, txBytes: UInt64, rxBytes: UInt64, advertisedRoutes: [String], offersExitNode: Bool, fipsEndpointNpub: String, fipsEndpointHints: [String], fipsTransportAddr: String, fipsTransportType: String, fipsSrttMs: UInt64, fipsSrttAgeMs: UInt64, fipsPacketsSent: UInt64, fipsPacketsRecv: UInt64, fipsBytesSent: UInt64, fipsBytesRecv: UInt64, fipsDirectProbePending: Bool, fipsDirectProbeAfterMs: UInt64, fipsDirectProbeRetryCount: UInt32, fipsDirectProbeAutoReconnect: Bool, fipsDirectProbeExpiresAtMs: UInt64, state: String, meshState: String, statusText: String, lastFipsControlSeenText: String, lastFipsDataSeenText: String, lastSeenText: String) {
+    public init(npub: String, pubkeyHex: String, alias: String, magicDnsAlias: String, magicDnsName: String, tunnelIp: String, customTunnelIp: String, isAdmin: Bool, servesNetworkDns: Bool, servesNetworkDnsBackup: Bool, rosterAccepted: Bool, reachable: Bool, txBytes: UInt64, rxBytes: UInt64, advertisedRoutes: [String], approvedRoutes: [String], offersExitNode: Bool, fipsEndpointNpub: String, fipsEndpointHints: [String], fipsTransportAddr: String, fipsTransportType: String, fipsSrttMs: UInt64, fipsSrttAgeMs: UInt64, fipsPacketsSent: UInt64, fipsPacketsRecv: UInt64, fipsBytesSent: UInt64, fipsBytesRecv: UInt64, fipsDirectProbePending: Bool, fipsDirectProbeAfterMs: UInt64, fipsDirectProbeRetryCount: UInt32, fipsDirectProbeAutoReconnect: Bool, fipsDirectProbeExpiresAtMs: UInt64, state: String, meshState: String, statusText: String, lastFipsControlSeenText: String, lastFipsDataSeenText: String, lastSeenText: String) {
         self.npub = npub
         self.pubkeyHex = pubkeyHex
         self.alias = alias
         self.magicDnsAlias = magicDnsAlias
         self.magicDnsName = magicDnsName
         self.tunnelIp = tunnelIp
+        self.customTunnelIp = customTunnelIp
         self.isAdmin = isAdmin
+        self.servesNetworkDns = servesNetworkDns
+        self.servesNetworkDnsBackup = servesNetworkDnsBackup
         self.rosterAccepted = rosterAccepted
         self.reachable = reachable
         self.txBytes = txBytes
         self.rxBytes = rxBytes
         self.advertisedRoutes = advertisedRoutes
+        self.approvedRoutes = approvedRoutes
         self.offersExitNode = offersExitNode
         self.fipsEndpointNpub = fipsEndpointNpub
         self.fipsEndpointHints = fipsEndpointHints
@@ -4812,7 +5034,16 @@ extension NativeParticipantState: Equatable, Hashable {
         if lhs.tunnelIp != rhs.tunnelIp {
             return false
         }
+        if lhs.customTunnelIp != rhs.customTunnelIp {
+            return false
+        }
         if lhs.isAdmin != rhs.isAdmin {
+            return false
+        }
+        if lhs.servesNetworkDns != rhs.servesNetworkDns {
+            return false
+        }
+        if lhs.servesNetworkDnsBackup != rhs.servesNetworkDnsBackup {
             return false
         }
         if lhs.rosterAccepted != rhs.rosterAccepted {
@@ -4828,6 +5059,9 @@ extension NativeParticipantState: Equatable, Hashable {
             return false
         }
         if lhs.advertisedRoutes != rhs.advertisedRoutes {
+            return false
+        }
+        if lhs.approvedRoutes != rhs.approvedRoutes {
             return false
         }
         if lhs.offersExitNode != rhs.offersExitNode {
@@ -4906,12 +5140,16 @@ extension NativeParticipantState: Equatable, Hashable {
         hasher.combine(magicDnsAlias)
         hasher.combine(magicDnsName)
         hasher.combine(tunnelIp)
+        hasher.combine(customTunnelIp)
         hasher.combine(isAdmin)
+        hasher.combine(servesNetworkDns)
+        hasher.combine(servesNetworkDnsBackup)
         hasher.combine(rosterAccepted)
         hasher.combine(reachable)
         hasher.combine(txBytes)
         hasher.combine(rxBytes)
         hasher.combine(advertisedRoutes)
+        hasher.combine(approvedRoutes)
         hasher.combine(offersExitNode)
         hasher.combine(fipsEndpointNpub)
         hasher.combine(fipsEndpointHints)
@@ -4952,12 +5190,16 @@ public struct FfiConverterTypeNativeParticipantState: FfiConverterRustBuffer {
                 magicDnsAlias: FfiConverterString.read(from: &buf),
                 magicDnsName: FfiConverterString.read(from: &buf),
                 tunnelIp: FfiConverterString.read(from: &buf),
+                customTunnelIp: FfiConverterString.read(from: &buf),
                 isAdmin: FfiConverterBool.read(from: &buf),
+                servesNetworkDns: FfiConverterBool.read(from: &buf),
+                servesNetworkDnsBackup: FfiConverterBool.read(from: &buf),
                 rosterAccepted: FfiConverterBool.read(from: &buf),
                 reachable: FfiConverterBool.read(from: &buf),
                 txBytes: FfiConverterUInt64.read(from: &buf),
                 rxBytes: FfiConverterUInt64.read(from: &buf),
                 advertisedRoutes: FfiConverterSequenceString.read(from: &buf),
+                approvedRoutes: FfiConverterSequenceString.read(from: &buf),
                 offersExitNode: FfiConverterBool.read(from: &buf),
                 fipsEndpointNpub: FfiConverterString.read(from: &buf),
                 fipsEndpointHints: FfiConverterSequenceString.read(from: &buf),
@@ -4990,12 +5232,16 @@ public struct FfiConverterTypeNativeParticipantState: FfiConverterRustBuffer {
         FfiConverterString.write(value.magicDnsAlias, into: &buf)
         FfiConverterString.write(value.magicDnsName, into: &buf)
         FfiConverterString.write(value.tunnelIp, into: &buf)
+        FfiConverterString.write(value.customTunnelIp, into: &buf)
         FfiConverterBool.write(value.isAdmin, into: &buf)
+        FfiConverterBool.write(value.servesNetworkDns, into: &buf)
+        FfiConverterBool.write(value.servesNetworkDnsBackup, into: &buf)
         FfiConverterBool.write(value.rosterAccepted, into: &buf)
         FfiConverterBool.write(value.reachable, into: &buf)
         FfiConverterUInt64.write(value.txBytes, into: &buf)
         FfiConverterUInt64.write(value.rxBytes, into: &buf)
         FfiConverterSequenceString.write(value.advertisedRoutes, into: &buf)
+        FfiConverterSequenceString.write(value.approvedRoutes, into: &buf)
         FfiConverterBool.write(value.offersExitNode, into: &buf)
         FfiConverterString.write(value.fipsEndpointNpub, into: &buf)
         FfiConverterSequenceString.write(value.fipsEndpointHints, into: &buf)
@@ -5405,6 +5651,162 @@ public func FfiConverterTypeNativeRuntimeCapabilities_lower(_ value: NativeRunti
 }
 
 
+public struct NativeSplitDnsRuleState {
+    public var domain: String
+    public var targets: [String]
+    public var displayTargets: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(domain: String, targets: [String], displayTargets: String) {
+        self.domain = domain
+        self.targets = targets
+        self.displayTargets = displayTargets
+    }
+}
+
+#if compiler(>=6)
+extension NativeSplitDnsRuleState: Sendable {}
+#endif
+
+
+extension NativeSplitDnsRuleState: Equatable, Hashable {
+    public static func ==(lhs: NativeSplitDnsRuleState, rhs: NativeSplitDnsRuleState) -> Bool {
+        if lhs.domain != rhs.domain {
+            return false
+        }
+        if lhs.targets != rhs.targets {
+            return false
+        }
+        if lhs.displayTargets != rhs.displayTargets {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(domain)
+        hasher.combine(targets)
+        hasher.combine(displayTargets)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeSplitDnsRuleState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeSplitDnsRuleState {
+        return
+            try NativeSplitDnsRuleState(
+                domain: FfiConverterString.read(from: &buf),
+                targets: FfiConverterSequenceString.read(from: &buf),
+                displayTargets: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NativeSplitDnsRuleState, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.domain, into: &buf)
+        FfiConverterSequenceString.write(value.targets, into: &buf)
+        FfiConverterString.write(value.displayTargets, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeSplitDnsRuleState_lift(_ buf: RustBuffer) throws -> NativeSplitDnsRuleState {
+    return try FfiConverterTypeNativeSplitDnsRuleState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeSplitDnsRuleState_lower(_ value: NativeSplitDnsRuleState) -> RustBuffer {
+    return FfiConverterTypeNativeSplitDnsRuleState.lower(value)
+}
+
+
+public struct NativeTransferFileState {
+    public var name: String
+    public var sizeBytes: UInt64
+    public var localPath: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(name: String, sizeBytes: UInt64, localPath: String?) {
+        self.name = name
+        self.sizeBytes = sizeBytes
+        self.localPath = localPath
+    }
+}
+
+#if compiler(>=6)
+extension NativeTransferFileState: Sendable {}
+#endif
+
+
+extension NativeTransferFileState: Equatable, Hashable {
+    public static func ==(lhs: NativeTransferFileState, rhs: NativeTransferFileState) -> Bool {
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.sizeBytes != rhs.sizeBytes {
+            return false
+        }
+        if lhs.localPath != rhs.localPath {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(name)
+        hasher.combine(sizeBytes)
+        hasher.combine(localPath)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeNativeTransferFileState: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> NativeTransferFileState {
+        return
+            try NativeTransferFileState(
+                name: FfiConverterString.read(from: &buf),
+                sizeBytes: FfiConverterUInt64.read(from: &buf),
+                localPath: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: NativeTransferFileState, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterUInt64.write(value.sizeBytes, into: &buf)
+        FfiConverterOptionString.write(value.localPath, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeTransferFileState_lift(_ buf: RustBuffer) throws -> NativeTransferFileState {
+    return try FfiConverterTypeNativeTransferFileState.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeNativeTransferFileState_lower(_ value: NativeTransferFileState) -> RustBuffer {
+    return FfiConverterTypeNativeTransferFileState.lower(value)
+}
+
+
 /**
  * Output of running a privileged command from foreign code.
  *
@@ -5518,6 +5920,7 @@ public struct SettingsPatch {
     public var exitDnsCustomDohBootstrapIps: String?
     public var exitDnsThroughExitServers: String?
     public var advertiseExitNode: Bool?
+    public var acceptRoutes: Bool?
     public var advertisedRoutes: String?
     public var wireguardExitEnabled: Bool?
     public var wireguardExitInterface: String?
@@ -5563,7 +5966,7 @@ public struct SettingsPatch {
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(nodeName: String?, endpoint: String?, tunnelIp: String?, listenPort: UInt16?, relays: [String]?, disabledRelays: [String]?, nostrPubsubMode: String?, nostrPubsubFanout: UInt32?, nostrPubsubMaxHops: UInt8?, nostrPubsubMaxEventBytes: UInt32?, internetSource: String?, exitNode: String?, exitNodeLeakProtection: Bool?, exitDnsMode: String?, exitDnsDohProvider: String?, exitDnsCustomDohUrl: String?, exitDnsCustomDohBootstrapIps: String?, exitDnsThroughExitServers: String?, advertiseExitNode: Bool?, advertisedRoutes: String?, wireguardExitEnabled: Bool?, wireguardExitInterface: String?, wireguardExitAddress: String?, wireguardExitPrivateKey: String?, wireguardExitPeerPublicKey: String?, wireguardExitPeerPresharedKey: String?, wireguardExitEndpoint: String?, wireguardExitAllowedIps: String?, wireguardExitDns: String?, wireguardExitMtu: UInt16?, wireguardExitPersistentKeepaliveSecs: UInt16?, wireguardExitConfig: String?, walletFiatEnabled: Bool?, walletFiatCurrency: String?, paidExitEnabled: Bool?, paidExitUpstream: String?, paidExitPriceMsatPerGb: UInt64?, paidExitAcceptedMints: String?, paidExitMaxChannelCapacitySat: UInt64?, paidExitChannelExpirySecs: UInt64?, paidExitFreeProbeUnits: UInt64?, paidExitGraceUnits: UInt64?, paidExitCountryCode: String?, paidExitNetworkClass: String?, paidExitAsn: String?, paidExitIpv4: Bool?, paidExitIpv6: Bool?, paidExitRatingFile: String?, paidExitRatingRelays: [String]?, paidExitTrustedRatingAuthors: [String]?, paidExitRatingScope: String?, fipsHostTunnelEnabled: Bool?, connectToNonRosterFipsPeers: Bool?, fipsNostrDiscoveryEnabled: Bool?, fipsWebrtcEnabled: Bool?, fipsBootstrapEnabled: Bool?, fipsBootstrapPeers: [String: [String]]?, fipsHostInboundTcpPorts: String?, autoconnect: Bool?, launchOnStartup: Bool?, closeToTrayOnClose: Bool?) {
+    public init(nodeName: String?, endpoint: String?, tunnelIp: String?, listenPort: UInt16?, relays: [String]?, disabledRelays: [String]?, nostrPubsubMode: String?, nostrPubsubFanout: UInt32?, nostrPubsubMaxHops: UInt8?, nostrPubsubMaxEventBytes: UInt32?, internetSource: String?, exitNode: String?, exitNodeLeakProtection: Bool?, exitDnsMode: String?, exitDnsDohProvider: String?, exitDnsCustomDohUrl: String?, exitDnsCustomDohBootstrapIps: String?, exitDnsThroughExitServers: String?, advertiseExitNode: Bool?, acceptRoutes: Bool?, advertisedRoutes: String?, wireguardExitEnabled: Bool?, wireguardExitInterface: String?, wireguardExitAddress: String?, wireguardExitPrivateKey: String?, wireguardExitPeerPublicKey: String?, wireguardExitPeerPresharedKey: String?, wireguardExitEndpoint: String?, wireguardExitAllowedIps: String?, wireguardExitDns: String?, wireguardExitMtu: UInt16?, wireguardExitPersistentKeepaliveSecs: UInt16?, wireguardExitConfig: String?, walletFiatEnabled: Bool?, walletFiatCurrency: String?, paidExitEnabled: Bool?, paidExitUpstream: String?, paidExitPriceMsatPerGb: UInt64?, paidExitAcceptedMints: String?, paidExitMaxChannelCapacitySat: UInt64?, paidExitChannelExpirySecs: UInt64?, paidExitFreeProbeUnits: UInt64?, paidExitGraceUnits: UInt64?, paidExitCountryCode: String?, paidExitNetworkClass: String?, paidExitAsn: String?, paidExitIpv4: Bool?, paidExitIpv6: Bool?, paidExitRatingFile: String?, paidExitRatingRelays: [String]?, paidExitTrustedRatingAuthors: [String]?, paidExitRatingScope: String?, fipsHostTunnelEnabled: Bool?, connectToNonRosterFipsPeers: Bool?, fipsNostrDiscoveryEnabled: Bool?, fipsWebrtcEnabled: Bool?, fipsBootstrapEnabled: Bool?, fipsBootstrapPeers: [String: [String]]?, fipsHostInboundTcpPorts: String?, autoconnect: Bool?, launchOnStartup: Bool?, closeToTrayOnClose: Bool?) {
         self.nodeName = nodeName
         self.endpoint = endpoint
         self.tunnelIp = tunnelIp
@@ -5583,6 +5986,7 @@ public struct SettingsPatch {
         self.exitDnsCustomDohBootstrapIps = exitDnsCustomDohBootstrapIps
         self.exitDnsThroughExitServers = exitDnsThroughExitServers
         self.advertiseExitNode = advertiseExitNode
+        self.acceptRoutes = acceptRoutes
         self.advertisedRoutes = advertisedRoutes
         self.wireguardExitEnabled = wireguardExitEnabled
         self.wireguardExitInterface = wireguardExitInterface
@@ -5690,6 +6094,9 @@ extension SettingsPatch: Equatable, Hashable {
             return false
         }
         if lhs.advertiseExitNode != rhs.advertiseExitNode {
+            return false
+        }
+        if lhs.acceptRoutes != rhs.acceptRoutes {
             return false
         }
         if lhs.advertisedRoutes != rhs.advertisedRoutes {
@@ -5841,6 +6248,7 @@ extension SettingsPatch: Equatable, Hashable {
         hasher.combine(exitDnsCustomDohBootstrapIps)
         hasher.combine(exitDnsThroughExitServers)
         hasher.combine(advertiseExitNode)
+        hasher.combine(acceptRoutes)
         hasher.combine(advertisedRoutes)
         hasher.combine(wireguardExitEnabled)
         hasher.combine(wireguardExitInterface)
@@ -5914,6 +6322,7 @@ public struct FfiConverterTypeSettingsPatch: FfiConverterRustBuffer {
                 exitDnsCustomDohBootstrapIps: FfiConverterOptionString.read(from: &buf),
                 exitDnsThroughExitServers: FfiConverterOptionString.read(from: &buf),
                 advertiseExitNode: FfiConverterOptionBool.read(from: &buf),
+                acceptRoutes: FfiConverterOptionBool.read(from: &buf),
                 advertisedRoutes: FfiConverterOptionString.read(from: &buf),
                 wireguardExitEnabled: FfiConverterOptionBool.read(from: &buf),
                 wireguardExitInterface: FfiConverterOptionString.read(from: &buf),
@@ -5979,6 +6388,7 @@ public struct FfiConverterTypeSettingsPatch: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.exitDnsCustomDohBootstrapIps, into: &buf)
         FfiConverterOptionString.write(value.exitDnsThroughExitServers, into: &buf)
         FfiConverterOptionBool.write(value.advertiseExitNode, into: &buf)
+        FfiConverterOptionBool.write(value.acceptRoutes, into: &buf)
         FfiConverterOptionString.write(value.advertisedRoutes, into: &buf)
         FfiConverterOptionBool.write(value.wireguardExitEnabled, into: &buf)
         FfiConverterOptionString.write(value.wireguardExitInterface, into: &buf)
@@ -6046,6 +6456,16 @@ public enum NativeAppAction {
 
     case getState
     case tick
+    case sendFiles(npub: String, paths: [String]
+    )
+    case acceptFileTransfer(id: String
+    )
+    case declineFileTransfer(id: String
+    )
+    case cancelFileTransfer(id: String
+    )
+    case resumeFileTransfer(id: String
+    )
     case connectVpn
     case disconnectVpn
     case installCli
@@ -6089,6 +6509,16 @@ public enum NativeAppAction {
     case setParticipantAlias(npub: String, alias: String
     )
     case setParticipantEndpointHints(npub: String, endpointHints: [String]
+    )
+    case setParticipantTunnelAddress(networkId: String, npub: String, address: String
+    )
+    case setNetworkDns(networkId: String, dnsNodeNpubs: [String], dnsOverride: Bool
+    )
+    case setNetworkSplitDns(networkId: String, domain: String, targets: [String]
+    )
+    case setNetworkApprovedRoute(networkId: String, npub: String, cidr: String, approved: Bool
+    )
+    case setNetworkPolicyToml(networkId: String, policyToml: String
     )
     case addPaidRouteWalletMint(url: String, label: String?
     )
@@ -6173,164 +6603,194 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
 
         case 2: return .tick
 
-        case 3: return .connectVpn
-
-        case 4: return .disconnectVpn
-
-        case 5: return .installCli
-
-        case 6: return .uninstallCli
-
-        case 7: return .installSystemService
-
-        case 8: return .uninstallSystemService
-
-        case 9: return .enableSystemService
-
-        case 10: return .disableSystemService
-
-        case 11: return .addNetwork(name: try FfiConverterString.read(from: &buf)
+        case 3: return .sendFiles(npub: try FfiConverterString.read(from: &buf), paths: try FfiConverterSequenceString.read(from: &buf)
         )
 
-        case 12: return .renameNetwork(networkId: try FfiConverterString.read(from: &buf), name: try FfiConverterString.read(from: &buf)
+        case 4: return .acceptFileTransfer(id: try FfiConverterString.read(from: &buf)
         )
 
-        case 13: return .removeNetwork(networkId: try FfiConverterString.read(from: &buf)
+        case 5: return .declineFileTransfer(id: try FfiConverterString.read(from: &buf)
         )
 
-        case 14: return .setNetworkMeshId(networkId: try FfiConverterString.read(from: &buf), meshId: try FfiConverterString.read(from: &buf)
+        case 6: return .cancelFileTransfer(id: try FfiConverterString.read(from: &buf)
         )
 
-        case 15: return .setNetworkEnabled(networkId: try FfiConverterString.read(from: &buf), enabled: try FfiConverterBool.read(from: &buf)
+        case 7: return .resumeFileTransfer(id: try FfiConverterString.read(from: &buf)
         )
 
-        case 16: return .setNetworkJoinRequestsEnabled(networkId: try FfiConverterString.read(from: &buf), enabled: try FfiConverterBool.read(from: &buf)
+        case 8: return .connectVpn
+
+        case 9: return .disconnectVpn
+
+        case 10: return .installCli
+
+        case 11: return .uninstallCli
+
+        case 12: return .installSystemService
+
+        case 13: return .uninstallSystemService
+
+        case 14: return .enableSystemService
+
+        case 15: return .disableSystemService
+
+        case 16: return .addNetwork(name: try FfiConverterString.read(from: &buf)
         )
 
-        case 17: return .addParticipant(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf), alias: try FfiConverterOptionString.read(from: &buf)
+        case 17: return .renameNetwork(networkId: try FfiConverterString.read(from: &buf), name: try FfiConverterString.read(from: &buf)
         )
 
-        case 18: return .addAdmin(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf)
+        case 18: return .removeNetwork(networkId: try FfiConverterString.read(from: &buf)
         )
 
-        case 19: return .importJoinRequest(request: try FfiConverterString.read(from: &buf)
+        case 19: return .setNetworkMeshId(networkId: try FfiConverterString.read(from: &buf), meshId: try FfiConverterString.read(from: &buf)
         )
 
-        case 20: return .manualAddNetwork(adminNpub: try FfiConverterString.read(from: &buf), meshNetworkId: try FfiConverterString.read(from: &buf)
+        case 20: return .setNetworkEnabled(networkId: try FfiConverterString.read(from: &buf), enabled: try FfiConverterBool.read(from: &buf)
         )
 
-        case 21: return .removeParticipant(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf)
+        case 21: return .setNetworkJoinRequestsEnabled(networkId: try FfiConverterString.read(from: &buf), enabled: try FfiConverterBool.read(from: &buf)
         )
 
-        case 22: return .removeAdmin(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf)
+        case 22: return .addParticipant(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf), alias: try FfiConverterOptionString.read(from: &buf)
         )
 
-        case 23: return .acceptJoinRequest(networkId: try FfiConverterString.read(from: &buf), requesterNpub: try FfiConverterString.read(from: &buf)
+        case 23: return .addAdmin(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf)
         )
 
-        case 24: return .rejectJoinRequest(networkId: try FfiConverterString.read(from: &buf), requesterNpub: try FfiConverterString.read(from: &buf)
+        case 24: return .importJoinRequest(request: try FfiConverterString.read(from: &buf)
         )
 
-        case 25: return .setParticipantAlias(npub: try FfiConverterString.read(from: &buf), alias: try FfiConverterString.read(from: &buf)
+        case 25: return .manualAddNetwork(adminNpub: try FfiConverterString.read(from: &buf), meshNetworkId: try FfiConverterString.read(from: &buf)
         )
 
-        case 26: return .setParticipantEndpointHints(npub: try FfiConverterString.read(from: &buf), endpointHints: try FfiConverterSequenceString.read(from: &buf)
+        case 26: return .removeParticipant(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf)
         )
 
-        case 27: return .addPaidRouteWalletMint(url: try FfiConverterString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
+        case 27: return .removeAdmin(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf)
         )
 
-        case 28: return .removePaidRouteWalletMint(url: try FfiConverterString.read(from: &buf)
+        case 28: return .acceptJoinRequest(networkId: try FfiConverterString.read(from: &buf), requesterNpub: try FfiConverterString.read(from: &buf)
         )
 
-        case 29: return .setPaidRouteDefaultMint(url: try FfiConverterString.read(from: &buf)
+        case 29: return .rejectJoinRequest(networkId: try FfiConverterString.read(from: &buf), requesterNpub: try FfiConverterString.read(from: &buf)
         )
 
-        case 30: return .refreshPaidRouteWallet(refresh: try FfiConverterBool.read(from: &buf)
+        case 30: return .setParticipantAlias(npub: try FfiConverterString.read(from: &buf), alias: try FfiConverterString.read(from: &buf)
         )
 
-        case 31: return .refreshPaidRouteWalletHistory
-
-        case 32: return .topUpPaidRouteWallet(mintUrl: try FfiConverterOptionString.read(from: &buf), amountSat: try FfiConverterUInt64.read(from: &buf)
+        case 31: return .setParticipantEndpointHints(npub: try FfiConverterString.read(from: &buf), endpointHints: try FfiConverterSequenceString.read(from: &buf)
         )
 
-        case 33: return .receivePaidRouteWalletToken(token: try FfiConverterString.read(from: &buf)
+        case 32: return .setParticipantTunnelAddress(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf), address: try FfiConverterString.read(from: &buf)
         )
 
-        case 34: return .previewPaidRouteWalletToken(token: try FfiConverterString.read(from: &buf)
+        case 33: return .setNetworkDns(networkId: try FfiConverterString.read(from: &buf), dnsNodeNpubs: try FfiConverterSequenceString.read(from: &buf), dnsOverride: try FfiConverterBool.read(from: &buf)
         )
 
-        case 35: return .sendPaidRouteWalletToken(mintUrl: try FfiConverterOptionString.read(from: &buf), amountSat: try FfiConverterUInt64.read(from: &buf)
+        case 34: return .setNetworkSplitDns(networkId: try FfiConverterString.read(from: &buf), domain: try FfiConverterString.read(from: &buf), targets: try FfiConverterSequenceString.read(from: &buf)
         )
 
-        case 36: return .withdrawPaidRouteWalletLightning(mintUrl: try FfiConverterOptionString.read(from: &buf), invoice: try FfiConverterString.read(from: &buf)
+        case 35: return .setNetworkApprovedRoute(networkId: try FfiConverterString.read(from: &buf), npub: try FfiConverterString.read(from: &buf), cidr: try FfiConverterString.read(from: &buf), approved: try FfiConverterBool.read(from: &buf)
         )
 
-        case 37: return .buyPaidRouteOffer(offerKey: try FfiConverterString.read(from: &buf), mintUrl: try FfiConverterOptionString.read(from: &buf), channelCapacitySat: try FfiConverterOptionUInt64.read(from: &buf)
+        case 36: return .setNetworkPolicyToml(networkId: try FfiConverterString.read(from: &buf), policyToml: try FfiConverterString.read(from: &buf)
         )
 
-        case 38: return .buyBestPaidRouteOffer(mintUrl: try FfiConverterOptionString.read(from: &buf), channelCapacitySat: try FfiConverterOptionUInt64.read(from: &buf)
+        case 37: return .addPaidRouteWalletMint(url: try FfiConverterString.read(from: &buf), label: try FfiConverterOptionString.read(from: &buf)
         )
 
-        case 39: return .setManualPaidExitProvider(provider: try FfiConverterString.read(from: &buf)
+        case 38: return .removePaidRouteWalletMint(url: try FfiConverterString.read(from: &buf)
         )
 
-        case 40: return .clearManualPaidExitProvider
-
-        case 41: return .selectPaidRouteSession(sessionId: try FfiConverterString.read(from: &buf), connect: try FfiConverterBool.read(from: &buf)
+        case 39: return .setPaidRouteDefaultMint(url: try FfiConverterString.read(from: &buf)
         )
 
-        case 42: return .reselectPaidExit
-
-        case 43: return .ratePaidExit(sellerNpub: try FfiConverterString.read(from: &buf), rating: try FfiConverterInt64.read(from: &buf)
+        case 40: return .refreshPaidRouteWallet(refresh: try FfiConverterBool.read(from: &buf)
         )
 
-        case 44: return .probePaidRouteSession(sessionId: try FfiConverterString.read(from: &buf), timeoutSecs: try FfiConverterUInt64.read(from: &buf)
+        case 41: return .refreshPaidRouteWalletHistory
+
+        case 42: return .topUpPaidRouteWallet(mintUrl: try FfiConverterOptionString.read(from: &buf), amountSat: try FfiConverterUInt64.read(from: &buf)
         )
 
-        case 45: return .recordPaidRouteProbe(sessionId: try FfiConverterString.read(from: &buf), realizedExitIp: try FfiConverterOptionString.read(from: &buf), observedCountryCode: try FfiConverterOptionString.read(from: &buf), observedAsn: try FfiConverterOptionUInt32.read(from: &buf), latencyMs: try FfiConverterOptionUInt32.read(from: &buf), jitterMs: try FfiConverterOptionUInt32.read(from: &buf), packetLossPpm: try FfiConverterOptionUInt32.read(from: &buf), downBps: try FfiConverterOptionUInt64.read(from: &buf), upBps: try FfiConverterOptionUInt64.read(from: &buf), uptimeSecs: try FfiConverterOptionUInt64.read(from: &buf), lastSeenUnix: try FfiConverterOptionUInt64.read(from: &buf)
+        case 43: return .receivePaidRouteWalletToken(token: try FfiConverterString.read(from: &buf)
         )
 
-        case 46: return .createPaidRoutePaymentEnvelope(sessionId: try FfiConverterString.read(from: &buf), kind: try FfiConverterString.read(from: &buf), paymentJson: try FfiConverterString.read(from: &buf), deliveredUnits: try FfiConverterOptionUInt64.read(from: &buf), paidMsat: try FfiConverterOptionUInt64.read(from: &buf)
+        case 44: return .previewPaidRouteWalletToken(token: try FfiConverterString.read(from: &buf)
         )
 
-        case 47: return .openPaidRouteChannelFromWallet(sessionId: try FfiConverterString.read(from: &buf), mintUrl: try FfiConverterOptionString.read(from: &buf), paidMsat: try FfiConverterOptionUInt64.read(from: &buf), maxAmountPerOutput: try FfiConverterOptionUInt64.read(from: &buf), keysetId: try FfiConverterOptionString.read(from: &buf)
+        case 45: return .sendPaidRouteWalletToken(mintUrl: try FfiConverterOptionString.read(from: &buf), amountSat: try FfiConverterUInt64.read(from: &buf)
         )
 
-        case 48: return .signPaidRoutePaymentEnvelopeFromWallet(sessionId: try FfiConverterString.read(from: &buf), kind: try FfiConverterString.read(from: &buf), deliveredUnits: try FfiConverterOptionUInt64.read(from: &buf), paidMsat: try FfiConverterOptionUInt64.read(from: &buf)
+        case 46: return .withdrawPaidRouteWalletLightning(mintUrl: try FfiConverterOptionString.read(from: &buf), invoice: try FfiConverterString.read(from: &buf)
         )
 
-        case 49: return .closePaidRouteChannelFromWallet(sessionId: try FfiConverterString.read(from: &buf), publish: try FfiConverterBool.read(from: &buf)
+        case 47: return .buyPaidRouteOffer(offerKey: try FfiConverterString.read(from: &buf), mintUrl: try FfiConverterOptionString.read(from: &buf), channelCapacitySat: try FfiConverterOptionUInt64.read(from: &buf)
         )
 
-        case 50: return .applyPaidRoutePaymentEnvelope(envelopeJson: try FfiConverterString.read(from: &buf)
+        case 48: return .buyBestPaidRouteOffer(mintUrl: try FfiConverterOptionString.read(from: &buf), channelCapacitySat: try FfiConverterOptionUInt64.read(from: &buf)
         )
 
-        case 51: return .sendPaidRoutePaymentEnvelope(envelopeJson: try FfiConverterString.read(from: &buf)
+        case 49: return .setManualPaidExitProvider(provider: try FfiConverterString.read(from: &buf)
         )
 
-        case 52: return .streamPaidRoutePayments(publish: try FfiConverterBool.read(from: &buf), minIncrementMsat: try FfiConverterUInt64.read(from: &buf), limit: try FfiConverterUInt64.read(from: &buf)
+        case 50: return .clearManualPaidExitProvider
+
+        case 51: return .selectPaidRouteSession(sessionId: try FfiConverterString.read(from: &buf), connect: try FfiConverterBool.read(from: &buf)
         )
 
-        case 53: return .clearPaidRouteActivity
+        case 52: return .reselectPaidExit
 
-        case 54: return .receivePaidRoutePayments(durationSecs: try FfiConverterUInt64.read(from: &buf)
+        case 53: return .ratePaidExit(sellerNpub: try FfiConverterString.read(from: &buf), rating: try FfiConverterInt64.read(from: &buf)
         )
 
-        case 55: return .collectPaidExitChannel(channelId: try FfiConverterString.read(from: &buf)
+        case 54: return .probePaidRouteSession(sessionId: try FfiConverterString.read(from: &buf), timeoutSecs: try FfiConverterUInt64.read(from: &buf)
         )
 
-        case 56: return .collectDuePaidExitChannels
-
-        case 57: return .publishPaidExitOffer
-
-        case 58: return .setPaidRouteMarketFilter(query: try FfiConverterString.read(from: &buf), countryCode: try FfiConverterString.read(from: &buf), mintUrl: try FfiConverterString.read(from: &buf), requireIpv4: try FfiConverterBool.read(from: &buf), requireIpv6: try FfiConverterBool.read(from: &buf), sort: try FfiConverterString.read(from: &buf)
+        case 55: return .recordPaidRouteProbe(sessionId: try FfiConverterString.read(from: &buf), realizedExitIp: try FfiConverterOptionString.read(from: &buf), observedCountryCode: try FfiConverterOptionString.read(from: &buf), observedAsn: try FfiConverterOptionUInt32.read(from: &buf), latencyMs: try FfiConverterOptionUInt32.read(from: &buf), jitterMs: try FfiConverterOptionUInt32.read(from: &buf), packetLossPpm: try FfiConverterOptionUInt32.read(from: &buf), downBps: try FfiConverterOptionUInt64.read(from: &buf), upBps: try FfiConverterOptionUInt64.read(from: &buf), uptimeSecs: try FfiConverterOptionUInt64.read(from: &buf), lastSeenUnix: try FfiConverterOptionUInt64.read(from: &buf)
         )
 
-        case 59: return .discoverPaidRouteOffers(durationSecs: try FfiConverterUInt64.read(from: &buf)
+        case 56: return .createPaidRoutePaymentEnvelope(sessionId: try FfiConverterString.read(from: &buf), kind: try FfiConverterString.read(from: &buf), paymentJson: try FfiConverterString.read(from: &buf), deliveredUnits: try FfiConverterOptionUInt64.read(from: &buf), paidMsat: try FfiConverterOptionUInt64.read(from: &buf)
         )
 
-        case 60: return .updateSettings(patch: try FfiConverterTypeSettingsPatch.read(from: &buf)
+        case 57: return .openPaidRouteChannelFromWallet(sessionId: try FfiConverterString.read(from: &buf), mintUrl: try FfiConverterOptionString.read(from: &buf), paidMsat: try FfiConverterOptionUInt64.read(from: &buf), maxAmountPerOutput: try FfiConverterOptionUInt64.read(from: &buf), keysetId: try FfiConverterOptionString.read(from: &buf)
+        )
+
+        case 58: return .signPaidRoutePaymentEnvelopeFromWallet(sessionId: try FfiConverterString.read(from: &buf), kind: try FfiConverterString.read(from: &buf), deliveredUnits: try FfiConverterOptionUInt64.read(from: &buf), paidMsat: try FfiConverterOptionUInt64.read(from: &buf)
+        )
+
+        case 59: return .closePaidRouteChannelFromWallet(sessionId: try FfiConverterString.read(from: &buf), publish: try FfiConverterBool.read(from: &buf)
+        )
+
+        case 60: return .applyPaidRoutePaymentEnvelope(envelopeJson: try FfiConverterString.read(from: &buf)
+        )
+
+        case 61: return .sendPaidRoutePaymentEnvelope(envelopeJson: try FfiConverterString.read(from: &buf)
+        )
+
+        case 62: return .streamPaidRoutePayments(publish: try FfiConverterBool.read(from: &buf), minIncrementMsat: try FfiConverterUInt64.read(from: &buf), limit: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        case 63: return .clearPaidRouteActivity
+
+        case 64: return .receivePaidRoutePayments(durationSecs: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        case 65: return .collectPaidExitChannel(channelId: try FfiConverterString.read(from: &buf)
+        )
+
+        case 66: return .collectDuePaidExitChannels
+
+        case 67: return .publishPaidExitOffer
+
+        case 68: return .setPaidRouteMarketFilter(query: try FfiConverterString.read(from: &buf), countryCode: try FfiConverterString.read(from: &buf), mintUrl: try FfiConverterString.read(from: &buf), requireIpv4: try FfiConverterBool.read(from: &buf), requireIpv6: try FfiConverterBool.read(from: &buf), sort: try FfiConverterString.read(from: &buf)
+        )
+
+        case 69: return .discoverPaidRouteOffers(durationSecs: try FfiConverterUInt64.read(from: &buf)
+        )
+
+        case 70: return .updateSettings(patch: try FfiConverterTypeSettingsPatch.read(from: &buf)
         )
 
         default: throw UniffiInternalError.unexpectedEnumCase
@@ -6349,231 +6809,292 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
             writeInt(&buf, Int32(2))
 
 
-        case .connectVpn:
+        case let .sendFiles(npub,paths):
             writeInt(&buf, Int32(3))
+            FfiConverterString.write(npub, into: &buf)
+            FfiConverterSequenceString.write(paths, into: &buf)
 
 
-        case .disconnectVpn:
+        case let .acceptFileTransfer(id):
             writeInt(&buf, Int32(4))
+            FfiConverterString.write(id, into: &buf)
 
 
-        case .installCli:
+        case let .declineFileTransfer(id):
             writeInt(&buf, Int32(5))
+            FfiConverterString.write(id, into: &buf)
 
 
-        case .uninstallCli:
+        case let .cancelFileTransfer(id):
             writeInt(&buf, Int32(6))
+            FfiConverterString.write(id, into: &buf)
 
 
-        case .installSystemService:
+        case let .resumeFileTransfer(id):
             writeInt(&buf, Int32(7))
+            FfiConverterString.write(id, into: &buf)
 
 
-        case .uninstallSystemService:
+        case .connectVpn:
             writeInt(&buf, Int32(8))
 
 
-        case .enableSystemService:
+        case .disconnectVpn:
             writeInt(&buf, Int32(9))
 
 
-        case .disableSystemService:
+        case .installCli:
             writeInt(&buf, Int32(10))
 
 
-        case let .addNetwork(name):
+        case .uninstallCli:
             writeInt(&buf, Int32(11))
+
+
+        case .installSystemService:
+            writeInt(&buf, Int32(12))
+
+
+        case .uninstallSystemService:
+            writeInt(&buf, Int32(13))
+
+
+        case .enableSystemService:
+            writeInt(&buf, Int32(14))
+
+
+        case .disableSystemService:
+            writeInt(&buf, Int32(15))
+
+
+        case let .addNetwork(name):
+            writeInt(&buf, Int32(16))
             FfiConverterString.write(name, into: &buf)
 
 
         case let .renameNetwork(networkId,name):
-            writeInt(&buf, Int32(12))
+            writeInt(&buf, Int32(17))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(name, into: &buf)
 
 
         case let .removeNetwork(networkId):
-            writeInt(&buf, Int32(13))
+            writeInt(&buf, Int32(18))
             FfiConverterString.write(networkId, into: &buf)
 
 
         case let .setNetworkMeshId(networkId,meshId):
-            writeInt(&buf, Int32(14))
+            writeInt(&buf, Int32(19))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(meshId, into: &buf)
 
 
         case let .setNetworkEnabled(networkId,enabled):
-            writeInt(&buf, Int32(15))
+            writeInt(&buf, Int32(20))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterBool.write(enabled, into: &buf)
 
 
         case let .setNetworkJoinRequestsEnabled(networkId,enabled):
-            writeInt(&buf, Int32(16))
+            writeInt(&buf, Int32(21))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterBool.write(enabled, into: &buf)
 
 
         case let .addParticipant(networkId,npub,alias):
-            writeInt(&buf, Int32(17))
+            writeInt(&buf, Int32(22))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(npub, into: &buf)
             FfiConverterOptionString.write(alias, into: &buf)
 
 
         case let .addAdmin(networkId,npub):
-            writeInt(&buf, Int32(18))
+            writeInt(&buf, Int32(23))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(npub, into: &buf)
 
 
         case let .importJoinRequest(request):
-            writeInt(&buf, Int32(19))
+            writeInt(&buf, Int32(24))
             FfiConverterString.write(request, into: &buf)
 
 
         case let .manualAddNetwork(adminNpub,meshNetworkId):
-            writeInt(&buf, Int32(20))
+            writeInt(&buf, Int32(25))
             FfiConverterString.write(adminNpub, into: &buf)
             FfiConverterString.write(meshNetworkId, into: &buf)
 
 
         case let .removeParticipant(networkId,npub):
-            writeInt(&buf, Int32(21))
+            writeInt(&buf, Int32(26))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(npub, into: &buf)
 
 
         case let .removeAdmin(networkId,npub):
-            writeInt(&buf, Int32(22))
+            writeInt(&buf, Int32(27))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(npub, into: &buf)
 
 
         case let .acceptJoinRequest(networkId,requesterNpub):
-            writeInt(&buf, Int32(23))
+            writeInt(&buf, Int32(28))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(requesterNpub, into: &buf)
 
 
         case let .rejectJoinRequest(networkId,requesterNpub):
-            writeInt(&buf, Int32(24))
+            writeInt(&buf, Int32(29))
             FfiConverterString.write(networkId, into: &buf)
             FfiConverterString.write(requesterNpub, into: &buf)
 
 
         case let .setParticipantAlias(npub,alias):
-            writeInt(&buf, Int32(25))
+            writeInt(&buf, Int32(30))
             FfiConverterString.write(npub, into: &buf)
             FfiConverterString.write(alias, into: &buf)
 
 
         case let .setParticipantEndpointHints(npub,endpointHints):
-            writeInt(&buf, Int32(26))
+            writeInt(&buf, Int32(31))
             FfiConverterString.write(npub, into: &buf)
             FfiConverterSequenceString.write(endpointHints, into: &buf)
 
 
+        case let .setParticipantTunnelAddress(networkId,npub,address):
+            writeInt(&buf, Int32(32))
+            FfiConverterString.write(networkId, into: &buf)
+            FfiConverterString.write(npub, into: &buf)
+            FfiConverterString.write(address, into: &buf)
+
+
+        case let .setNetworkDns(networkId,dnsNodeNpubs,dnsOverride):
+            writeInt(&buf, Int32(33))
+            FfiConverterString.write(networkId, into: &buf)
+            FfiConverterSequenceString.write(dnsNodeNpubs, into: &buf)
+            FfiConverterBool.write(dnsOverride, into: &buf)
+
+
+        case let .setNetworkSplitDns(networkId,domain,targets):
+            writeInt(&buf, Int32(34))
+            FfiConverterString.write(networkId, into: &buf)
+            FfiConverterString.write(domain, into: &buf)
+            FfiConverterSequenceString.write(targets, into: &buf)
+
+
+        case let .setNetworkApprovedRoute(networkId,npub,cidr,approved):
+            writeInt(&buf, Int32(35))
+            FfiConverterString.write(networkId, into: &buf)
+            FfiConverterString.write(npub, into: &buf)
+            FfiConverterString.write(cidr, into: &buf)
+            FfiConverterBool.write(approved, into: &buf)
+
+
+        case let .setNetworkPolicyToml(networkId,policyToml):
+            writeInt(&buf, Int32(36))
+            FfiConverterString.write(networkId, into: &buf)
+            FfiConverterString.write(policyToml, into: &buf)
+
+
         case let .addPaidRouteWalletMint(url,label):
-            writeInt(&buf, Int32(27))
+            writeInt(&buf, Int32(37))
             FfiConverterString.write(url, into: &buf)
             FfiConverterOptionString.write(label, into: &buf)
 
 
         case let .removePaidRouteWalletMint(url):
-            writeInt(&buf, Int32(28))
+            writeInt(&buf, Int32(38))
             FfiConverterString.write(url, into: &buf)
 
 
         case let .setPaidRouteDefaultMint(url):
-            writeInt(&buf, Int32(29))
+            writeInt(&buf, Int32(39))
             FfiConverterString.write(url, into: &buf)
 
 
         case let .refreshPaidRouteWallet(refresh):
-            writeInt(&buf, Int32(30))
+            writeInt(&buf, Int32(40))
             FfiConverterBool.write(refresh, into: &buf)
 
 
         case .refreshPaidRouteWalletHistory:
-            writeInt(&buf, Int32(31))
+            writeInt(&buf, Int32(41))
 
 
         case let .topUpPaidRouteWallet(mintUrl,amountSat):
-            writeInt(&buf, Int32(32))
+            writeInt(&buf, Int32(42))
             FfiConverterOptionString.write(mintUrl, into: &buf)
             FfiConverterUInt64.write(amountSat, into: &buf)
 
 
         case let .receivePaidRouteWalletToken(token):
-            writeInt(&buf, Int32(33))
+            writeInt(&buf, Int32(43))
             FfiConverterString.write(token, into: &buf)
 
 
         case let .previewPaidRouteWalletToken(token):
-            writeInt(&buf, Int32(34))
+            writeInt(&buf, Int32(44))
             FfiConverterString.write(token, into: &buf)
 
 
         case let .sendPaidRouteWalletToken(mintUrl,amountSat):
-            writeInt(&buf, Int32(35))
+            writeInt(&buf, Int32(45))
             FfiConverterOptionString.write(mintUrl, into: &buf)
             FfiConverterUInt64.write(amountSat, into: &buf)
 
 
         case let .withdrawPaidRouteWalletLightning(mintUrl,invoice):
-            writeInt(&buf, Int32(36))
+            writeInt(&buf, Int32(46))
             FfiConverterOptionString.write(mintUrl, into: &buf)
             FfiConverterString.write(invoice, into: &buf)
 
 
         case let .buyPaidRouteOffer(offerKey,mintUrl,channelCapacitySat):
-            writeInt(&buf, Int32(37))
+            writeInt(&buf, Int32(47))
             FfiConverterString.write(offerKey, into: &buf)
             FfiConverterOptionString.write(mintUrl, into: &buf)
             FfiConverterOptionUInt64.write(channelCapacitySat, into: &buf)
 
 
         case let .buyBestPaidRouteOffer(mintUrl,channelCapacitySat):
-            writeInt(&buf, Int32(38))
+            writeInt(&buf, Int32(48))
             FfiConverterOptionString.write(mintUrl, into: &buf)
             FfiConverterOptionUInt64.write(channelCapacitySat, into: &buf)
 
 
         case let .setManualPaidExitProvider(provider):
-            writeInt(&buf, Int32(39))
+            writeInt(&buf, Int32(49))
             FfiConverterString.write(provider, into: &buf)
 
 
         case .clearManualPaidExitProvider:
-            writeInt(&buf, Int32(40))
+            writeInt(&buf, Int32(50))
 
 
         case let .selectPaidRouteSession(sessionId,connect):
-            writeInt(&buf, Int32(41))
+            writeInt(&buf, Int32(51))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterBool.write(connect, into: &buf)
 
 
         case .reselectPaidExit:
-            writeInt(&buf, Int32(42))
+            writeInt(&buf, Int32(52))
 
 
         case let .ratePaidExit(sellerNpub,rating):
-            writeInt(&buf, Int32(43))
+            writeInt(&buf, Int32(53))
             FfiConverterString.write(sellerNpub, into: &buf)
             FfiConverterInt64.write(rating, into: &buf)
 
 
         case let .probePaidRouteSession(sessionId,timeoutSecs):
-            writeInt(&buf, Int32(44))
+            writeInt(&buf, Int32(54))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterUInt64.write(timeoutSecs, into: &buf)
 
 
         case let .recordPaidRouteProbe(sessionId,realizedExitIp,observedCountryCode,observedAsn,latencyMs,jitterMs,packetLossPpm,downBps,upBps,uptimeSecs,lastSeenUnix):
-            writeInt(&buf, Int32(45))
+            writeInt(&buf, Int32(55))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterOptionString.write(realizedExitIp, into: &buf)
             FfiConverterOptionString.write(observedCountryCode, into: &buf)
@@ -6588,7 +7109,7 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
 
 
         case let .createPaidRoutePaymentEnvelope(sessionId,kind,paymentJson,deliveredUnits,paidMsat):
-            writeInt(&buf, Int32(46))
+            writeInt(&buf, Int32(56))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterString.write(kind, into: &buf)
             FfiConverterString.write(paymentJson, into: &buf)
@@ -6597,7 +7118,7 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
 
 
         case let .openPaidRouteChannelFromWallet(sessionId,mintUrl,paidMsat,maxAmountPerOutput,keysetId):
-            writeInt(&buf, Int32(47))
+            writeInt(&buf, Int32(57))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterOptionString.write(mintUrl, into: &buf)
             FfiConverterOptionUInt64.write(paidMsat, into: &buf)
@@ -6606,7 +7127,7 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
 
 
         case let .signPaidRoutePaymentEnvelopeFromWallet(sessionId,kind,deliveredUnits,paidMsat):
-            writeInt(&buf, Int32(48))
+            writeInt(&buf, Int32(58))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterString.write(kind, into: &buf)
             FfiConverterOptionUInt64.write(deliveredUnits, into: &buf)
@@ -6614,52 +7135,52 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
 
 
         case let .closePaidRouteChannelFromWallet(sessionId,publish):
-            writeInt(&buf, Int32(49))
+            writeInt(&buf, Int32(59))
             FfiConverterString.write(sessionId, into: &buf)
             FfiConverterBool.write(publish, into: &buf)
 
 
         case let .applyPaidRoutePaymentEnvelope(envelopeJson):
-            writeInt(&buf, Int32(50))
+            writeInt(&buf, Int32(60))
             FfiConverterString.write(envelopeJson, into: &buf)
 
 
         case let .sendPaidRoutePaymentEnvelope(envelopeJson):
-            writeInt(&buf, Int32(51))
+            writeInt(&buf, Int32(61))
             FfiConverterString.write(envelopeJson, into: &buf)
 
 
         case let .streamPaidRoutePayments(publish,minIncrementMsat,limit):
-            writeInt(&buf, Int32(52))
+            writeInt(&buf, Int32(62))
             FfiConverterBool.write(publish, into: &buf)
             FfiConverterUInt64.write(minIncrementMsat, into: &buf)
             FfiConverterUInt64.write(limit, into: &buf)
 
 
         case .clearPaidRouteActivity:
-            writeInt(&buf, Int32(53))
+            writeInt(&buf, Int32(63))
 
 
         case let .receivePaidRoutePayments(durationSecs):
-            writeInt(&buf, Int32(54))
+            writeInt(&buf, Int32(64))
             FfiConverterUInt64.write(durationSecs, into: &buf)
 
 
         case let .collectPaidExitChannel(channelId):
-            writeInt(&buf, Int32(55))
+            writeInt(&buf, Int32(65))
             FfiConverterString.write(channelId, into: &buf)
 
 
         case .collectDuePaidExitChannels:
-            writeInt(&buf, Int32(56))
+            writeInt(&buf, Int32(66))
 
 
         case .publishPaidExitOffer:
-            writeInt(&buf, Int32(57))
+            writeInt(&buf, Int32(67))
 
 
         case let .setPaidRouteMarketFilter(query,countryCode,mintUrl,requireIpv4,requireIpv6,sort):
-            writeInt(&buf, Int32(58))
+            writeInt(&buf, Int32(68))
             FfiConverterString.write(query, into: &buf)
             FfiConverterString.write(countryCode, into: &buf)
             FfiConverterString.write(mintUrl, into: &buf)
@@ -6669,12 +7190,12 @@ public struct FfiConverterTypeNativeAppAction: FfiConverterRustBuffer {
 
 
         case let .discoverPaidRouteOffers(durationSecs):
-            writeInt(&buf, Int32(59))
+            writeInt(&buf, Int32(69))
             FfiConverterUInt64.write(durationSecs, into: &buf)
 
 
         case let .updateSettings(patch):
-            writeInt(&buf, Int32(60))
+            writeInt(&buf, Int32(70))
             FfiConverterTypeSettingsPatch.write(patch, into: &buf)
 
         }
@@ -7025,6 +7546,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeNativeFileTransferState: FfiConverterRustBuffer {
+    typealias SwiftType = [NativeFileTransferState]
+
+    public static func write(_ value: [NativeFileTransferState], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNativeFileTransferState.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NativeFileTransferState] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NativeFileTransferState]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNativeFileTransferState.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeNativeHealthIssue: FfiConverterRustBuffer {
     typealias SwiftType = [NativeHealthIssue]
 
@@ -7267,6 +7813,56 @@ fileprivate struct FfiConverterSequenceTypeNativeRelayState: FfiConverterRustBuf
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeNativeRelayState.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNativeSplitDnsRuleState: FfiConverterRustBuffer {
+    typealias SwiftType = [NativeSplitDnsRuleState]
+
+    public static func write(_ value: [NativeSplitDnsRuleState], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNativeSplitDnsRuleState.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NativeSplitDnsRuleState] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NativeSplitDnsRuleState]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNativeSplitDnsRuleState.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeNativeTransferFileState: FfiConverterRustBuffer {
+    typealias SwiftType = [NativeTransferFileState]
+
+    public static func write(_ value: [NativeTransferFileState], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeNativeTransferFileState.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [NativeTransferFileState] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [NativeTransferFileState]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeNativeTransferFileState.read(from: &buf))
         }
         return seq
     }

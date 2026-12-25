@@ -24,6 +24,11 @@ public static class NativeActions
     public static string RemoveAdmin(string networkId, string npub) => AppCoreClient.Action(new { type = "remove_admin", networkId, npub });
     public static string SetParticipantAlias(string npub, string alias) => AppCoreClient.Action(new { type = "set_participant_alias", npub, alias });
     public static string SetParticipantEndpointHints(string npub, List<string> endpointHints) => AppCoreClient.Action(new { type = "set_participant_endpoint_hints", npub, endpointHints });
+    public static string SetParticipantTunnelAddress(string networkId, string npub, string address) => AppCoreClient.Action(new { type = "set_participant_tunnel_address", networkId, npub, address });
+    public static string SetNetworkDns(string networkId, List<string> dnsNodeNpubs, bool dnsOverride) => AppCoreClient.Action(new { type = "set_network_dns", networkId, dnsNodeNpubs, dnsOverride });
+    public static string SetNetworkSplitDns(string networkId, string domain, List<string> targets) => AppCoreClient.Action(new { type = "set_network_split_dns", networkId, domain, targets });
+    public static string SetNetworkApprovedRoute(string networkId, string npub, string cidr, bool approved) => AppCoreClient.Action(new { type = "set_network_approved_route", networkId, npub, cidr, approved });
+    public static string SetNetworkPolicyToml(string networkId, string policyToml) => AppCoreClient.Action(new { type = "set_network_policy_toml", networkId, policyToml });
     public static string AddPaidRouteWalletMint(string url, string? label = null) => AppCoreClient.Action(new { type = "add_paid_route_wallet_mint", url, label });
     public static string RemovePaidRouteWalletMint(string url) => AppCoreClient.Action(new { type = "remove_paid_route_wallet_mint", url });
     public static string SetPaidRouteDefaultMint(string url) => AppCoreClient.Action(new { type = "set_paid_route_default_mint", url });
@@ -80,6 +85,7 @@ public sealed class SettingsPatch
     public string? ExitDnsCustomDohBootstrapIps { get; set; }
     public string? ExitDnsThroughExitServers { get; set; }
     public bool? AdvertiseExitNode { get; set; }
+    public bool? AcceptRoutes { get; set; }
     public string? AdvertisedRoutes { get; set; }
     public bool? WireguardExitEnabled { get; set; }
     public string? WireguardExitInterface { get; set; }

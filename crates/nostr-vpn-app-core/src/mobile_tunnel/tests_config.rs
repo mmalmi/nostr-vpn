@@ -263,6 +263,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
         let mesh = new_mobile_mesh(FipsMeshRuntime::with_local_routes(
@@ -305,6 +306,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
         let mesh = FipsMeshRuntime::with_local_routes(config.peers.clone(), vec![]);
@@ -430,6 +432,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.wireguard_exit = WireGuardExitConfig {
             enabled: true,
@@ -444,11 +447,12 @@
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
 
         assert_eq!(config.peers.len(), 1);
+        let magic_dns_cidr = format!("{}/32", nostr_vpn_core::MESH_MAGIC_DNS_SERVER);
         assert!(
             config
                 .route_targets
                 .iter()
-                .any(|route| route == MESH_TUNNEL_IPV4_CIDR)
+                .any(|route| route == &magic_dns_cidr)
         );
         assert!(
             config
@@ -461,7 +465,7 @@
             .route_targets
             .iter()
             .filter(|route| route.as_str() != "0.0.0.0/0")
-            .filter(|route| route.as_str() != MESH_TUNNEL_IPV4_CIDR)
+            .filter(|route| route.as_str() != magic_dns_cidr.as_str())
             .collect::<Vec<_>>();
         assert_eq!(peer_routes.len(), 1);
         assert!(peer_routes[0].starts_with("10."));
@@ -531,6 +535,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.wireguard_exit = WireGuardExitConfig {
             enabled: true,
@@ -674,6 +679,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.ensure_defaults();
         let mut config = MobileTunnelConfig::from_app(&app).expect("mobile config");
@@ -716,6 +722,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         app.ensure_defaults();
         let mut config = MobileTunnelConfig::from_app(&app).expect("mobile config");

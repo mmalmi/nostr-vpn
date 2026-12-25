@@ -308,6 +308,15 @@ impl AppConfig {
             if network.join_request_admin == normalized {
                 network.join_request_admin = network.admins.first().cloned().unwrap_or_default();
             }
+            let mut remaining = network.devices.clone();
+            if let Some(own) = own_pubkey.as_ref()
+                && own != &normalized
+            {
+                remaining.push(own.clone());
+            }
+            remaining.sort();
+            remaining.dedup();
+            prune_network_v2_fields_to_members(network, &remaining);
         }
 
         self.note_network_roster_local_change(network_id)?;

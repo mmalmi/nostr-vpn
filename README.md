@@ -6,7 +6,7 @@
 
 `nostr-vpn` is a Tailscale-style private mesh VPN with a data plane powered by [our independently evolved FIPS implementation](https://github.com/mmalmi/fips), based on the [original FIPS project](https://github.com/jmcorgan/fips). It also includes an experimental marketplace for byte-metered public exit nodes paid in Bitcoin through Cashu.
 
-Nostr identities and signed rosters control enrollment. Peers connect directly when possible and route through FIPS neighbors when direct UDP is unavailable. MagicDNS, exit nodes, and WireGuard upstream egress are built in. Devices can advertise subnets, but other members [do not automatically install those routes](https://github.com/mmalmi/nostr-vpn/issues/191). The project includes the `nvpn` CLI and daemon plus native apps for macOS, Linux, Windows, Android, and iOS.
+Nostr identities and signed rosters control enrollment. Peers connect directly when possible and route through FIPS neighbors when direct UDP is unavailable. MagicDNS, custom tunnel IPv4 addresses, network-wide and per-domain Split DNS, admin-approved subnet routes, default-deny access rules, exit nodes, and WireGuard upstream egress are built in. The project includes the `nvpn` CLI and daemon plus native apps for macOS, Linux, Windows, Android, and iOS.
 
 Connect people, servers, and agent hosts without an email, phone number, or VPN
 provider account. See [agent onboarding and headless approval](docs/agents.md)

@@ -1,4 +1,5 @@
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn mobile_runtime_state_requires_the_peer_to_answer_over_a_live_link() {
         let mut app = AppConfig::generated();
         app.ensure_defaults();
@@ -20,6 +21,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
         let mesh = FipsMeshRuntime::with_local_routes(config.peers.clone(), vec![]);
@@ -149,6 +151,7 @@
             inbound_join_requests: Vec::new(),
             shared_roster_updated_at: 0,
             shared_roster_signed_by: String::new(),
+            ..NetworkConfig::default()
         }];
         let config = MobileTunnelConfig::from_app(&app).expect("mobile config");
         let mesh = FipsMeshRuntime::with_local_routes(config.peers.clone(), vec![]);

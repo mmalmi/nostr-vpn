@@ -10,6 +10,9 @@ use sha2::{Digest, Sha256};
 
 use crate::config::normalize_nostr_pubkey;
 use crate::data_plane::MeshPeerStatus;
+use crate::network_policy::{
+    CompiledMeshPolicy, InboundPolicyTarget, MeshPolicyFlowTable, NetworkPolicy,
+};
 use crate::paid_route_accounting::{ExitFlowFilter, is_public_exit_destination};
 #[cfg(feature = "paid-exit")]
 use crate::paid_route_store::PaidRouteSellerAdmission;
@@ -142,6 +145,8 @@ pub struct FipsMeshRuntime {
     paid_prefix_v4_route_peer_index: Vec<IndexedIpRoute>,
     paid_prefix_v6_route_peer_index: Vec<IndexedIpRoute>,
     exit_flows: Arc<Mutex<ExitFlowFilter>>,
+    mesh_policy: Option<Arc<CompiledMeshPolicy>>,
+    policy_flows: Arc<Mutex<MeshPolicyFlowTable>>,
 }
 
 #[derive(Debug, Clone)]
@@ -310,11 +315,35 @@ impl FipsMeshRuntime {
             paid_prefix_v4_route_peer_index,
             paid_prefix_v6_route_peer_index,
             exit_flows: Arc::new(Mutex::new(ExitFlowFilter::default())),
+            mesh_policy: None,
+            policy_flows: Arc::new(Mutex::new(MeshPolicyFlowTable::default())),
         }
+    }
+
+    pub fn set_mesh_policy(&mut self, local_member_pubkey: &str, policy: Option<&NetworkPolicy>) {
+        let Some(policy) = policy else {
+            self.mesh_policy = None;
+            return;
+        };
+        let local_hex = normalize_nostr_pubkey(local_member_pubkey).unwrap_or_default();
+        let mut members = self
+            .peers
+            .iter()
+            .map(|peer| peer.participant_pubkey_hex.clone())
+            .collect::<Vec<_>>();
+        if !local_hex.is_empty() {
+            members.push(local_hex.clone());
+        }
+        members.sort();
+        members.dedup();
+        self.mesh_policy = Some(Arc::new(CompiledMeshPolicy::compile_for_local_member(
+            policy, &local_hex, &members,
+        )));
     }
 
     pub fn inherit_exit_flows(&mut self, previous: &Self) {
         self.exit_flows = Arc::clone(&previous.exit_flows);
+        self.policy_flows = Arc::clone(&previous.policy_flows);
         #[cfg(feature = "peer-credit")]
         {
             previous
@@ -358,7 +387,11 @@ impl FipsMeshRuntime {
         let (_, destination) = packet_endpoints(packet)?;
         let peer = self.select_peer_for_ip(destination)?;
         let via_default_route = self.peer_uses_default_route(peer, destination);
-        self.note_exit_outbound(peer, destination, packet);
+        if via_default_route {
+            self.note_exit_outbound(peer, destination, packet);
+        } else {
+            self.note_policy_outbound(peer, packet);
+        }
 
         routed_fips_peer(peer, via_default_route)
     }
@@ -386,7 +419,11 @@ impl FipsMeshRuntime {
         destination: IpAddr,
     ) -> Option<RoutedFipsPacket<'a>> {
         let peer = self.select_peer_for_ip(destination)?;
-        self.note_exit_outbound(peer, destination, &packet);
+        if self.peer_uses_default_route(peer, destination) {
+            self.note_exit_outbound(peer, destination, &packet);
+        } else {
+            self.note_policy_outbound(peer, &packet);
+        }
 
         routed_fips_packet(peer, packet)
     }
@@ -614,6 +651,60 @@ impl FipsMeshRuntime {
             .is_some_and(|route| route.is_default_route())
     }
 
+    fn note_policy_outbound(&self, peer: &FipsMeshPeerRuntime, packet: &[u8]) {
+        if self.mesh_policy.is_none() {
+            return;
+        }
+        let Some(peer_key) = peer.participant_pubkey else {
+            return;
+        };
+        self.note_cached_policy_outbound(&peer_key, packet);
+    }
+
+    pub fn note_cached_policy_outbound(&self, peer_pubkey: &[u8; 32], packet: &[u8]) {
+        if self.mesh_policy.is_none() {
+            return;
+        }
+        if let Ok(mut flows) = self.policy_flows.lock() {
+            flows.note_outbound(*peer_pubkey, packet, Instant::now());
+        }
+    }
+
+    fn admits_policy_inbound(
+        &self,
+        peer: &FipsMeshPeerRuntime,
+        source: IpAddr,
+        destination: IpAddr,
+        packet: &[u8],
+    ) -> bool {
+        let Some(policy) = self.mesh_policy.as_deref() else {
+            return true;
+        };
+        let Some(peer_key) = peer.participant_pubkey else {
+            return false;
+        };
+        if self.paid_route_admissions.contains_key(&peer_key) {
+            return true;
+        }
+        if self.peer_uses_default_route(peer, source) {
+            return true;
+        }
+        let target = match self.select_local_route_for_ip(destination) {
+            Some(route) if route.is_default_route() => InboundPolicyTarget::InternetExit,
+            Some(route)
+                if (destination.is_ipv4() && route.prefix_len == 32)
+                    || (destination.is_ipv6() && route.prefix_len == 128) =>
+            {
+                InboundPolicyTarget::LocalHost
+            }
+            Some(_) => InboundPolicyTarget::LocalSubnet,
+            None => InboundPolicyTarget::LocalHost,
+        };
+        self.policy_flows.lock().is_ok_and(|mut flows| {
+            flows.admits_inbound(policy, peer_key, target, packet, Instant::now())
+        })
+    }
+
     fn note_exit_outbound(&self, peer: &FipsMeshPeerRuntime, destination: IpAddr, packet: &[u8]) {
         if !self.peer_uses_default_route(peer, destination) {
             return;
@@ -740,6 +831,12 @@ impl<'a> FipsEndpointSourceAdmitter<'a> {
         if !self
             .runtime
             .admits_exit_inbound(self.peer, packet_source, data, cache)
+        {
+            return None;
+        }
+        if !self
+            .runtime
+            .admits_policy_inbound(self.peer, packet_source, packet_destination, data)
         {
             return None;
         }

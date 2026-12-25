@@ -37,6 +37,7 @@ mod tests {
                 advertised_routes: vec!["0.0.0.0/0".to_string(), "::/0".to_string()],
                 endpoint_hints: vec![PeerEndpointHint::udp("192.168.50.22:51820")],
                 dataplane_features: vec!["future_feature".to_string()],
+                roster_versions: local_supported_roster_versions(),
                 signed_at: 99,
             },
         };
@@ -90,6 +91,7 @@ mod tests {
             admins: vec![admin.public_key().to_hex()],
             aliases,
             signed_at: 123,
+            ..NetworkRoster::default()
         };
 
         let signed = SignedRoster::sign("mesh", roster, &admin).expect("sign roster");
@@ -117,6 +119,7 @@ mod tests {
             admins: vec![admin.public_key().to_hex()],
             aliases,
             signed_at: 123,
+            ..NetworkRoster::default()
         };
 
         let signed = SignedRoster::sign("mesh", roster, &admin).expect("sign roster");
@@ -148,6 +151,7 @@ mod tests {
                 admins: vec![admin.public_key().to_hex()],
                 aliases: HashMap::new(),
                 signed_at: 123,
+                ..NetworkRoster::default()
             },
             &admin,
         )
@@ -193,6 +197,7 @@ mod tests {
             admins: vec![admin.public_key().to_hex()],
             aliases: HashMap::new(),
             signed_at: 123,
+            ..NetworkRoster::default()
         };
         let signed = SignedRoster::sign("mesh", roster, &admin).expect("sign roster");
         let mut event = signed.event.clone();
@@ -279,6 +284,7 @@ mod tests {
                 .map(|value| (format!("{value:064x}"), format!("node-{value}")))
                 .collect(),
             signed_at: 123,
+            ..NetworkRoster::default()
         };
         let frame = FipsControlFrame::Roster {
             network_id: "mesh".to_string(),
@@ -309,5 +315,176 @@ mod tests {
             .extend_from_slice(br#"{"v":99,"frame":{"kind":"ping","network_id":"x","sent_at":1}}"#);
 
         assert!(decode_fips_control_frame(&bytes).expect("decode").is_none());
+    }
+
+    fn raw_signed_roster_event(tags: &[Vec<String>], keys: &Keys) -> Event {
+        let tags = tags
+            .iter()
+            .map(|parts| roster_tag(&parts.iter().map(String::as_str).collect::<Vec<_>>()))
+            .collect::<Result<Vec<_>>>()
+            .expect("roster tags");
+        EventBuilder::new(Kind::Custom(SIGNED_ROSTER_KIND), "")
+            .tags(tags)
+            .custom_created_at(Timestamp::from(123))
+            .sign_with_keys(keys)
+            .expect("sign roster event")
+    }
+
+    fn raw_roster_tags(
+        version_tags: &[&[&str]],
+        member: &str,
+        extra: &[&[&str]],
+    ) -> Vec<Vec<String>> {
+        let owned = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect::<Vec<_>>();
+        let mut tags = vec![owned(&["d", "mesh"]), owned(&["app", SIGNED_ROSTER_APP])];
+        tags.extend(version_tags.iter().map(|parts| owned(parts)));
+        tags.push(owned(&["member", member]));
+        tags.extend(extra.iter().map(|parts| owned(parts)));
+        tags
+    }
+
+    #[test]
+    fn unassigned_roster_keeps_the_exact_v1_tag_layout() {
+        let admin = Keys::generate();
+        let admin_hex = admin.public_key().to_hex();
+        let mut members = [
+            Keys::generate().public_key().to_hex(),
+            Keys::generate().public_key().to_hex(),
+        ];
+        members.sort();
+        let mut aliases = HashMap::new();
+        aliases.insert(members[1].clone(), "phone".to_string());
+        let roster = NetworkRoster {
+            network_name: "Home".to_string(),
+            devices: vec![members[1].clone(), members[0].clone()],
+            admins: vec![admin_hex.clone()],
+            aliases,
+            signed_at: 123,
+            ..NetworkRoster::default()
+        };
+
+        let signed = SignedRoster::sign("mesh", roster, &admin).expect("sign roster");
+        assert_eq!(signed.version().unwrap(), 1);
+        let tags = signed
+            .event
+            .tags
+            .iter()
+            .map(|tag| tag.as_slice().to_vec())
+            .collect::<Vec<_>>();
+        let expected = [
+            vec!["d", "mesh"],
+            vec!["app", SIGNED_ROSTER_APP],
+            vec!["v", "1"],
+            vec!["name", "Home"],
+            vec!["member", &members[0]],
+            vec!["member", &members[1]],
+            vec!["admin", &admin_hex],
+            vec!["alias", &members[1], "phone"],
+        ]
+        .map(|parts| parts.iter().map(|part| part.to_string()).collect::<Vec<_>>());
+        assert_eq!(tags, expected);
+    }
+
+    #[test]
+    fn roster_requires_exactly_one_well_formed_version_tag() {
+        let admin = Keys::generate();
+        let member = Keys::generate().public_key().to_hex();
+        let cases: [(&[&[&str]], &str); 7] = [
+            (&[], "missing version tag"),
+            (&[&["v"]], "unsupported version"),
+            (&[&["v", " 1"]], "unsupported version"),
+            (&[&["v", "3"]], "unsupported version"),
+            (&[&["v", "1", "2"]], "unsupported version"),
+            (&[&["v", "1"], &["v", "2"]], "more than one version tag"),
+            (&[&["v", "1"], &["v", "1"]], "more than one version tag"),
+        ];
+
+        for (version_tags, expected) in cases {
+            let event = raw_signed_roster_event(&raw_roster_tags(version_tags, &member, &[]), &admin);
+            let error = SignedRoster::from_event(event).expect_err("malformed version");
+            assert!(
+                error.to_string().contains(expected),
+                "{version_tags:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn v1_roster_rejects_smuggled_v2_tags() {
+        let admin = Keys::generate();
+        let member = Keys::generate().public_key().to_hex();
+        let event = raw_signed_roster_event(
+            &raw_roster_tags(
+                &[&["v", "1"]],
+                &member,
+                &[&["address", &member, "100.64.0.13/32"]],
+            ),
+            &admin,
+        );
+        let error = SignedRoster::from_event(event).expect_err("v1 with address tag");
+        assert!(error.to_string().contains("v1 signed roster"), "{error}");
+    }
+
+    #[test]
+    fn v2_roster_roundtrips_addresses_dns_routes_and_policy() {
+        let admin = Keys::generate();
+        let admin_hex = admin.public_key().to_hex();
+        let router = Keys::generate().public_key().to_hex();
+        let phone = Keys::generate().public_key().to_hex();
+        let policy = NetworkPolicy {
+            groups: BTreeMap::from([("admins".to_string(), vec![admin_hex.clone()])]),
+            grants: vec![
+                crate::network_policy::NetworkPolicyGrant {
+                    src: "group:admins".to_string(),
+                    dst: "*".to_string(),
+                    services: vec!["*".to_string()],
+                },
+                crate::network_policy::NetworkPolicyGrant {
+                    src: phone.clone(),
+                    dst: router.clone(),
+                    services: vec!["tcp:443".to_string(), "udp:53".to_string()],
+                },
+            ],
+        };
+        let roster = NetworkRoster {
+            network_name: "Team".to_string(),
+            devices: vec![admin_hex.clone(), router.clone(), phone.clone()],
+            admins: vec![admin_hex.clone()],
+            aliases: HashMap::from([(router.clone(), "router".to_string())]),
+            tunnel_addresses: BTreeMap::from([(router.clone(), Ipv4Addr::new(100, 64, 0, 10))]),
+            dns_nodes: vec![router.clone()],
+            dns_override: true,
+            split_dns: BTreeMap::from([(
+                "corp.internal".to_string(),
+                vec![router.clone(), "172.31.0.2".to_string()],
+            )]),
+            approved_routes: BTreeMap::from([(
+                router.clone(),
+                vec!["172.31.0.0/16".to_string()],
+            )]),
+            policy: Some(policy),
+            version: 2,
+            signed_at: 456,
+        };
+
+        let signed = SignedRoster::sign("team-mesh", roster, &admin).expect("sign v2 roster");
+        assert_eq!(signed.version().unwrap(), 2);
+        let decoded = signed.roster().expect("decode v2 roster");
+        assert_eq!(decoded.version, 2);
+        assert_eq!(
+            decoded.tunnel_addresses.get(&router),
+            Some(&Ipv4Addr::new(100, 64, 0, 10))
+        );
+        assert_eq!(decoded.dns_nodes, vec![router.clone()]);
+        assert!(decoded.dns_override);
+        assert_eq!(
+            decoded.split_dns.get("corp.internal"),
+            Some(&vec![router.clone(), "172.31.0.2".to_string()])
+        );
+        assert_eq!(
+            decoded.approved_routes.get(&router),
+            Some(&vec!["172.31.0.0/16".to_string()])
+        );
+        assert!(decoded.policy.is_some());
     }
 }

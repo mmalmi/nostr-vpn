@@ -34,6 +34,7 @@ extension RootView {
             pubsubSettings
             relaySettings
             networkSettings
+            networkDnsAndPolicySettings
             systemSettings
             diagnosticsSection
         }
@@ -45,6 +46,12 @@ extension RootView {
             Toggle("Block internet if selected source disconnects", isOn: Binding(
                 get: { state.exitNodeLeakProtection },
                 set: { manager.setExitNodeLeakProtection($0) }
+            ))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .disabled(manager.actionInFlight)
+            Toggle("Accept shared local networks", isOn: Binding(
+                get: { state.acceptRoutes },
+                set: { manager.setAcceptRoutes($0) }
             ))
             .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(manager.actionInFlight)

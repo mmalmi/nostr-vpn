@@ -456,6 +456,7 @@ impl NativeAppRuntime {
                 .through_exit_servers
                 .join(", "),
             advertise_exit_node: !config_unavailable && self.config.node.advertise_exit_node,
+            accept_routes: !config_unavailable && self.config.node.accept_routes,
             advertised_routes: if config_unavailable {
                 Vec::new()
             } else {

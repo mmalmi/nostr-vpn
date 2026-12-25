@@ -1,4 +1,8 @@
+mod roster_tags;
+
+use crate::fips_control_tcp::FIPS_STATE_CONTROL_MAX_RECORD_BYTES;
 use crate::join_requests::MeshJoinRequest;
+use crate::network_policy::NetworkPolicy;
 #[cfg(feature = "paid-exit")]
 use crate::paid_routes::PaidRouteSessionOpen;
 use anyhow::{Context, Result, anyhow};
@@ -6,8 +10,17 @@ use anyhow::{Context, Result, anyhow};
 use cashu_service::StreamingRoutePaymentEnvelope;
 use nostr_sdk::prelude::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, Timestamp};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+
+fn default_roster_version() -> u16 {
+    1
+}
+
+fn is_roster_version_default(version: &u16) -> bool {
+    *version <= 1
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkRoster {
     #[serde(default)]
@@ -18,8 +31,61 @@ pub struct NetworkRoster {
     pub admins: Vec<String>,
     #[serde(default)]
     pub aliases: HashMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tunnel_addresses: BTreeMap<String, Ipv4Addr>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dns_nodes: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dns_override: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub split_dns: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub approved_routes: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub policy: Option<NetworkPolicy>,
+    #[serde(
+        default = "default_roster_version",
+        skip_serializing_if = "is_roster_version_default"
+    )]
+    pub version: u16,
     #[serde(default)]
     pub signed_at: u64,
+}
+
+impl Default for NetworkRoster {
+    fn default() -> Self {
+        Self {
+            network_name: String::new(),
+            devices: Vec::new(),
+            admins: Vec::new(),
+            aliases: HashMap::new(),
+            tunnel_addresses: BTreeMap::new(),
+            dns_nodes: Vec::new(),
+            dns_override: false,
+            split_dns: BTreeMap::new(),
+            approved_routes: BTreeMap::new(),
+            policy: None,
+            version: 1,
+            signed_at: 0,
+        }
+    }
+}
+
+impl NetworkRoster {
+    pub fn effective_version(&self) -> u16 {
+        if self.version >= 2
+            || !self.tunnel_addresses.is_empty()
+            || !self.dns_nodes.is_empty()
+            || self.dns_override
+            || !self.split_dns.is_empty()
+            || !self.approved_routes.is_empty()
+            || self.policy.is_some()
+        {
+            2
+        } else {
+            1
+        }
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignedRoster {
@@ -41,8 +107,14 @@ impl std::fmt::Debug for JoinRosterControl {
     }
 }
 const SIGNED_ROSTER_KIND: u16 = 30_388;
-const SIGNED_ROSTER_VERSION: &str = "1";
+const SIGNED_ROSTER_VERSION_V1: &str = "1";
+const SIGNED_ROSTER_VERSION_V2: &str = "2";
 const SIGNED_ROSTER_APP: &str = "nostr-vpn/shared-roster";
+pub const SUPPORTED_ROSTER_VERSIONS: &[u16] = &[1, 2];
+
+pub fn local_supported_roster_versions() -> Vec<u16> {
+    SUPPORTED_ROSTER_VERSIONS.to_vec()
+}
 impl JoinRosterControl {
     pub fn new(signed_roster: SignedRoster, request_secret: &str) -> Result<Self> {
         signed_roster.verify()?;
@@ -69,13 +141,22 @@ impl JoinRosterControl {
 
 impl SignedRoster {
     pub fn sign(network_id: impl Into<String>, roster: NetworkRoster, keys: &Keys) -> Result<Self> {
+        let network_id = network_id.into();
         let event = EventBuilder::new(Kind::Custom(SIGNED_ROSTER_KIND), "")
-            .tags(signed_roster_tags(&network_id.into(), &roster)?)
+            .tags(roster_tags::signed_roster_tags(&network_id, &roster)?)
             .custom_created_at(Timestamp::from(roster.signed_at))
             .sign_with_keys(keys)
             .map_err(|error| anyhow!("failed to sign roster event: {error}"))?;
         let signed = Self { event };
         signed.verify()?;
+        let frame_bytes = encode_fips_control_frame(&signed_roster_control_frame(signed.clone()))?;
+        if frame_bytes.len() > FIPS_STATE_CONTROL_MAX_RECORD_BYTES {
+            return Err(anyhow!(
+                "signed roster exceeds FIPS state-control record limit ({} > {} bytes)",
+                frame_bytes.len(),
+                FIPS_STATE_CONTROL_MAX_RECORD_BYTES
+            ));
+        }
         Ok(signed)
     }
 
@@ -114,6 +195,10 @@ impl SignedRoster {
         Ok(self.to_network_roster()?.1)
     }
 
+    pub fn version(&self) -> Result<u16> {
+        Ok(self.to_network_roster()?.1.effective_version())
+    }
+
     pub fn signed_at(&self) -> u64 {
         self.event.created_at.as_secs()
     }
@@ -127,131 +212,11 @@ impl SignedRoster {
     }
 
     fn to_network_roster(&self) -> Result<(String, NetworkRoster)> {
-        signed_roster_from_tags(self.event.tags.as_slice(), self.event.created_at.as_secs())
+        roster_tags::signed_roster_from_tags(
+            self.event.tags.as_slice(),
+            self.event.created_at.as_secs(),
+        )
     }
-}
-
-fn signed_roster_tags(network_id: &str, roster: &NetworkRoster) -> Result<Vec<Tag>> {
-    let mut tags = vec![
-        Tag::identifier(network_id.trim().to_string()),
-        roster_tag(&["app", SIGNED_ROSTER_APP])?,
-        roster_tag(&["v", SIGNED_ROSTER_VERSION])?,
-    ];
-
-    if !roster.network_name.trim().is_empty() {
-        tags.push(roster_tag(&["name", roster.network_name.trim()])?);
-    }
-
-    let mut devices = normalize_roster_pubkeys(&roster.devices, "device")?;
-    devices.sort();
-    devices.dedup();
-    for device in devices {
-        tags.push(roster_tag(&["member", &device])?);
-    }
-
-    let mut admins = normalize_roster_pubkeys(&roster.admins, "admin")?;
-    admins.sort();
-    admins.dedup();
-    for admin in admins {
-        tags.push(roster_tag(&["admin", &admin])?);
-    }
-
-    let mut aliases = roster
-        .aliases
-        .iter()
-        .map(|(pubkey, alias)| {
-            Ok((
-                normalize_roster_pubkey(pubkey, "alias")?,
-                alias.trim().to_string(),
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    aliases.sort_by(|left, right| left.0.cmp(&right.0));
-    aliases.dedup_by(|left, right| left.0 == right.0);
-    for (pubkey, alias) in aliases {
-        if !alias.is_empty() {
-            tags.push(roster_tag(&["alias", &pubkey, &alias])?);
-        }
-    }
-
-    Ok(tags)
-}
-
-fn signed_roster_from_tags(tags: &[Tag], signed_at: u64) -> Result<(String, NetworkRoster)> {
-    let mut app_ok = false;
-    let mut version_ok = false;
-    let mut network_id = None;
-    let mut network_name = String::new();
-    let mut devices = Vec::new();
-    let mut admins = Vec::new();
-    let mut aliases = HashMap::new();
-
-    for tag in tags {
-        let parts = tag.as_slice();
-        let Some(kind) = parts.first().map(String::as_str) else {
-            continue;
-        };
-        match kind {
-            "d" => network_id = parts.get(1).map(|value| value.trim().to_string()),
-            "app" => app_ok |= parts.get(1).is_some_and(|value| value == SIGNED_ROSTER_APP),
-            "v" => {
-                version_ok |= parts
-                    .get(1)
-                    .is_some_and(|value| value == SIGNED_ROSTER_VERSION)
-            }
-            "name" => {
-                if let Some(value) = parts.get(1) {
-                    network_name = value.trim().to_string();
-                }
-            }
-            "member" => {
-                if let Some(value) = parts.get(1) {
-                    devices.push(normalize_roster_pubkey(value, "device")?);
-                }
-            }
-            "admin" => {
-                if let Some(value) = parts.get(1) {
-                    admins.push(normalize_roster_pubkey(value, "admin")?);
-                }
-            }
-            "alias" => {
-                if let (Some(pubkey), Some(alias)) = (parts.get(1), parts.get(2)) {
-                    let pubkey = normalize_roster_pubkey(pubkey, "alias")?;
-                    let alias = alias.trim();
-                    if !alias.is_empty() {
-                        aliases.insert(pubkey, alias.to_string());
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    if !app_ok {
-        return Err(anyhow!("signed roster event is missing app tag"));
-    }
-    if !version_ok {
-        return Err(anyhow!("signed roster event has unsupported version"));
-    }
-
-    devices.sort();
-    devices.dedup();
-    admins.sort();
-    admins.dedup();
-
-    let network_id = network_id
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| anyhow!("signed roster event is missing network identifier"))?;
-    Ok((
-        network_id,
-        NetworkRoster {
-            network_name,
-            devices,
-            admins,
-            aliases,
-            signed_at,
-        },
-    ))
 }
 
 fn roster_tag(parts: &[&str]) -> Result<Tag> {
@@ -277,6 +242,8 @@ pub struct PeerCapabilities {
     pub endpoint_hints: Vec<PeerEndpointHint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dataplane_features: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roster_versions: Vec<u16>,
     #[serde(default)]
     pub signed_at: u64,
 }
@@ -294,6 +261,13 @@ impl PeerCapabilities {
         self.dataplane_features
             .iter()
             .any(|value| value.eq_ignore_ascii_case(feature))
+    }
+
+    pub fn supports_roster_version(&self, version: u16) -> bool {
+        if version == 1 {
+            return self.roster_versions.is_empty() || self.roster_versions.contains(&1);
+        }
+        self.roster_versions.contains(&version)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -511,11 +485,8 @@ pub fn roster_control_frame(
 pub fn signed_roster_control_frame(signed_roster: SignedRoster) -> FipsControlFrame {
     let network_id = signed_roster.network_id().unwrap_or_default();
     let roster = signed_roster.roster().unwrap_or_else(|_| NetworkRoster {
-        network_name: String::new(),
-        devices: Vec::new(),
-        admins: Vec::new(),
-        aliases: HashMap::new(),
         signed_at: signed_roster.signed_at(),
+        ..NetworkRoster::default()
     });
     FipsControlFrame::Roster {
         network_id,
@@ -559,7 +530,34 @@ pub fn network_roster_from_shared(
         admins,
         aliases,
         signed_at,
+        ..NetworkRoster::default()
     }
+}
+
+pub fn network_roster_from_shared_roster(
+    shared: &crate::config::SharedNetworkRoster,
+    fallback_signed_at: u64,
+) -> NetworkRoster {
+    let mut roster = NetworkRoster {
+        network_name: shared.name.clone(),
+        devices: shared.devices.clone(),
+        admins: shared.admins.clone(),
+        aliases: shared.aliases.clone(),
+        tunnel_addresses: shared.tunnel_addresses.clone(),
+        dns_nodes: shared.dns_nodes.clone(),
+        dns_override: shared.dns_override,
+        split_dns: shared.split_dns.clone(),
+        approved_routes: shared.approved_routes.clone(),
+        policy: shared.policy.clone(),
+        version: shared.min_roster_version.max(1),
+        signed_at: if shared.updated_at > 0 {
+            shared.updated_at
+        } else {
+            fallback_signed_at
+        },
+    };
+    roster.version = roster.effective_version();
+    roster
 }
 
 include!("fips_control_tests.rs");
