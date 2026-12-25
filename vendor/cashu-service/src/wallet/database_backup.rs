@@ -43,8 +43,9 @@ impl CashuWalletService {
         let source = cashu_wallet_db_path(self.data_dir());
         let destination =
             cashu_wallet_dir(self.data_dir()).join(format!("export-{}.sqlite", Uuid::new_v4()));
+        // SQLite makes the file itself in this private directory: since 3.54, the version on
+        // current Apple systems, it refuses one that already exists, also when it is empty.
         let temporary = Temporary(destination.clone());
-        private_file(&destination)?;
         let database = rusqlite::Connection::open_with_flags(
             &source,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
