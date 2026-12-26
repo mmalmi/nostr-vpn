@@ -236,8 +236,10 @@ impl AppModel {
         // Pass empty so the FFI falls back to its own CARGO_PKG_VERSION
         // (workspace-inherited). The linux crate is excluded from the workspace
         // so its CARGO_PKG_VERSION drifts from nostr-vpn-app-core's.
-        let (core_requests, core_results) =
-            start_core_worker(move || FfiApp::new_with_config_path(config_path, String::new(), None));
+        let worker_config_path = config_path.clone();
+        let (core_requests, core_results) = start_core_worker(worker_config_path, move || {
+            FfiApp::new_with_config_path(config_path, String::new(), None)
+        });
         let state = NativeAppState::default();
         let mut drafts = Drafts::default();
         drafts.sync_from_state(&state);

@@ -11,6 +11,7 @@ struct CoreResult {
 }
 
 fn start_core_worker(
+    config_path: PathBuf,
     create: impl FnOnce() -> Arc<FfiApp> + Send + 'static,
 ) -> (Sender<Option<NativeAppAction>>, Receiver<CoreResult>) {
     let (requests, incoming) = mpsc::channel::<Option<NativeAppAction>>();
@@ -37,7 +38,10 @@ fn start_core_worker(
                         NativeAppAction::UpdateSettings { patch } => patch.launch_on_startup,
                         _ => None,
                     };
-                    match autostart.map(configure_launch_on_startup).transpose() {
+                    match autostart
+                        .map(|enabled| configure_launch_on_startup(enabled, &config_path))
+                        .transpose()
+                    {
                         Ok(_) => core.dispatch(action),
                         Err(error) => {
                             let mut state = core.state();

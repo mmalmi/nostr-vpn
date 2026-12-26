@@ -365,9 +365,26 @@ mod tests {
 
     #[test]
     fn autostart_desktop_entry_launches_gui_hidden() {
-        let entry = autostart_desktop_entry(std::path::Path::new("/opt/Nostr VPN/nostr-vpn"));
+        let entry = autostart_desktop_entry(
+            std::path::Path::new("/opt/Nostr VPN/nostr-vpn"),
+            std::path::Path::new("/home/alice/.config/nvpn/laptop.toml"),
+        );
 
-        assert!(entry.contains("Exec=/opt/Nostr\\ VPN/nostr-vpn --hidden\n"));
+        assert!(entry.contains(
+            "Exec=/opt/Nostr\\ VPN/nostr-vpn --config /home/alice/.config/nvpn/laptop.toml --hidden\n"
+        ));
+    }
+
+    #[test]
+    fn autostart_desktop_entry_escapes_config_path() {
+        let entry = autostart_desktop_entry(
+            std::path::Path::new("/usr/bin/nostr-vpn"),
+            std::path::Path::new("/home/alice/My Configs/nvpn config.toml"),
+        );
+
+        assert!(entry.contains(
+            "Exec=/usr/bin/nostr-vpn --config /home/alice/My\\ Configs/nvpn\\ config.toml --hidden\n"
+        ));
     }
 
     #[cfg(unix)]
