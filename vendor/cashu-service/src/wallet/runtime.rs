@@ -2,7 +2,9 @@ use anyhow::{Context, Result};
 use cdk::wallet::{WalletRepository, WalletRepositoryBuilder};
 use crate::sqlite::WalletSqliteDatabase;
 use std::fs::File;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -25,6 +27,7 @@ pub struct CashuWalletService {
     pub(crate) http_client: reqwest::Client,
     localstore: Arc<WalletSqliteDatabase>,
     operation_lock: Mutex<()>,
+    pub(super) poll_interval_secs: AtomicU64,
     _writer_lock: File,
 }
 
@@ -139,6 +142,7 @@ impl CashuWalletService {
             http_client,
             localstore,
             operation_lock: Mutex::new(()),
+            poll_interval_secs: AtomicU64::new(super::polling::POLL_INTERVAL_SECS),
             _writer_lock: writer_lock,
         })
     }
@@ -193,6 +197,22 @@ impl CashuWalletService {
                 .context("failed to refresh Cashu mint connections")?;
         }
         Ok(())
+    }
+
+    /// Set how many requests may go to a mint at once, and how many more each
+    /// minute. The default suits a background service that shares its address
+    /// with others. An app in which somebody waits for a payment can allow a
+    /// larger burst; both together should stay well below 60, a usual limit.
+    pub fn set_request_budget(&self, burst: NonZeroU32, per_minute: NonZeroU32) {
+        let budget = cdk::wallet::RateLimitConfig::new(burst, per_minute);
+        self.repository.set_rate_limiting_config(Some(budget));
+    }
+
+    /// Set how many seconds lie at least between two looks for a paid invoice.
+    /// The default of 15 is also the longest. Failures back off as before.
+    pub fn set_poll_interval(&self, seconds: u64) {
+        let seconds = seconds.min(super::polling::POLL_INTERVAL_SECS);
+        self.poll_interval_secs.store(seconds, Ordering::Relaxed);
     }
 
     pub(crate) fn repository(&self) -> &WalletRepository {
