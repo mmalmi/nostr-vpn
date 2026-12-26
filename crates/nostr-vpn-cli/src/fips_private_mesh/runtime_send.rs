@@ -33,14 +33,29 @@ impl FipsPrivateMeshRuntime {
         if let Some(scope) = scope {
             endpoint_builder = endpoint_builder.discovery_scope(scope);
         }
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "openbsd",
+            target_os = "windows"
+        ))]
         let (endpoint, direct_endpoint_rx) = endpoint_builder
             .bind_with_direct_receiver()
             .await
             .context("failed to bind embedded FIPS endpoint")?;
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "openbsd",
+            target_os = "windows"
+        ))]
         let endpoint = Arc::new(endpoint);
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "openbsd",
+            target_os = "windows"
+        )))]
         let endpoint = Arc::new(endpoint_builder
             .bind()
             .await
@@ -61,7 +76,12 @@ impl FipsPrivateMeshRuntime {
         Ok(Self {
             endpoint,
             pubsub_endpoint_config,
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "openbsd",
+                target_os = "windows"
+            ))]
             direct_endpoint_rx,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
             local_tunnel_ips,
@@ -262,10 +282,11 @@ impl FipsPrivateMeshRuntime {
                 let fast_destination = if !packet_debug
                     && paid_probe_inactive
                     && destination.is_some()
-                    && cached_destination_peer.as_ref().is_some_and(|(cached_destination, peer)| {
-                        Some(*cached_destination) == destination && !peer.via_default_route
-                    })
-                {
+                    && cached_destination_peer
+                        .as_ref()
+                        .is_some_and(|(cached_destination, peer)| {
+                            Some(*cached_destination) == destination && !peer.via_default_route
+                        }) {
                     destination
                 } else {
                     None
@@ -286,7 +307,11 @@ impl FipsPrivateMeshRuntime {
                 );
                 if let Some(destination) = fast_destination
                     && let Some(run) = runs.last_mut()
-                    && run.matches_endpoint(&endpoint_node_addr, participant_key, participant_pubkey)
+                    && run.matches_endpoint(
+                        &endpoint_node_addr,
+                        participant_key,
+                        participant_pubkey,
+                    )
                 {
                     while let Some(next) = packets.peek() {
                         if next.destination != Some(destination) {
@@ -360,7 +385,12 @@ impl FipsPrivateMeshRuntime {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "openbsd",
+        target_os = "windows"
+    ))]
     fn blocking_send_endpoint_send_runs<I>(&self, runs: I) -> Result<usize>
     where
         I: IntoIterator<Item = FipsEndpointIdentitySendRun>,
