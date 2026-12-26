@@ -394,6 +394,14 @@ fn paid_route_wallet_discards_invalid_mints_and_normalizes_valid_urls() {
     assert_eq!(store.wallet.mints.len(), 1);
     assert_eq!(store.wallet.mints[0].url, "https://mint.example/path");
     assert_eq!(store.wallet.default_mint, "https://mint.example/path");
+    assert_eq!(
+        normalize_paid_route_mint_url("mint.macadamia.cash").unwrap(),
+        "https://mint.macadamia.cash"
+    );
+    assert_eq!(
+        normalize_paid_route_mint_url("mint.minibits.cash/Bitcoin/").unwrap(),
+        "https://mint.minibits.cash/Bitcoin"
+    );
     assert!(normalize_paid_route_mint_url("not a URL").is_err());
     assert!(normalize_paid_route_mint_url("ftp://mint.example").is_err());
 }
