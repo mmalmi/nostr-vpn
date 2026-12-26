@@ -18,10 +18,20 @@ service_binary=/usr/local/bin/nvpn
 service_unit=/etc/systemd/system/nvpn.service
 config=/root/.config/nvpn/config.toml
 cashu_dir=/root/.config/nvpn/cashu
-daemon_log=/root/.config/nvpn/daemon.log
+daemon_log=/var/log/nvpn/fixture/daemon.log
 mkdir -p "$artifact_root" "$(dirname "$config")" /usr/local/test-bin
 printf '#!/usr/bin/env bash\nexit 0\n' >/usr/bin/nostr-vpn
-printf '#!/usr/bin/env bash\nif [[ "$*" == *"service uninstall"* ]]; then\n  if [[ -e /tmp/nvpn-uninstall-fail-once ]]; then rm -f /tmp/nvpn-uninstall-fail-once; exit 1; fi\n  rm -f /etc/systemd/system/nvpn.service\nfi\n' >/usr/bin/nvpn
+cat >/usr/bin/nvpn <<'NVPN'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "status" ]]; then
+  printf '{"daemon":{"log_file":"/var/log/nvpn/fixture/daemon.log"}}\n'
+  exit 0
+fi
+if [[ "$*" == *"service uninstall"* ]]; then
+  if [[ -e /tmp/nvpn-uninstall-fail-once ]]; then rm -f /tmp/nvpn-uninstall-fail-once; exit 1; fi
+  rm -f /etc/systemd/system/nvpn.service
+fi
+NVPN
 chmod +x /usr/bin/nostr-vpn /usr/bin/nvpn
 cli_hash="$(sha256sum /usr/bin/nvpn | awk '{ print $1 }')"
 printf '{"artifacts":{"cli":{"sha256":"%s"}}}\n' "$cli_hash" >"$receipt"

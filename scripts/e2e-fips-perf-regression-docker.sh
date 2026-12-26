@@ -208,7 +208,7 @@ dump_debug() {
     echo "--- $service status ---"
     "${COMPOSE[@]}" exec -T "$service" nvpn status --json --discover-secs 0 || true
     echo "--- $service daemon.log ---"
-    "${COMPOSE[@]}" exec -T "$service" sh -lc "tail -n 240 /root/.config/nvpn/daemon.log 2>/dev/null || true" || true
+    "${COMPOSE[@]}" exec -T "$service" sh -lc 'log="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d" " -f1)/daemon.log"; tail -n 240 "$log" 2>/dev/null || true' || true
     echo "--- $service direct underlay counters ---"
     "${COMPOSE[@]}" exec -T "$service" sh -lc \
       "iptables-save -c 2>/dev/null | grep '$DIRECT_COUNTER_COMMENT' || true" || true

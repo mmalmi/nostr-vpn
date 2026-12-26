@@ -93,10 +93,20 @@ pub(super) async fn initialize_daemon_vpn(args: &DaemonArgs) -> Result<DaemonVpn
     if let Some(runtime_dir) = instance_lock.volatile_runtime_dir() {
         set_daemon_volatile_runtime_dir(runtime_dir.to_path_buf());
     }
-    if args.service
-        && let Err(error) = redirect_stdio_to_daemon_log(&config_path)
-    {
-        eprintln!("daemon: failed to redirect service log: {error}");
+    if args.service {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        redirect_stdio_to_daemon_log(&config_path)
+            .context("daemon: failed to redirect service log")?;
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        if let Err(error) = redirect_stdio_to_daemon_log(&config_path) {
+            eprintln!("daemon: failed to redirect service log: {error}");
+        }
+        #[cfg(target_os = "linux")]
+        if let Err(error) =
+            crate::service_management::remediate_legacy_linux_service_unit_if_needed(&config_path)
+        {
+            eprintln!("daemon: failed to update legacy service unit: {error}");
+        }
     }
     if let Err(error) = compact_daemon_log_if_needed(&config_path) {
         eprintln!("daemon: failed to compact service log: {error}");

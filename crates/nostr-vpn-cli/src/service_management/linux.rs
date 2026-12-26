@@ -35,20 +35,25 @@ fn linux_install_service(
     config_path: &Path,
     iface: &str,
     mesh_refresh_interval_secs: u64,
-    log_path: &Path,
     force: bool,
 ) -> Result<()> {
+    crate::linux_privileged_files::require_root()?;
     if !linux_systemctl_available() {
         return Err(anyhow!("systemd (systemctl) is not available on this host"));
     }
 
     let unit_path = linux_service_unit_path();
     if unit_path.exists() && !force {
-        println!(
-            "service already installed at {} (pass --force to reinstall)",
-            unit_path.display()
-        );
-        return Ok(());
+        let existing = fs::read_to_string(&unit_path).unwrap_or_default();
+        let needs_security_rewrite = linux_service_unit_matches_config(&existing, config_path)
+            && linux_service_unit_has_legacy_log_redirect(&existing);
+        if !needs_security_rewrite {
+            println!(
+                "service already installed at {} (pass --force to reinstall)",
+                unit_path.display()
+            );
+            return Ok(());
+        }
     }
 
     let service_executable = linux_service_binary_path();
@@ -57,7 +62,6 @@ fn linux_install_service(
         config_path,
         iface,
         mesh_refresh_interval_secs,
-        log_path,
     )?;
     let guard_unit = linux_guard_service_unit_content(&service_executable, config_path)?;
     for step in linux_service_disable_steps(LINUX_SERVICE_UNIT_NAME) {
@@ -70,9 +74,16 @@ fn linux_install_service(
         let _lock = acquire_daemon_instance_lock(config_path)?;
         crate::linux_exit_intent::initialize(config_path, None)?;
     }
-    install_service_executable_copy(executable, &service_executable)?;
-    crate::write_runtime_file_durably(&unit_path, unit.as_bytes())?;
-    crate::write_runtime_file_durably(&linux_guard_service_unit_path(), guard_unit.as_bytes())?;
+    let log_dir = crate::linux_privileged_files::log_directory(config_path)?;
+    crate::linux_privileged_files::protected_directory(&log_dir, true)?;
+    crate::linux_privileged_files::install_executable(executable, &service_executable)?;
+    crate::linux_privileged_files::publish(&mut unit.as_bytes(), &unit_path, 0o644, true)?;
+    crate::linux_privileged_files::publish(
+        &mut guard_unit.as_bytes(),
+        &linux_guard_service_unit_path(),
+        0o644,
+        true,
+    )?;
     run_systemctl_checked(&["daemon-reload"], "reload systemd")?;
     for step in linux_service_enable_steps(LINUX_EGRESS_GUARD_UNIT) {
         run_systemctl_checked(&step, "enable/start egress protection")?;
@@ -139,6 +150,9 @@ fn linux_query_service_status(
     let binary_version = if include_binary_version {
         service_binary
             .as_ref()
+            // Status may itself be run as root. Never execute an unsafe
+            // binary merely to discover its version.
+            .filter(|path| crate::linux_privileged_files::validate_artifact(path).is_ok())
             .and_then(|path| query_binary_version(path))
             .unwrap_or_default()
     } else {
@@ -260,18 +274,83 @@ pub(crate) fn linux_service_unit_matches_config(unit: &str, config_path: &Path) 
 
 
 #[cfg(any(target_os = "linux", test))]
+pub(crate) fn linux_service_unit_has_legacy_log_redirect(unit: &str) -> bool {
+    let mut in_service = false;
+    for line in unit.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_service = trimmed == "[Service]";
+            continue;
+        }
+        if in_service
+            && (trimmed.starts_with("StandardOutput=") || trimmed.starts_with("StandardError="))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn strip_legacy_linux_service_log_redirects(unit: &str) -> Option<String> {
+    if !linux_service_unit_has_legacy_log_redirect(unit) {
+        return None;
+    }
+    let mut in_service = false;
+    let mut out = String::with_capacity(unit.len());
+    for line in unit.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_service = trimmed == "[Service]";
+        }
+        if in_service
+            && (trimmed.starts_with("StandardOutput=") || trimmed.starts_with("StandardError="))
+        {
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    Some(out)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn remediate_legacy_linux_service_unit_if_needed(config_path: &Path) -> Result<bool> {
+    if unsafe { libc::geteuid() } != 0 {
+        return Ok(false);
+    }
+    let unit_path = linux_service_unit_path();
+    let unit = match fs::read_to_string(&unit_path) {
+        Ok(unit) => unit,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", unit_path.display()));
+        }
+    };
+    if !linux_service_unit_matches_config(&unit, config_path) {
+        return Ok(false);
+    }
+    let Some(remediated) = strip_legacy_linux_service_log_redirects(&unit) else {
+        return Ok(false);
+    };
+    crate::linux_privileged_files::publish(&mut remediated.as_bytes(), &unit_path, 0o644, true)?;
+    if linux_systemctl_available() {
+        run_systemctl_checked(&["daemon-reload"], "reload systemd")?;
+    }
+    Ok(true)
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn linux_service_unit_content(
     executable: &Path,
     config_path: &Path,
     iface: &str,
     mesh_refresh_interval_secs: u64,
-    log_path: &Path,
 ) -> Result<String> {
     for (label, value) in [
         ("executable path", executable.to_string_lossy()),
         ("config path", config_path.to_string_lossy()),
         ("interface", std::borrow::Cow::Borrowed(iface)),
-        ("log path", log_path.to_string_lossy()),
     ] {
         if value.chars().any(char::is_control) {
             return Err(anyhow!(
@@ -279,21 +358,15 @@ pub(crate) fn linux_service_unit_content(
             ));
         }
     }
-    // StandardOutput/StandardError paths do not support quoted C escapes.
-    // Reject line continuation and trailing whitespace rather than changing
-    // their path identity when systemd reads the unit.
-    let log = log_path.to_string_lossy();
-    if log.ends_with('\\') || log.trim_end() != log {
-        return Err(anyhow!(
-            "systemd log path must not end with backslash or whitespace"
-        ));
-    }
     let exec = systemd_quote(&executable.display().to_string());
     let config = systemd_quote(&config_path.display().to_string().replace('$', "$$"));
     let iface = systemd_quote(&iface.replace('$', "$$"));
-    let log = log.replace('%', "%%");
+    // Never point systemd's StandardOutput/StandardError at a path in a user
+    // config directory: systemd opens append targets as root and follows
+    // symlinks. Early startup errors go to journald; the daemon itself opens
+    // its root-owned log under /var/log/nvpn with O_NOFOLLOW directory walks.
     Ok(format!(
-        "[Unit]\nDescription=Nostr VPN daemon\nAfter={LINUX_EGRESS_GUARD_UNIT} network-online.target\nRequires={LINUX_EGRESS_GUARD_UNIT}\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={exec} daemon --service --config {config} --iface {iface} --mesh-refresh-interval-secs {mesh_refresh_interval_secs}\nRestart=always\nRestartSec=3\nStandardOutput=append:{log}\nStandardError=append:{log}\n\n[Install]\nWantedBy=multi-user.target\n"
+        "[Unit]\nDescription=Nostr VPN daemon\nAfter={LINUX_EGRESS_GUARD_UNIT} network-online.target\nRequires={LINUX_EGRESS_GUARD_UNIT}\nWants=network-online.target\n\n[Service]\nType=simple\nExecStart={exec} daemon --service --config {config} --iface {iface} --mesh-refresh-interval-secs {mesh_refresh_interval_secs}\nRestart=always\nRestartSec=3\n\n[Install]\nWantedBy=multi-user.target\n"
     ))
 }
 

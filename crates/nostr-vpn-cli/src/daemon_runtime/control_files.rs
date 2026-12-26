@@ -391,7 +391,14 @@ pub(crate) fn visible_daemon_state_for_status(
 pub(crate) fn daemon_log_file_path(config_path: &Path) -> Result<PathBuf> {
     #[cfg(target_os = "macos")]
     return Ok(crate::macos_privileged_files::runtime_directory(config_path)?.join("daemon.log"));
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(dir) = DAEMON_VOLATILE_RUNTIME_DIR.get() {
+            return Ok(dir.join("daemon.log"));
+        }
+        return crate::linux_privileged_files::log_file_path(config_path);
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Ok(config_path.parent().unwrap_or_else(|| Path::new(".")).join("daemon.log"))
 }
 
@@ -412,13 +419,23 @@ pub(crate) fn runtime_open_options_no_follow() -> OpenOptions {
 
 pub(crate) fn redirect_stdio_to_daemon_log(config_path: &Path) -> Result<()> {
     let log_path = daemon_log_file_path(config_path)?;
-    #[cfg(target_os = "macos")]
-    crate::macos_privileged_files::protected_directory(log_path.parent().unwrap(), true)?;
-    if let Some(parent) = log_path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    let log_file = open_daemon_log_file(&log_path)?;
+    #[cfg(target_os = "linux")]
+    let log_file = if let Some(dir) = DAEMON_VOLATILE_RUNTIME_DIR.get() {
+        validate_unix_daemon_lock_parent(dir, unsafe { libc::geteuid() })?;
+        open_daemon_log_file(&log_path)?
+    } else {
+        crate::linux_privileged_files::open_daemon_log(&log_path)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let log_file = {
+        #[cfg(target_os = "macos")]
+        crate::macos_privileged_files::protected_directory(log_path.parent().unwrap(), true)?;
+        if let Some(parent) = log_path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
+        open_daemon_log_file(&log_path)?
+    };
 
     #[cfg(unix)]
     {
@@ -472,6 +489,15 @@ pub(crate) fn redirect_stdio_to_daemon_log(config_path: &Path) -> Result<()> {
 
 pub(crate) fn compact_daemon_log_if_needed(config_path: &Path) -> Result<bool> {
     let log_path = daemon_log_file_path(config_path)?;
+    #[cfg(target_os = "linux")]
+    if DAEMON_VOLATILE_RUNTIME_DIR.get().is_none() {
+        return crate::linux_privileged_files::compact_daemon_log(
+            &log_path,
+            DAEMON_LOG_MAX_BYTES,
+            DAEMON_LOG_RETAIN_BYTES,
+            unix_timestamp(),
+        );
+    }
     #[cfg(target_os = "macos")]
     crate::macos_privileged_files::protected_directory(log_path.parent().unwrap(), true)?;
     compact_log_file_if_needed(

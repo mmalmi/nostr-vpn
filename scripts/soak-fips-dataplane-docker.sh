@@ -90,7 +90,7 @@ dump_debug() {
     echo "--- $service daemon.state.json ---"
     "${COMPOSE[@]}" exec -T "$service" sh -lc "cat /root/.config/nvpn/daemon.state.json 2>/dev/null || true" || true
     echo "--- $service daemon.log ---"
-    "${COMPOSE[@]}" exec -T "$service" sh -lc "tail -n 240 /root/.config/nvpn/daemon.log 2>/dev/null || true" || true
+    "${COMPOSE[@]}" exec -T "$service" sh -lc 'log="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d" " -f1)/daemon.log"; tail -n 240 "$log" 2>/dev/null || true' || true
     echo "--- $service routes ---"
     "${COMPOSE[@]}" exec -T "$service" sh -lc "ip route || true" || true
     echo "--- $service nvpn cpu ---"
@@ -1116,7 +1116,7 @@ pipeline_sample_json() {
   local prefix="$2"
   local lines
   lines="$("${COMPOSE[@]}" exec -T "$service" sh -lc \
-    "grep '^\\[$prefix ' /root/.config/nvpn/daemon.log 2>/dev/null || true" | tr -d '\r')"
+    "log=\"/var/log/nvpn/\$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d' ' -f1)/daemon.log\"; grep '^\\[$prefix ' \"\$log\" 2>/dev/null || true" | tr -d '\r')"
   pipeline_lines_to_json "$lines"
 }
 

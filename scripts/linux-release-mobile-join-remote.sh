@@ -289,8 +289,11 @@ case "$MODE" in
     ;;
   ReadDaemonLog)
     [[ $# == 0 ]] || usage
-    log="$PROFILE_ROOT/daemon.log"
-    [[ -f "$log" && ! -L "$log" ]] || exit 1
+    log="$(
+      "$CLI" status --json --discover-secs 0 --config "$CONFIG" \
+        | python3 -c 'import json,sys; print(json.load(sys.stdin)["daemon"]["log_file"])'
+    )"
+    [[ "$log" == /* && -f "$log" && ! -L "$log" ]] || exit 1
     cat "$log"
     ;;
   Stop)

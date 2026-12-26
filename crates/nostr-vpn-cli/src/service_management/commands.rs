@@ -11,6 +11,8 @@ pub(crate) fn run_service_command(args: ServiceArgs) -> Result<()> {
 fn service_install(args: ServiceInstallArgs) -> Result<()> {
     #[cfg(target_os = "macos")]
     crate::macos_privileged_files::require_root()?;
+    #[cfg(target_os = "linux")]
+    crate::linux_privileged_files::require_root()?;
     #[cfg(target_os = "windows")]
     let config_path = windows_service_install_config_path(args.config)?;
 
@@ -42,9 +44,9 @@ fn service_install(args: ServiceInstallArgs) -> Result<()> {
         .with_context(|| format!("failed to canonicalize {}", executable.display()))?;
     let config_path = fs::canonicalize(&config_path)
         .with_context(|| format!("failed to canonicalize {}", config_path.display()))?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let log_path = daemon_log_file_path(&config_path)?;
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     if let Some(parent) = log_path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
@@ -68,7 +70,6 @@ fn service_install(args: ServiceInstallArgs) -> Result<()> {
             &config_path,
             &args.iface,
             args.mesh_refresh_interval_secs.max(1),
-            &log_path,
             args.force,
         )
     }
@@ -145,50 +146,6 @@ fn service_uninstall(args: ServiceUninstallArgs) -> Result<()> {
             "system service uninstall is not implemented on this platform"
         ))
     }
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn install_service_executable_copy(source: &Path, destination: &Path) -> Result<()> {
-    if let Ok(existing) = fs::canonicalize(destination)
-        && existing == source
-    {
-        return Ok(());
-    }
-
-    let parent = destination.parent().ok_or_else(|| {
-        anyhow!(
-            "service executable path has no parent: {}",
-            destination.display()
-        )
-    })?;
-    fs::create_dir_all(parent).with_context(|| format!("failed to create {}", parent.display()))?;
-
-    let temp = destination.with_extension(format!("tmp-{}", std::process::id()));
-    let copy_result = (|| -> Result<()> {
-        fs::copy(source, &temp).with_context(|| {
-            format!(
-                "failed to copy service executable from {} to {}",
-                source.display(),
-                temp.display()
-            )
-        })?;
-        #[cfg(unix)]
-        fs::set_permissions(&temp, fs::Permissions::from_mode(0o755))
-            .with_context(|| format!("failed to chmod {}", temp.display()))?;
-        fs::rename(&temp, destination).with_context(|| {
-            format!(
-                "failed to move {} into {}",
-                temp.display(),
-                destination.display()
-            )
-        })?;
-        Ok(())
-    })();
-
-    if copy_result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    copy_result
 }
 
 fn service_enable(args: ServiceControlArgs) -> Result<()> {

@@ -74,7 +74,7 @@ dump_debug() {
   echo "--- node-a: nvpn status ---"
   "${COMPOSE[@]}" exec -T node-a sh -lc "nvpn status --json --discover-secs 0 || true" || true
   echo "--- node-a: daemon log tail ---"
-  "${COMPOSE[@]}" exec -T node-a sh -lc "tail -n 200 /root/.config/nvpn/daemon.log 2>/dev/null || true" || true
+  "${COMPOSE[@]}" exec -T node-a sh -lc 'log="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d" " -f1)/daemon.log"; tail -n 200 "$log" 2>/dev/null || true' || true
   echo "--- node-b: nvpn status ---"
   "${COMPOSE[@]}" exec -T node-b sh -lc "nvpn status --json --discover-secs 0 || true" || true
   echo "--- node-b: iptables filter ---"

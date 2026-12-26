@@ -82,7 +82,7 @@ dump_debug() {
     echo "--- $node daemon.state.json ---"
     "${COMPOSE[@]}" exec -T "$node" sh -lc "cat /root/.config/nvpn/daemon.state.json 2>/dev/null || true" || true
     echo "--- $node daemon.log ---"
-    "${COMPOSE[@]}" exec -T "$node" sh -lc "tail -n 320 /root/.config/nvpn/daemon.log 2>/dev/null || true" || true
+    "${COMPOSE[@]}" exec -T "$node" sh -lc 'log="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d" " -f1)/daemon.log"; tail -n 320 "$log" 2>/dev/null || true' || true
     echo "--- $node routes ---"
     "${COMPOSE[@]}" exec -T "$node" sh -lc "ip route || true" || true
     echo "--- $node utun100 ---"
@@ -415,13 +415,14 @@ wait_for_network_change_rebind_after_marker() {
     if "${COMPOSE[@]}" exec -T "$node" sh -s -- "$marker" <<'SH'
 set -eu
 marker="$1"
+log_file="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d' ' -f1)/daemon.log"
 awk -v marker="$marker" '
   $0 ~ "NVPN_E2E_MARKER " marker { seen = 1; next }
   seen && /network change detected; refreshing FIPS endpoint state/ { changed = 1 }
   changed && /underlay carrier\(s\) rebound.*after network change \([1-9][0-9]*\)/ { rebound = 1 }
   seen && /restarted FIPS private mesh/ { restarted = 1 }
   END { exit (changed && rebound && !restarted) ? 0 : 1 }
-' /root/.config/nvpn/daemon.log
+' "$log_file"
 SH
     then
       return 0
@@ -430,7 +431,7 @@ SH
   done
 
   echo "fips roaming e2e failed: $label did not rebind its underlay carrier while preserving the FIPS endpoint" >&2
-  "${COMPOSE[@]}" exec -T "$node" sh -lc 'tail -n 180 /root/.config/nvpn/daemon.log' >&2 || true
+  "${COMPOSE[@]}" exec -T "$node" sh -lc 'log="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d" " -f1)/daemon.log"; tail -n 180 "$log"' >&2 || true
   exit 1
 }
 
@@ -440,7 +441,8 @@ mark_daemon_log() {
   "${COMPOSE[@]}" exec -T "$node" sh -s -- "$marker" <<'SH'
 set -eu
 marker="$1"
-printf 'NVPN_E2E_MARKER %s\n' "$marker" >> /root/.config/nvpn/daemon.log
+log_file="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d' ' -f1)/daemon.log"
+printf 'NVPN_E2E_MARKER %s\n' "$marker" >> "$log_file"
 SH
 }
 
@@ -452,13 +454,14 @@ assert_local_route_handshake_failures_bounded() {
   count="$("${COMPOSE[@]}" exec -T "$node" sh -s -- "$marker" <<'SH'
 set -eu
 marker="$1"
+log_file="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d' ' -f1)/daemon.log"
 awk -v marker="$marker" '
   $0 ~ "NVPN_E2E_MARKER " marker { seen = 1; next }
   seen && /Failed to send handshake message/ && /(Network is unreachable|No route to host|Host is unreachable|Can.t assign requested address|AddrNotAvailable|os error 49|os error 51|os error 65)/ {
     count++
   }
   END { print count + 0 }
-' /root/.config/nvpn/daemon.log
+' "$log_file"
 SH
   )"
   count="${count//$'\r'/}"
@@ -467,10 +470,11 @@ SH
     "${COMPOSE[@]}" exec -T "$node" sh -s -- "$marker" <<'SH' >&2 || true
 set -eu
 marker="$1"
+log_file="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d' ' -f1)/daemon.log"
 awk -v marker="$marker" '
   $0 ~ "NVPN_E2E_MARKER " marker { seen = 1; print; next }
   seen && (/Failed to send handshake message/ || /Local route unavailable/ || /request.*stale|stale.*advert/) { print }
-' /root/.config/nvpn/daemon.log | tail -n 120
+' "$log_file" | tail -n 120
 SH
     exit 1
   fi

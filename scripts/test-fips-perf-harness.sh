@@ -1171,7 +1171,7 @@ section = source[
     source.index("\nmark_daemon_log() {")
 ]
 program = section.split('awk -v marker="$marker" \'\n', 1)[1].split(
-    "\n' /root/.config/nvpn/daemon.log",
+    "\n' \"$log_file\"",
     1,
 )[0]
 

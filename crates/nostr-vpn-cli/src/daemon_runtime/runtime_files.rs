@@ -2,11 +2,6 @@ pub(crate) fn write_runtime_file_atomically(path: &Path, contents: &[u8]) -> Res
     write_runtime_file_atomically_with_mode(path, contents, 0o644, false)
 }
 
-#[cfg(target_os = "linux")]
-pub(crate) fn write_runtime_file_durably(path: &Path, contents: &[u8]) -> Result<()> {
-    write_runtime_file_atomically_with_mode(path, contents, 0o644, true)
-}
-
 pub(crate) fn write_private_runtime_file_atomically(
     path: &Path,
     contents: &[u8],
@@ -210,27 +205,37 @@ pub(crate) fn spawn_daemon_process(args: &ConnectArgs, config_path: &Path) -> Re
     }
 
     let log_file_path = daemon_log_file_path(config_path)?;
-    #[cfg(target_os = "macos")]
-    crate::macos_privileged_files::protected_directory(log_file_path.parent().unwrap(), true)?;
-    if let Some(parent) = log_file_path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    #[cfg(windows)]
-    {
-        // Windows append-only handles cannot truncate. Keep the separate write
-        // handle used by the Windows launcher, validating it before mutation.
-        let truncate_log = runtime_open_options_no_follow()
-            .create(true)
-            .write(true)
-            .open(&log_file_path)
-            .with_context(|| format!("failed to open {}", log_file_path.display()))?;
-        validate_daemon_runtime_file(&truncate_log, &log_file_path)?;
-        truncate_log
-            .set_len(0)
-            .with_context(|| format!("failed to truncate {}", log_file_path.display()))?;
-    }
-    let log_file = open_daemon_log_file(&log_file_path)?;
+    #[cfg(target_os = "linux")]
+    let log_file = if let Some(dir) = DAEMON_VOLATILE_RUNTIME_DIR.get() {
+        validate_unix_daemon_lock_parent(dir, unsafe { libc::geteuid() })?;
+        open_daemon_log_file(&log_file_path)?
+    } else {
+        crate::linux_privileged_files::open_daemon_log(&log_file_path)?
+    };
+    #[cfg(not(target_os = "linux"))]
+    let log_file = {
+        #[cfg(target_os = "macos")]
+        crate::macos_privileged_files::protected_directory(log_file_path.parent().unwrap(), true)?;
+        if let Some(parent) = log_file_path.parent() {
+            fs::create_dir_all(parent)
+                .with_context(|| format!("failed to create {}", parent.display()))?;
+        }
+        #[cfg(windows)]
+        {
+            // Windows append-only handles cannot truncate. Keep the separate write
+            // handle used by the Windows launcher, validating it before mutation.
+            let truncate_log = runtime_open_options_no_follow()
+                .create(true)
+                .write(true)
+                .open(&log_file_path)
+                .with_context(|| format!("failed to open {}", log_file_path.display()))?;
+            validate_daemon_runtime_file(&truncate_log, &log_file_path)?;
+            truncate_log
+                .set_len(0)
+                .with_context(|| format!("failed to truncate {}", log_file_path.display()))?;
+        }
+        open_daemon_log_file(&log_file_path)?
+    };
     #[cfg(not(windows))]
     log_file
         .set_len(0)

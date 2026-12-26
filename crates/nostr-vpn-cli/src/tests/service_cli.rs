@@ -311,7 +311,6 @@ fn linux_service_unit_runs_service_supervised_daemon() {
         Path::new("/home/example/.config/nvpn/config.toml"),
         "nvpn",
         60,
-        Path::new("/home/example/.local/state/nvpn/daemon.log"),
     )
     .expect("valid systemd service unit");
 
@@ -320,10 +319,26 @@ fn linux_service_unit_runs_service_supervised_daemon() {
     assert!(unit.contains("Requires=nvpn-egress-guard.service"));
     assert!(unit.contains("--iface \"nvpn\""));
     assert!(unit.contains("--mesh-refresh-interval-secs 60"));
-    assert!(unit.contains("StandardOutput=append:/home/example/.local/state/nvpn/daemon.log"));
-    assert!(unit.contains("StandardError=append:/home/example/.local/state/nvpn/daemon.log"));
-    assert!(!unit.contains("StandardOutput=append:\""));
-    assert!(!unit.contains("StandardError=append:\""));
+    assert!(!unit.contains("StandardOutput"));
+    assert!(!unit.contains("StandardError"));
+    assert!(!crate::linux_service_unit_has_legacy_log_redirect(&unit));
+    assert!(crate::strip_legacy_linux_service_log_redirects(&unit).is_none());
+}
+
+#[test]
+fn linux_service_unit_strips_legacy_log_redirects_preserving_identity() {
+    let config = Path::new("/home/example/.config/nvpn/config.toml");
+    let legacy = "[Unit]\nDescription=Nostr VPN daemon\nAfter=nvpn-egress-guard.service network-online.target\n\n[Service]\nType=simple\nExecStart=\"/usr/local/bin/nvpn\" daemon --service --config \"/home/example/.config/nvpn/config.toml\" --iface \"nvpn\" --mesh-refresh-interval-secs 60\nRestart=always\nRestartSec=3\nStandardOutput=append:/home/example/.config/nvpn/daemon.log\nStandardError=append:/home/example/.config/nvpn/daemon.log\n\n[Install]\nWantedBy=multi-user.target\n";
+
+    assert!(crate::linux_service_unit_has_legacy_log_redirect(legacy));
+    let cleaned = crate::strip_legacy_linux_service_log_redirects(legacy)
+        .expect("legacy unit should be remediated");
+    assert!(!cleaned.contains("StandardOutput"));
+    assert!(!cleaned.contains("StandardError"));
+    assert!(!crate::linux_service_unit_has_legacy_log_redirect(&cleaned));
+    assert!(linux_service_unit_matches_config(&cleaned, config));
+    assert!(cleaned.contains("Restart=always\n"));
+    assert!(cleaned.contains("WantedBy=multi-user.target\n"));
 }
 
 #[test]
@@ -341,7 +356,6 @@ fn linux_service_unit_parser_extracts_service_executable() {
         Path::new("/home/example/.config/nvpn/config.toml"),
         "nvpn",
         20,
-        Path::new("/home/example/.local/state/nvpn/daemon.log"),
     )
     .expect("valid systemd service unit");
 
@@ -359,7 +373,6 @@ fn linux_service_unit_parser_extracts_exact_config_identity() {
         config,
         "nvpn",
         20,
-        Path::new("/home/example/.local/state/nvpn/daemon.log"),
     )
     .expect("valid systemd service unit");
 
@@ -381,7 +394,7 @@ fn linux_service_unit_rejects_injected_directives_in_every_input() {
         "nvpn\rExecStartPost=/bin/false",
         "nvpn\0suffix",
     ] {
-        for field in 0..4 {
+        for field in 0..3 {
             let executable = if field == 0 {
                 injected
             } else {
@@ -393,18 +406,12 @@ fn linux_service_unit_rejects_injected_directives_in_every_input() {
                 "/etc/nvpn/config.toml"
             };
             let iface = if field == 2 { injected } else { "nvpn" };
-            let log = if field == 3 {
-                injected
-            } else {
-                "/var/log/nvpn.log"
-            };
             assert!(
                 crate::linux_service_unit_content(
                     Path::new(executable),
                     Path::new(config),
                     iface,
                     20,
-                    Path::new(log)
                 )
                 .is_err(),
                 "injected field {field} must be rejected before installing a unit"
@@ -416,20 +423,18 @@ fn linux_service_unit_rejects_injected_directives_in_every_input() {
 #[test]
 fn linux_service_unit_keeps_specifiers_and_environment_references_literal() {
     let config = Path::new("/srv/nvpn/%n/${USER}/with \\\"quotes\\\"/config.toml");
-    let log = Path::new("/srv/nvpn/%n/${USER}/daemon.log");
     let unit = crate::linux_service_unit_content(
         Path::new("/usr/local/bin/nvpn"),
         config,
         "${USER}",
         20,
-        log,
     )
     .expect("literal metacharacters are supported");
 
     assert!(unit.contains("--config \"/srv/nvpn/%%n/$${USER}/"));
     assert!(unit.contains("--iface \"$${USER}\""));
-    assert!(unit.contains("StandardOutput=append:/srv/nvpn/%%n/${USER}/daemon.log\n"));
-    assert!(unit.contains("StandardError=append:/srv/nvpn/%%n/${USER}/daemon.log\n"));
+    assert!(!unit.contains("StandardOutput"));
+    assert!(!unit.contains("StandardError"));
     assert!(linux_service_unit_matches_config(&unit, config));
 }
 
@@ -593,7 +598,6 @@ fn systemd_verifies_daemon_and_early_guard_unit_dependencies() {
         Path::new("/home/example/config.toml"),
         "nvpn",
         60,
-        Path::new("/tmp/nvpn.log"),
     )
     .unwrap();
     let guard_path = directory.join("nvpn-egress-guard.service");
@@ -635,7 +639,6 @@ fn linux_service_ownership_accepts_relative_and_symlink_config_identity() {
         &canonical,
         "nvpn",
         20,
-        &directory.join("daemon.log"),
     )
     .unwrap();
     let mut relative = PathBuf::new();

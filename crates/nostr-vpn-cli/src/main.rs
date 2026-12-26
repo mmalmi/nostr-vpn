@@ -21,6 +21,8 @@ mod linux_exit_intent;
 mod linux_host_network;
 #[cfg(target_os = "linux")]
 mod linux_network;
+#[cfg(target_os = "linux")]
+mod linux_privileged_files;
 #[cfg(any(target_os = "macos", test))]
 mod macos_network;
 #[cfg(target_os = "macos")]
@@ -212,7 +214,8 @@ pub(crate) use crate::service_management::{
 pub(crate) use crate::service_management::{
     linux_service_binary_path, linux_service_config_path_from_unit_contents,
     linux_service_executable_path_from_unit_contents, linux_service_status_from_show_output,
-    linux_service_unit_content, linux_service_unit_matches_config,
+    linux_service_unit_content, linux_service_unit_has_legacy_log_redirect,
+    linux_service_unit_matches_config, strip_legacy_linux_service_log_redirects,
 };
 pub(crate) use crate::session_runtime::*;
 #[cfg(target_os = "linux")]

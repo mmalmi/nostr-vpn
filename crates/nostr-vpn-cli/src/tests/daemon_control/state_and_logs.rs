@@ -775,6 +775,25 @@ fn fips_runtime_state_rejects_far_future_peer_timestamps() {
     assert_eq!(state.peers[0].last_handshake_at, None);
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn daemon_status_uses_protected_log_path_outside_config_dir() {
+    let dir = std::env::temp_dir().join(format!(
+        "nvpn-linux-log-status-{:032x}",
+        rand::random::<u128>()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config.toml");
+    fs::write(&config, "").unwrap();
+    let status = crate::daemon_status(&config).unwrap();
+    let expected = crate::linux_privileged_files::log_file_path(&config).unwrap();
+    assert_eq!(status.log_file, expected);
+    assert!(status.log_file.starts_with("/var/log/nvpn"));
+    assert!(!status.log_file.starts_with(&dir));
+    assert!(!dir.join("daemon.log").exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn daemon_status_ignores_user_folder_pid_and_state() {

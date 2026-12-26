@@ -96,7 +96,7 @@ dump_debug() {
     echo "--- $node daemon.state.json ---"
     "${COMPOSE[@]}" exec -T "$node" sh -lc "cat /root/.config/nvpn/daemon.state.json 2>/dev/null || true" || true
     echo "--- $node daemon.log ---"
-    "${COMPOSE[@]}" exec -T "$node" sh -lc "tail -n 200 /root/.config/nvpn/daemon.log 2>/dev/null || true" || true
+    "${COMPOSE[@]}" exec -T "$node" sh -lc 'log="/var/log/nvpn/$(printf %s /root/.config/nvpn/config.toml | sha256sum | cut -d" " -f1)/daemon.log"; tail -n 200 "$log" 2>/dev/null || true' || true
     echo "--- $node routes ---"
     "${COMPOSE[@]}" exec -T "$node" sh -lc "ip route || true" || true
     echo "--- $node utun100 ---"
