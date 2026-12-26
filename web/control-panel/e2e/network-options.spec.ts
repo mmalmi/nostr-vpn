@@ -25,6 +25,7 @@ async function open(page: Page, network: Partial<NetworkView> = {}) {
     ...network,
   });
   const home = ui.networks[0];
+  ui.networks.push({ ...home, id: 'cabin', name: 'Cabin', enabled: false, networkId: 'aabbccdd', participants: [] });
   const requests: { path: string; body: Record<string, unknown> }[] = [];
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api/', '');
@@ -40,6 +41,9 @@ async function open(page: Page, network: Partial<NetworkView> = {}) {
         policyExampleToml: body.policyToml ? '' : EXAMPLE,
       });
     }
+    if (path === 'rename_network') home.name = String(body.name);
+    if (path === 'set_network_enabled') ui.networks.forEach((item) => (item.enabled = item.id === body.networkId));
+    if (path === 'remove_network') ui.networks = ui.networks.filter((item) => item.id !== body.networkId);
     if (path === 'set_network_approved_route') home.participants[0].approvedRoutes = [body.cidr];
     await route.fulfill({ json: ui });
   });
@@ -80,7 +84,7 @@ test('access rules start from an example and can be removed', async ({ page }) =
   const requests = await open(page);
   await page.getByRole('button', { name: 'Network options' }).click();
   await page.getByText('Edit rules').click();
-  const save = page.getByRole('button', { name: 'Save', exact: true });
+  const save = page.locator('.options').getByRole('button', { name: 'Save', exact: true });
   await expect(save).toBeDisabled();
   await page.getByRole('button', { name: 'Start from an example' }).click();
   await save.click();
@@ -101,6 +105,36 @@ test('people who are not admins only see what is in use', async ({ page }) => {
   await expect(page.getByLabel('Use networks shared by other devices')).toBeChecked();
   await expect(page.getByRole('heading', { name: 'Network DNS' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Access rules' })).toHaveCount(0);
+  await expect(page.getByLabel('Name', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Network ID', { exact: true })).toBeVisible();
+});
+
+test('the name, network ID and saved networks live here, not in Settings', async ({ page }) => {
+  const requests = await open(page);
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'This Device' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Networks' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Devices' }).click();
+  await page.getByRole('button', { name: 'Network options' }).click();
+  const save = page.locator('.network-form').getByRole('button', { name: 'Save', exact: true });
+  await expect(save).toBeDisabled();
+  await page.getByLabel('Name', { exact: true }).fill('House');
+  await save.click();
+  await expect(save).toBeDisabled();
+  // The network ID was left alone, so it is not sent.
+  expect(requests).toEqual([{ path: 'rename_network', body: { networkId: 'test', name: 'House' } }]);
+
+  await expect(page.getByRole('button', { name: 'Activate Cabin' })).toBeHidden();
+  await page.getByText('Saved networks (1)').click();
+  await page.getByRole('button', { name: 'Activate Cabin' }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Cabin');
+  await expect(page.getByLabel('Network ID', { exact: true })).toHaveValue('aabb-ccdd');
+
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Delete this network' }).click();
+  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible();
+  expect(requests.at(-1)).toEqual({ path: 'remove_network', body: { networkId: 'cabin' } });
 });
 
 test('a device asking to share a network is shown up front', async ({ page }) => {

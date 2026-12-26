@@ -866,54 +866,6 @@
 
             <Border Style="{StaticResource Card}">
               <StackPanel>
-                <TextBlock Text="Networks" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
-                <Grid>
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <TextBox Text="{Binding NetworkNameInput, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
-                  <Button Grid.Column="1" Content="Add" Command="{Binding AddNetworkCommand}" />
-                </Grid>
-                <Grid Margin="0,12,0,0">
-                  <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="110" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                  </Grid.ColumnDefinitions>
-                  <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="Auto" />
-                  </Grid.RowDefinitions>
-                  <TextBlock Text="Active" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
-                  <TextBox Grid.Column="1" Text="{Binding NetworkNameDraft, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" />
-                  <Button Grid.Column="2" Content="Save" Command="{Binding SaveNetworkNameCommand}" Margin="0,0,0,8" />
-                  <TextBlock Grid.Row="1" Text="Network ID" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
-                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding NetworkMeshIdDraft, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
-                  <StackPanel Grid.Row="1" Grid.Column="2" Orientation="Horizontal">
-                    <Button Content="Copy" Command="{Binding CopyNetworkIdCommand}" Margin="0,0,8,0" />
-                    <Button Content="Save" Command="{Binding SaveNetworkMeshIdCommand}" />
-                  </StackPanel>
-                </Grid>
-                <Button Content="Remove this network" Margin="0,8,0,0" HorizontalAlignment="Left" Tag="{Binding ActiveNetwork.Id}" Click="RemoveNetwork_Click" Visibility="{Binding HasActiveNetwork, Converter={StaticResource BoolToVisibility}}" />
-                <ItemsControl ItemsSource="{Binding InactiveNetworks}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                      <DockPanel Margin="0,10,0,0">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                          <Button Content="Activate" Tag="{Binding Id}" Click="ActivateNetwork_Click" Margin="0,0,8,0" />
-                          <Button Content="Remove" Tag="{Binding Id}" Click="RemoveNetwork_Click" />
-                        </StackPanel>
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
-                      </DockPanel>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-              </StackPanel>
-            </Border>
-
-            <Border Style="{StaticResource Card}">
-              <StackPanel>
                 <DockPanel LastChildFill="True" Margin="0,0,0,10">
                   <TextBlock DockPanel.Dock="Right"
                              Text="{Binding SystemVersionLabel}"

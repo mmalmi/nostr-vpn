@@ -46,6 +46,9 @@ stubs. `just mobile-test-kit-device` exercises physical TUN traffic, and
 DNS servers, DNS by domain, access rules and the shared-network switch live on
 one "Network options" page opened from Devices on every platform, the web panel
 included. Keep them out of Settings, which holds this device's own preferences.
+On desktop and the web panel the page also holds the network's name and ID, the
+other saved networks, and Delete at the bottom; phones show these on Devices.
+New networks are added from the network menu.
 Sections that are not in use stay collapsed, and people who are not admins only
 see the ones in use. Custom IPs and shared networks for a single device sit in a
 collapsed section of that device's details.

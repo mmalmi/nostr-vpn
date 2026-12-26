@@ -29,3 +29,20 @@ export function formatBytes(value: number): string {
 export function routeList(value: string[]): string {
   return value.length > 0 ? value.join(', ') : '-';
 }
+
+export function displayNetworkId(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= 4 || !/^[0-9a-f]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return trimmed.match(/.{1,4}/g)?.join('-') ?? trimmed;
+}
+
+export function normalizeNetworkIdInput(value: string): string {
+  const trimmed = value.trim();
+  const compact = trimmed.replace(/[\s-]/g, '');
+  if (!compact && /^[\s-]*$/.test(trimmed)) {
+    return '';
+  }
+  return compact && /^[0-9a-f]+$/i.test(compact) ? compact.toLowerCase() : trimmed;
+}

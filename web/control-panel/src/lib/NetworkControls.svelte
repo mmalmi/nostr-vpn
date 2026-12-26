@@ -1,14 +1,24 @@
 <script lang="ts">
   import { tick } from 'svelte';
+  import CopyButton from './CopyButton.svelte';
+  import { displayNetworkId, normalizeNetworkIdInput } from './format';
   import type { NetworkView, ParticipantView } from './types';
 
   export let network: NetworkView;
+  export let savedNetworks: NetworkView[] = [];
   export let acceptRoutes = true;
   export let busy = false;
   export let participantName: (participant: ParticipantView) => string;
   export let run: (path: string, body: Record<string, unknown>, label: string) => Promise<boolean>;
+  export let onActivate: (network: NetworkView) => Promise<void>;
+  export let onRemove: (network: NetworkView) => Promise<void>;
+  export let onCopied: (event: CustomEvent<{ label: string }>) => void;
   export let onBack: () => void;
 
+  let nameDraft = '';
+  let networkIdDraft = '';
+  let syncedName = '';
+  let syncedId = '';
   let splitDomainDraft = '';
   let splitTargetsDraft = '';
   let policyDraft = '';
@@ -16,14 +26,22 @@
   let syncedPolicy = '';
 
   $: savedPolicy = network.policyToml ?? '';
+  $: savedName = network.name;
+  $: savedId = displayNetworkId(network.networkId);
+  // Follow saved values, but never replace what someone is still typing.
   $: {
-    const id = network.id ?? '';
-    if (id !== syncedNetworkId || policyDraft === syncedPolicy) {
-      policyDraft = savedPolicy;
-    }
-    syncedNetworkId = id;
+    const switched = network.id !== syncedNetworkId;
+    if (switched || policyDraft === syncedPolicy) policyDraft = savedPolicy;
+    if (switched || nameDraft === syncedName) nameDraft = savedName;
+    if (switched || networkIdDraft === syncedId) networkIdDraft = savedId;
+    syncedNetworkId = network.id;
     syncedPolicy = savedPolicy;
+    syncedName = savedName;
+    syncedId = savedId;
   }
+  $: nameChanged = Boolean(nameDraft.trim()) && nameDraft.trim() !== savedName;
+  $: idChanged = Boolean(normalizeNetworkIdInput(networkIdDraft))
+    && normalizeNetworkIdInput(networkIdDraft) !== normalizeNetworkIdInput(network.networkId);
 
   $: isAdmin = Boolean(network.localIsAdmin);
   $: servers = network.dnsNodeNpubs ?? [];
@@ -44,6 +62,23 @@
   function serverName(npub: string): string {
     const participant = network.participants.find((item) => item.npub === npub);
     return participant ? participantName(participant) : npub;
+  }
+
+  async function saveNetwork() {
+    const networkId = network.id;
+    const meshId = normalizeNetworkIdInput(networkIdDraft);
+    const saveId = idChanged;
+    if (nameChanged) {
+      const ok = await run('/api/rename_network', { networkId, name: nameDraft.trim() }, 'Saving network');
+      if (!ok) return;
+    }
+    if (saveId) {
+      const ok = await run('/api/set_network_mesh_id', { networkId, meshId }, 'Saving network ID');
+      if (!ok) return;
+    }
+    await tick();
+    nameDraft = network.name;
+    networkIdDraft = displayNetworkId(network.networkId);
   }
 
   async function saveDns(dnsNodeNpubs: string[], dnsOverride: boolean) {
@@ -124,6 +159,37 @@
       <p>{network.name}{isAdmin ? '' : ' · Only admins can change DNS and access rules'}</p>
     </div>
   </header>
+
+  <div class="panel">
+    <div class="section-heading">
+      <h3>Network</h3>
+      {#if !network.enabled}
+        <button type="button" class="small-button primary" disabled={busy} on:click={() => onActivate(network)}>
+          Activate
+        </button>
+      {/if}
+    </div>
+    {#if isAdmin}
+      <form class="network-form" on:submit|preventDefault={saveNetwork}>
+        <label>
+          <span>Name</span>
+          <input bind:value={nameDraft} autocomplete="off" disabled={busy} />
+        </label>
+        <label>
+          <span>Network ID</span>
+          <input bind:value={networkIdDraft} autocomplete="off" spellcheck="false" disabled={busy} />
+        </label>
+        <CopyButton value={network.networkId} label="Network ID" on:copied={onCopied} />
+        <button type="submit" class="small-button" disabled={busy || !(nameChanged || idChanged)}>Save</button>
+      </form>
+    {:else}
+      <div class="option-row network-id">
+        <span class="option-role">Network ID</span>
+        <strong>{savedId}</strong>
+        <CopyButton value={network.networkId} label="Network ID" on:copied={onCopied} />
+      </div>
+    {/if}
+  </div>
 
   <div class="panel">
     <div class="section-heading"><h3>Shared networks</h3></div>
@@ -289,4 +355,43 @@
       {/if}
     </div>
   {/if}
+
+  {#if savedNetworks.length > 0}
+    <div class="panel">
+      <details class="options">
+        <summary>Saved networks ({savedNetworks.length})</summary>
+        <div class="options-body">
+          {#each savedNetworks as saved (saved.id)}
+            <div class="option-row">
+              <span>{saved.name}</span>
+              <button
+                type="button"
+                class="small-button"
+                aria-label={`Activate ${saved.name}`}
+                disabled={busy}
+                on:click={() => onActivate(saved)}
+              >
+                Activate
+              </button>
+              <button
+                type="button"
+                class="small-button"
+                aria-label={`Remove ${saved.name}`}
+                disabled={busy}
+                on:click={() => onRemove(saved)}
+              >
+                Remove
+              </button>
+            </div>
+          {/each}
+        </div>
+      </details>
+    </div>
+  {/if}
+
+  <div class="button-row">
+    <button type="button" class="small-button danger" disabled={busy} on:click={() => onRemove(network)}>
+      Delete this network
+    </button>
+  </div>
 </section>

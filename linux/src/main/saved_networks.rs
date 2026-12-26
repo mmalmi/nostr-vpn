@@ -265,21 +265,7 @@ fn saved_network_row(
     text.append(&subtitle);
     header.append(&text);
 
-    let activate = icon_text_button("Activate", "go-next-symbolic");
-    {
-        let app = app.clone();
-        let network_id = network.id.clone();
-        activate.connect_clicked(move |_| {
-            dispatch(
-                &app,
-                NativeAppAction::SetNetworkEnabled {
-                    network_id: network_id.clone(),
-                    enabled: true,
-                },
-            );
-        });
-    }
-    header.append(&activate);
+    header.append(&activate_network_button(app, network));
 
     let remove = gtk::Button::from_icon_name("edit-delete-symbolic");
     remove.set_tooltip_text(Some("Remove network"));
@@ -356,6 +342,24 @@ fn saved_network_row(
 
     expander.set_child(Some(&body));
     parent.append(&expander);
+}
+
+fn activate_network_button(app: &AppRef, network: &NativeNetworkState) -> gtk::Button {
+    let activate = icon_text_button("Activate", "go-next-symbolic");
+    {
+        let app = app.clone();
+        let network_id = network.id.clone();
+        activate.connect_clicked(move |_| {
+            dispatch(
+                &app,
+                NativeAppAction::SetNetworkEnabled {
+                    network_id: network_id.clone(),
+                    enabled: true,
+                },
+            );
+        });
+    }
+    activate
 }
 
 fn save_saved_network_name(app: &AppRef, network_id: &str, input: &gtk::Entry) {

@@ -148,6 +148,10 @@ fn build_network_options_page(app: &AppRef, page: &gtk::Box, state: &NativeAppSt
         ));
     }
 
+    if let Some(network) = &network {
+        page.append(&network_card(app, network));
+    }
+
     let shared = card();
     section_header(&shared, "Shared networks", "");
     switch_row(
@@ -181,6 +185,182 @@ fn build_network_options_page(app: &AppRef, page: &gtk::Box, state: &NativeAppSt
     if network.local_is_admin || network.policy_enabled {
         page.append(&access_rules_card(app, &network));
     }
+    append_saved_networks(app, page, state, &network);
+
+    let delete = icon_text_button("Delete network", "edit-delete-symbolic");
+    delete.add_css_class("destructive-action");
+    delete.set_halign(gtk::Align::Start);
+    connect_remove_network_confirmation(
+        &delete,
+        app,
+        network.id.clone(),
+        display_network_name(&network),
+    );
+    page.append(&delete);
+}
+
+fn network_card(app: &AppRef, network: &NativeNetworkState) -> gtk::Box {
+    let content = card();
+    let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    section_header(&header, "Network", "");
+    if !network.enabled {
+        let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        spacer.set_hexpand(true);
+        header.append(&spacer);
+        header.append(&activate_network_button(app, network));
+    }
+    content.append(&header);
+
+    if network.local_is_admin {
+        let input = entry("Network name", &app.borrow().drafts.network_name);
+        {
+            let app = app.clone();
+            input.connect_changed(move |entry| {
+                app.borrow_mut().drafts.network_name = entry.text().to_string();
+            });
+        }
+        content.append(&network_field_row(
+            app,
+            network,
+            "Name",
+            &input,
+            None,
+            save_active_network_name,
+        ));
+    }
+
+    let copy = gtk::Button::from_icon_name("edit-copy-symbolic");
+    copy.set_tooltip_text(Some("Copy network ID"));
+    {
+        let network_id = network.network_id.clone();
+        copy.connect_clicked(move |_| copy_text(&network_id));
+    }
+    if network.local_is_admin {
+        let input = entry("Network ID", &app.borrow().drafts.mesh_id);
+        {
+            let app = app.clone();
+            input.connect_changed(move |entry| {
+                app.borrow_mut().drafts.mesh_id = entry.text().to_string();
+            });
+        }
+        content.append(&network_field_row(
+            app,
+            network,
+            "Network ID",
+            &input,
+            Some(&copy),
+            save_active_network_mesh_id,
+        ));
+    } else {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.append(&field_label("Network ID"));
+        let value = gtk::Label::new(Some(&display_network_id(&network.network_id)));
+        value.set_xalign(0.0);
+        value.set_selectable(true);
+        value.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        row.append(&value);
+        row.append(&copy);
+        content.append(&row);
+    }
+    content
+}
+
+fn field_label(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.set_width_chars(10);
+    label.set_xalign(0.0);
+    label.add_css_class("dim-label");
+    label
+}
+
+fn network_field_row(
+    app: &AppRef,
+    network: &NativeNetworkState,
+    label: &str,
+    input: &gtk::Entry,
+    copy: Option<&gtk::Button>,
+    save_value: fn(&AppRef, &str),
+) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.append(&field_label(label));
+    input.set_hexpand(true);
+    input.update_property(&[gtk::accessible::Property::Label(label)]);
+    row.append(input);
+    if let Some(copy) = copy {
+        row.append(copy);
+    }
+    let save = gtk::Button::with_label("Save");
+    {
+        let app = app.clone();
+        let network_id = network.id.clone();
+        input.connect_activate(move |_| save_value(&app, &network_id));
+    }
+    {
+        let app = app.clone();
+        let network_id = network.id.clone();
+        save.connect_clicked(move |_| save_value(&app, &network_id));
+    }
+    row.append(&save);
+    row
+}
+
+fn save_active_network_name(app: &AppRef, network_id: &str) {
+    let name = app.borrow().drafts.network_name.trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    dispatch(
+        app,
+        NativeAppAction::RenameNetwork {
+            network_id: network_id.to_string(),
+            name,
+        },
+    );
+}
+
+fn save_active_network_mesh_id(app: &AppRef, network_id: &str) {
+    let mesh_id = normalize_network_id_input(&app.borrow().drafts.mesh_id);
+    if mesh_id.is_empty() {
+        return;
+    }
+    dispatch(
+        app,
+        NativeAppAction::SetNetworkMeshId {
+            network_id: network_id.to_string(),
+            mesh_id,
+        },
+    );
+}
+
+fn append_saved_networks(
+    app: &AppRef,
+    page: &gtk::Box,
+    state: &NativeAppState,
+    shown: &NativeNetworkState,
+) {
+    let saved = state
+        .networks
+        .iter()
+        .filter(|network| !network.enabled && network.id != shown.id)
+        .collect::<Vec<_>>();
+    if saved.is_empty() {
+        return;
+    }
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    body.set_margin_top(10);
+    for network in &saved {
+        saved_network_row(app, &body, network, state);
+    }
+    let expanded = app.borrow().saved_networks_expanded;
+    let content = card();
+    content.append(&remembered_expander(
+        app,
+        &format!("Saved networks ({})", saved.len()),
+        expanded,
+        |model, expanded| model.saved_networks_expanded = expanded,
+        &body,
+    ));
+    page.append(&content);
 }
 
 fn network_dns_card(app: &AppRef, network: &NativeNetworkState) -> gtk::Box {

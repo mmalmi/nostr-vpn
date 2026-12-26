@@ -18,8 +18,12 @@ mod network_options_tests {
         found
     }
 
+    fn count(root: &gtk::Box, text: &str) -> usize {
+        all::<gtk::Label>(root.upcast_ref()).iter().filter(|label| label.text() == text).count()
+    }
+
     fn has_text(root: &gtk::Box, text: &str) -> bool {
-        all::<gtk::Label>(root.upcast_ref()).iter().any(|label| label.text() == text)
+        count(root, text) > 0
     }
 
     fn button(root: &gtk::Box, label: &str) -> gtk::Button {
@@ -91,14 +95,22 @@ mod network_options_tests {
             networks: vec![NativeNetworkState {
                 id: "home".to_string(),
                 name: "Home".to_string(),
+                network_id: "12345678".to_string(),
                 enabled: true,
                 local_is_admin: true,
                 participants: vec![person("server"), person("laptop")],
                 policy_example_toml: "example rules".to_string(),
                 ..NativeNetworkState::default()
+            }, NativeNetworkState {
+                id: "cabin".to_string(),
+                name: "Cabin".to_string(),
+                local_is_admin: true,
+                ..NativeNetworkState::default()
             }],
             ..NativeAppState::default()
         };
+        let state = model.state.clone();
+        model.drafts.sync_from_state(&state);
         let app = Rc::new(RefCell::new(model));
         render(&app);
         assert!(!has_text(&content, "Access rules"), "Devices stays free of network options");
@@ -113,10 +125,21 @@ mod network_options_tests {
         assert!(!expander(&content, "DNS by domain").is_expanded());
         assert!(!expander(&content, "Edit rules").is_expanded());
 
+        // The network's own name and ID, and the networks kept for later.
+        // The saved network has a name field as well.
+        assert_eq!(count(&content, "Name"), 2);
+        button(&content, "Delete network");
+        let saved = expander(&content, "Saved networks (1)");
+        assert!(!saved.is_expanded());
+        let saved = saved.child().and_downcast::<gtk::Box>().unwrap();
+        assert!(has_text(&saved, "Cabin") && !has_text(&saved, "Home"));
+        button(&saved, "Activate");
+
         expander(&content, "Edit rules").set_expanded(true);
-        assert!(!button(&content, "Save").is_sensitive());
-        button(&content, "Start from an example").emit_clicked();
-        assert!(button(&content, "Save").is_sensitive());
+        let rules = || expander(&content, "Edit rules").child().and_downcast::<gtk::Box>().unwrap();
+        assert!(!button(&rules(), "Save").is_sensitive());
+        button(&rules(), "Start from an example").emit_clicked();
+        assert!(button(&rules(), "Save").is_sensitive());
 
         // Another change arrives before the rules are saved.
         {
@@ -153,8 +176,13 @@ mod network_options_tests {
         render(&app);
         assert!(has_text(&content, "Shared networks"));
         assert!(!has_text(&content, "Network DNS") && !has_text(&content, "Access rules"));
+        assert_eq!(count(&content, "Name"), 1, "only the saved network, which is ours");
+        assert!(has_text(&content, "1234-5678"));
 
         button(&content, "Devices").emit_clicked();
         assert!(app.borrow().page == Page::Devices);
+
+        set_page(&app, Page::Settings);
+        assert!(!has_text(&content, "Networks") && !has_text(&content, "Network ID"));
     }
 }

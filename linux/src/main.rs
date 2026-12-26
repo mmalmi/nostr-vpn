@@ -216,6 +216,7 @@ struct AppModel {
     device_network_expanded: bool,
     domain_dns_expanded: bool,
     access_rules_expanded: bool,
+    saved_networks_expanded: bool,
     /// Unsaved access rules and the network they belong to. Saving rebuilds the
     /// page, and a rejected edit must not be lost with it.
     access_rules_draft: Option<(String, String)>,
@@ -295,6 +296,7 @@ impl AppModel {
             device_network_expanded: false,
             domain_dns_expanded: false,
             access_rules_expanded: false,
+            saved_networks_expanded: false,
             access_rules_draft: None,
         }
     }

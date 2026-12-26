@@ -598,7 +598,6 @@ code {
 
 .detail-list,
 .stack,
-.network-list,
 .choice-list {
   display: grid;
   gap: 10px;
@@ -877,8 +876,7 @@ code {
 }
 
 .request-row,
-.issue-row,
-.network-row {
+.issue-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -888,8 +886,7 @@ code {
 }
 
 .request-row + .request-row,
-.issue-row + .issue-row,
-.network-row + .network-row {
+.issue-row + .issue-row {
   border-top: 1px solid var(--border-soft);
 }
 
@@ -1182,16 +1179,22 @@ input.invalid {
   margin-bottom: 12px;
 }
 
-.network-row {
-  align-items: flex-end;
+.network-id > span:first-child {
+  flex: none;
 }
 
-.network-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
-  gap: 10px;
+.network-id strong {
   flex: 1;
   min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.network-form {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr) auto auto;
+  align-items: end;
+  gap: 8px;
 }
 
 .qr-frame {
@@ -1451,13 +1454,24 @@ input.invalid {
 
 @media (max-width: 620px) {
   .form-grid,
-  .network-fields,
   .detail-list.two-column {
     grid-template-columns: 1fr;
   }
 
   .options .domain-form {
     grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .network-form {
+    grid-template-columns: auto auto 1fr;
+  }
+
+  .network-form label {
+    grid-column: 1 / -1;
+  }
+
+  .network-form button {
+    justify-self: start;
   }
 
   .options .domain-form input:first-child {
@@ -1473,7 +1487,6 @@ input.invalid {
     text-align: left;
   }
 
-  .network-row,
   .request-row {
     align-items: flex-start;
     flex-direction: column;

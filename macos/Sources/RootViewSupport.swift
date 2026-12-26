@@ -72,13 +72,6 @@ extension RootView {
         manager.copiedValue == copied && (copied != .peerNpub || manager.copiedPeerNpub == peerNpub)
     }
 
-    func networkNameBinding(_ network: NativeNetworkState) -> Binding<String> {
-        Binding(
-            get: { networkNameDrafts[network.id] ?? network.name },
-            set: { networkNameDrafts[network.id] = $0 }
-        )
-    }
-
     func activateNetwork(_ network: NativeNetworkState) {
         guard !network.enabled else { return }
         shownNetworkId = network.id
@@ -188,12 +181,6 @@ extension RootView {
             paidExitAsn = seller.asn == 0 ? "" : String(seller.asn)
         }
         lastSyncedPaidExitSeller = state.paidExitSeller
-
-        for network in state.networks {
-            if networkNameDrafts[network.id] == nil {
-                networkNameDrafts[network.id] = network.name
-            }
-        }
 
         if let network = shownNetwork {
             let participants = sortedParticipants(network)

@@ -9,7 +9,13 @@
   import FileTransfers from './lib/FileTransfers.svelte';
   import DeviceNetworkControls from './lib/DeviceNetworkControls.svelte';
   import NetworkControls from './lib/NetworkControls.svelte';
-  import { formatBytes, nonEmpty, shortMiddle } from './lib/format';
+  import {
+    displayNetworkId,
+    formatBytes,
+    nonEmpty,
+    normalizeNetworkIdInput,
+    shortMiddle,
+  } from './lib/format';
   import nostrVpnIcon from './lib/nostr-vpn-icon.svg';
   import type {
     HealthIssue,
@@ -59,8 +65,6 @@
   let exitSearch = '';
   let aliasDrafts: Record<string, string> = {};
   let endpointHintDrafts: Record<string, string> = {};
-  let networkNameDrafts: Record<string, string> = {};
-  let meshIdDrafts: Record<string, string> = {};
   let wireguardExitConfigDraft = '';
   let wireguardDirty = false;
   let wireguardConfigFileInput: HTMLInputElement | null = null;
@@ -191,7 +195,6 @@
     if (firstState || !wireguardDirty) {
       syncWireGuard(next);
     }
-    syncNetworkDrafts(next);
     syncAliasDrafts(next);
     if (requesterJoinCompleted) {
       closeAddNetwork();
@@ -239,21 +242,6 @@
 
   function syncWireGuard(next: UiState) {
     wireguardExitConfigDraft = next.wireguardExitConfig;
-  }
-
-  function syncNetworkDrafts(next: UiState) {
-    const names = { ...networkNameDrafts };
-    const meshIds = { ...meshIdDrafts };
-    for (const network of next.networks) {
-      if (!(network.id in names)) {
-        names[network.id] = network.name;
-      }
-      if (!(network.id in meshIds)) {
-        meshIds[network.id] = displayNetworkId(network.networkId);
-      }
-    }
-    networkNameDrafts = names;
-    meshIdDrafts = meshIds;
   }
 
   function syncAliasDrafts(next: UiState) {
@@ -348,23 +336,6 @@
       return value.message;
     }
     return String(value);
-  }
-
-  function displayNetworkId(value: string): string {
-    const trimmed = value.trim();
-    if (trimmed.length <= 4 || !/^[0-9a-f]+$/i.test(trimmed)) {
-      return trimmed;
-    }
-    return trimmed.match(/.{1,4}/g)?.join('-') ?? trimmed;
-  }
-
-  function normalizeNetworkIdInput(value: string): string {
-    const trimmed = value.trim();
-    const compact = trimmed.replace(/[\s-]/g, '');
-    if (!compact && /^[\s-]*$/.test(trimmed)) {
-      return '';
-    }
-    return compact && /^[0-9a-f]+$/i.test(compact) ? compact.toLowerCase() : trimmed;
   }
 
   function looksLikeJoinRequest(value: string): boolean {
@@ -616,10 +587,6 @@
     );
   }
 
-  function canEditNetwork(network: NetworkView): boolean {
-    return network.localIsAdmin;
-  }
-
   function handleCopied(event: CustomEvent<{ label: string }>) {
     setNotice(`${event.detail.label} copied`);
   }
@@ -758,41 +725,27 @@
     }
   }
 
-  async function saveNetworkProfile(network: NetworkView) {
-    const name = (networkNameDrafts[network.id] ?? '').trim();
-    const meshId = normalizeNetworkIdInput(meshIdDrafts[network.id] ?? '');
-    let ok = true;
-    if (name && name !== network.name) {
-      ok = await run('/api/rename_network', { networkId: network.id, name }, 'Saving network');
-    }
-    if (ok && meshId && meshId !== normalizeNetworkIdInput(network.networkId)) {
-      ok = await run(
-        '/api/set_network_mesh_id',
-        { networkId: network.id, meshId },
-        'Saving mesh',
-      );
-    }
-    if (ok) {
-      meshIdDrafts = { ...meshIdDrafts, [network.id]: displayNetworkId(meshId || network.networkId) };
-    }
-    if (ok) {
-      setNotice('Network saved');
-    }
-  }
-
   async function activateNetwork(network: NetworkView) {
-    await run(
+    const ok = await run(
       '/api/set_network_enabled',
       { networkId: network.id, enabled: true },
       'Activating network',
     );
+    if (ok) {
+      shownNetworkId = network.id;
+    }
   }
 
   async function removeNetwork(network: NetworkView) {
     if (!window.confirm(`Remove ${network.name}?`)) {
       return;
     }
-    await run('/api/remove_network', { networkId: network.id }, 'Removing network');
+    const wasShown = network.id === shownNetwork?.id;
+    const ok = await run('/api/remove_network', { networkId: network.id }, 'Removing network');
+    if (ok && wasShown) {
+      // Network options would otherwise carry on with another network.
+      networkOptionsOpen = false;
+    }
   }
 
   async function saveSettings() {
@@ -1202,10 +1155,14 @@
       {#if tab === 'devices' && networkOptionsOpen && shownNetwork}
         <NetworkControls
           network={shownNetwork}
+          savedNetworks={state.networks.filter((item) => !item.enabled && item.id !== shownNetwork?.id)}
           acceptRoutes={state.acceptRoutes ?? true}
           busy={Boolean(busyAction)}
           {participantName}
           {run}
+          onActivate={activateNetwork}
+          onRemove={removeNetwork}
+          onCopied={handleCopied}
           onBack={() => (networkOptionsOpen = false)}
         />
       {:else if tab === 'devices'}
@@ -1905,50 +1862,6 @@
               </div>
             </div>
           </form>
-
-          <div class="panel wide">
-            <div class="section-heading">
-              <div>
-                <h3>Networks</h3>
-                <p>{state.networks.length}</p>
-              </div>
-            </div>
-            <form class="inline-form" on:submit|preventDefault={addNetwork}>
-              <input bind:value={newNetworkName} autocomplete="off" aria-label="Network name" />
-              <button type="submit" class="small-button">Add</button>
-            </form>
-            <div class="network-list">
-              {#each state.networks as network (network.id)}
-                <form class="network-row" on:submit|preventDefault={() => saveNetworkProfile(network)}>
-                  <div class="network-fields">
-                    <label>
-                      <span>Name</span>
-                      <input bind:value={networkNameDrafts[network.id]} disabled={!canEditNetwork(network)} />
-                    </label>
-                    <label>
-                      <span>Mesh ID</span>
-                      <input bind:value={meshIdDrafts[network.id]} disabled={!canEditNetwork(network)} />
-                    </label>
-                  </div>
-                  <div class="row-actions">
-                    {#if network.enabled}
-                      <span class="badge ok">Active</span>
-                    {:else}
-                      <button type="button" class="small-button primary" on:click={() => activateNetwork(network)}>
-                        Activate
-                      </button>
-                    {/if}
-                    {#if canEditNetwork(network)}
-                      <button type="submit" class="small-button">Save</button>
-                    {/if}
-                    <button type="button" class="small-button danger" on:click={() => removeNetwork(network)}>
-                      Remove
-                    </button>
-                  </div>
-                </form>
-              {/each}
-            </div>
-          </div>
 
           <div class="panel">
             <div class="section-heading">

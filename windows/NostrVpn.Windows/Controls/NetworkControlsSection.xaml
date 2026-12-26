@@ -15,6 +15,44 @@
 
     <Border Style="{StaticResource Card}">
       <StackPanel>
+        <DockPanel Margin="0,0,0,10">
+          <Button DockPanel.Dock="Right" Content="Activate" Command="{Binding ActivateInactiveNetworkCommand}" CommandParameter="{Binding ActiveNetwork.Id}" Visibility="{Binding ActiveNetwork.Enabled, Converter={StaticResource InverseBoolToVisibility}}" />
+          <TextBlock Text="Network" FontSize="18" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </DockPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="110" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <TextBlock Text="Name" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,0,8" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource BoolToVisibility}}" />
+          <TextBox Grid.Column="1" Grid.ColumnSpan="2" Text="{Binding NetworkNameDraft, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,8" AutomationProperties.Name="Name" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource BoolToVisibility}}" />
+          <Button Grid.Column="3" Content="Save" Command="{Binding SaveNetworkNameCommand}" Margin="0,0,0,8" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource BoolToVisibility}}" />
+          <TextBlock Grid.Row="1" Text="Network ID" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+          <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding NetworkMeshIdDraft, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" AutomationProperties.Name="Network ID">
+            <TextBox.Style>
+              <Style TargetType="{x:Type TextBox}" BasedOn="{StaticResource {x:Type TextBox}}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding ActiveNetwork.LocalIsAdmin}" Value="False">
+                    <Setter Property="IsReadOnly" Value="True" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBox.Style>
+          </TextBox>
+          <Button Grid.Row="1" Grid.Column="2" Content="Copy" Command="{Binding CopyNetworkIdCommand}" Margin="0,0,8,0" />
+          <Button Grid.Row="1" Grid.Column="3" Content="Save" Command="{Binding SaveNetworkMeshIdCommand}" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource BoolToVisibility}}" />
+        </Grid>
+      </StackPanel>
+    </Border>
+
+    <Border Style="{StaticResource Card}">
+      <StackPanel>
         <TextBlock Text="Shared networks" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
         <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Use networks shared by other devices" IsChecked="{Binding State.AcceptRoutes, Mode=OneWay}" Click="AcceptRoutes_Click" />
         <TextBlock Text="Reach local networks, such as 192.168.10.0/24, through devices that share them." Style="{StaticResource Hint}" Margin="0,4,0,0" />
@@ -111,5 +149,25 @@
         </Expander>
       </StackPanel>
     </Border>
+
+    <Border Style="{StaticResource Card}" Visibility="{Binding ShowSavedNetworks, Converter={StaticResource BoolToVisibility}}">
+      <Expander Header="{Binding SavedNetworksTitle}">
+        <ItemsControl ItemsSource="{Binding SavedNetworks}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <DockPanel Margin="0,8,0,0">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                  <Button Content="Activate" Command="{Binding DataContext.ActivateInactiveNetworkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}" Margin="0,0,8,0" />
+                  <Button Content="Remove" Tag="{Binding Id}" Click="RemoveNetwork_Click" />
+                </StackPanel>
+                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </Expander>
+    </Border>
+
+    <Button Content="Delete this network" HorizontalAlignment="Left" Tag="{Binding ActiveNetwork.Id}" Click="RemoveNetwork_Click" />
   </StackPanel>
 </UserControl>

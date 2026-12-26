@@ -172,15 +172,6 @@ public sealed partial class AppViewModel
             ? "Device added" : "";
     }
 
-    private async Task AddNetworkAsync()
-    {
-        if (await DispatchAsync(NativeActions.AddNetwork(NetworkNameInput.Trim()), "Adding network")
-            && RuntimeActiveNetwork is { } network)
-        {
-            SelectShownNetwork(network.Id);
-        }
-    }
-
     private async Task ManualAddNetworkAsync()
     {
         var admin = ManualJoinAdminId.Trim();
@@ -223,12 +214,12 @@ public sealed partial class AppViewModel
         Page = AppPage.Devices;
     }
 
-    private Task ActivateInactiveNetworkAsync(string? networkId)
+    private async Task ActivateInactiveNetworkAsync(string? networkId)
     {
-        if (string.IsNullOrWhiteSpace(networkId))
+        if (!string.IsNullOrWhiteSpace(networkId)
+            && await DispatchAsync(NativeActions.SetNetworkEnabled(networkId, true), "Switching network"))
         {
-            return Task.CompletedTask;
+            SelectShownNetwork(networkId);
         }
-        return DispatchAsync(NativeActions.SetNetworkEnabled(networkId, true), "Switching network");
     }
 }

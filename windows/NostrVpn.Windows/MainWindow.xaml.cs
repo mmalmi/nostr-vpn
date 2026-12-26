@@ -558,32 +558,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ActivateNetwork_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string networkId })
-        {
-            await ViewModel.ActivateNetworkAsync(networkId);
-        }
-    }
-
-    private async void RemoveNetwork_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: string networkId })
-        {
-            var network = ViewModel.State.Networks.FirstOrDefault(n => n.Id == networkId);
-            var name = string.IsNullOrWhiteSpace(network?.Name) ? "this network" : network!.Name;
-            var result = MessageBox.Show(
-                this,
-                "This deletes the network from this device.",
-                $"Remove {name}?",
-                MessageBoxButton.OKCancel,
-                MessageBoxImage.Warning,
-                MessageBoxResult.Cancel);
-            if (result != MessageBoxResult.OK) return;
-            await ViewModel.RemoveNetworkAsync(networkId);
-        }
-    }
-
     private static T? FindParent<T>(DependencyObject child) where T : DependencyObject
     {
         var current = VisualTreeHelper.GetParent(child);

@@ -44,11 +44,6 @@ public sealed partial class AppViewModel
             participant.IsAdmin ? "Removing admin" : "Adding admin");
     }
 
-    public Task ActivateNetworkAsync(string networkId)
-    {
-        return DispatchAsync(NativeActions.SetNetworkEnabled(networkId, true), "Activating network");
-    }
-
     public void SelectShownNetwork(string networkId)
     {
         if (_shownNetworkId == networkId)
@@ -62,9 +57,14 @@ public sealed partial class AppViewModel
         CommandManager.InvalidateRequerySuggested();
     }
 
-    public Task RemoveNetworkAsync(string networkId)
+    public async Task RemoveNetworkAsync(string networkId)
     {
-        return DispatchAsync(NativeActions.RemoveNetwork(networkId), "Deleting network");
+        var shown = ActiveNetwork?.Id == networkId;
+        if (await DispatchAsync(NativeActions.RemoveNetwork(networkId), "Deleting network") && shown)
+        {
+            // Network options would otherwise carry on with another network.
+            Page = AppPage.Devices;
+        }
     }
 
     public Task RenameActiveNetworkAsync()

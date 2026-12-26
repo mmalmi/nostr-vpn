@@ -81,6 +81,7 @@ extension RootView {
                     .foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 14) {
+                networkIdentitySettings(network)
                 surface {
                     sectionHeader("Shared networks", systemImage: "point.3.filled.connected.trianglepath.dotted")
                     settingsToggleRow("Use networks shared by other devices", isOn: Binding(
@@ -103,9 +104,109 @@ extension RootView {
                         AccessRulesSettings(manager: manager, network: network)
                     }
                 }
+                savedNetworksSettings(shown: network)
+                Button(role: .destructive) {
+                    pendingNetworkRemoval = network
+                } label: {
+                    Label("Delete this network", systemImage: "trash")
+                }
+                .buttonStyle(.borderless)
+                .disabled(manager.actionInFlight)
+                .padding(.leading, 14)
+                .accessibilityIdentifier("network-options-delete")
             }
         }
         .id("network-options")
+        .confirmationDialog(
+            "Remove \(pendingNetworkRemoval.map(displayName) ?? "network")?",
+            isPresented: Binding(
+                get: { pendingNetworkRemoval != nil },
+                set: { if !$0 { pendingNetworkRemoval = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingNetworkRemoval
+        ) { target in
+            Button("Remove", role: .destructive) {
+                manager.removeNetwork(target.id)
+                // The page would otherwise carry on with another network.
+                if target.id == network.id { networkOptionsShown = false }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This deletes the network from this device.")
+        }
+    }
+
+    private func networkIdentitySettings(_ network: NativeNetworkState) -> some View {
+        surface {
+            sectionHeader("Network", systemImage: "rectangle.stack.fill")
+            if network.localIsAdmin {
+                SyncedTextFieldRow(
+                    title: "Name",
+                    placeholder: "Network name",
+                    identity: network.id,
+                    value: network.name,
+                    systemImage: "checkmark",
+                    disabled: manager.actionInFlight
+                ) { draft in
+                    manager.renameNetwork(networkId: network.id, name: draft)
+                }
+            }
+            HStack(spacing: 8) {
+                label("Network ID")
+                Text(displayNetworkId(network.networkId))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                copyButton(value: network.networkId, copied: .meshId, systemImage: "doc.on.doc")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func savedNetworksSettings(shown: NativeNetworkState) -> some View {
+        let saved = manager.inactiveNetworks.filter { $0.id != shown.id }
+        if !saved.isEmpty {
+            surface {
+                disclosureSection(
+                    title: "Saved networks (\(saved.count))",
+                    systemImage: "rectangle.stack",
+                    isExpanded: $savedNetworksExpanded,
+                    font: .headline
+                ) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(saved, id: \.id) { network in
+                            savedNetworkRow(network)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func savedNetworkRow(_ network: NativeNetworkState) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(displayName(network))
+                Text(deviceAvailabilityText(network))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Activate") {
+                activateNetwork(network)
+            }
+            .disabled(manager.actionInFlight)
+            Button(role: .destructive) {
+                pendingNetworkRemoval = network
+            } label: {
+                Image(systemName: "trash")
+            }
+            .disabled(manager.actionInFlight)
+            .help("Delete \(displayName(network))")
+            .accessibilityLabel("Delete \(displayName(network))")
+        }
     }
 }
 

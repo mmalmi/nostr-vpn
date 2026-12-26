@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -6,7 +7,8 @@ using NostrVpn.Windows.ViewModels;
 
 namespace NostrVpn.Windows.Controls;
 
-/// Network-wide DNS, access rules and shared networks. Most people never need
+/// Everything that belongs to a network as a whole: its name and ID, DNS, access
+/// rules, shared networks and the other saved networks. Most people never need
 /// these, so they live one level below Devices.
 public partial class NetworkControlsSection : UserControl
 {
@@ -16,6 +18,22 @@ public partial class NetworkControlsSection : UserControl
     }
 
     private AppViewModel? ViewModel => DataContext as AppViewModel;
+
+    private async void RemoveNetwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string networkId }
+            || ViewModel is not { } vm || Window.GetWindow(this) is not { } window) return;
+        var name = vm.State.Networks.FirstOrDefault(network => network.Id == networkId)?.Name;
+        var result = MessageBox.Show(
+            window,
+            "This deletes the network from this device.",
+            $"Remove {(string.IsNullOrWhiteSpace(name) ? "this network" : name)}?",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Warning,
+            MessageBoxResult.Cancel);
+        if (result == MessageBoxResult.OK)
+            await vm.RemoveNetworkAsync(networkId);
+    }
 
     private async void AcceptRoutes_Click(object sender, RoutedEventArgs e)
     {

@@ -312,6 +312,11 @@ extension AppManager {
             policyToml: networkOptions ? policyExample : "",
             policyExampleToml: networkOptions ? "" : policyExample
         )
+        var savedNetwork = network
+        savedNetwork.id = "cabin"
+        savedNetwork.name = "Cabin"
+        savedNetwork.enabled = false
+        savedNetwork.onlineCount = 0
         let sellerScreenshot = CommandLine.arguments.contains("--nvpn-screenshot-paid-seller")
 
         return NativeAppState(
@@ -794,7 +799,7 @@ extension AppManager {
                 gateway: "192.0.2.1",
                 goodUntil: 0
             ),
-            networks: [network]
+            networks: networkOptions ? [network, savedNetwork] : [network]
         )
     }
 }

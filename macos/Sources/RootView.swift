@@ -63,7 +63,6 @@ struct RootView: View {
     @AppStorage("paidRouteHistoryClearedBeforeUnix") var paidRouteHistoryClearedBeforeUnix = 0.0
     @State var networkNameInput = ""
     @State var selectedDevicePubkeyHex: String?
-    @State var networkNameDrafts: [String: String] = [:]
     @State var savedNetworksExpanded = false
     @State var networkOptionsShown = RootView.initialNetworkOptionsShown()
     @State var deviceNetworkOptionsExpanded = false

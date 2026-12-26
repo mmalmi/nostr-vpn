@@ -154,7 +154,6 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
         ShowCreateNetworkSetupCommand = new RelayCommand(_ => SetNetworkSetupMode("create"));
         ShowJoinNetworkSetupCommand = new RelayCommand(_ => SetNetworkSetupMode("join"));
         BackToNetworkSetupChoicesCommand = new RelayCommand(_ => SetNetworkSetupMode(""));
-        AddNetworkCommand = new AsyncRelayCommand(_ => AddNetworkAsync(), _ => !ActionInFlight && !string.IsNullOrWhiteSpace(NetworkNameInput));
         ManualAddNetworkCommand = new AsyncRelayCommand(
             _ => ManualAddNetworkAsync(),
             _ => !ActionInFlight && CanSubmitManualJoin);
@@ -565,7 +564,6 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
             return $"Only devices in {name} can use it. Nothing is offered publicly.";
         }
     }
-    public IEnumerable<NativeNetworkState> InactiveNetworks => State.Networks.Where(network => !network.Enabled);
     public NativeParticipantState? SelectedParticipant
     {
         get
@@ -740,7 +738,6 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     public ICommand ShowCreateNetworkSetupCommand { get; }
     public ICommand ShowJoinNetworkSetupCommand { get; }
     public ICommand BackToNetworkSetupChoicesCommand { get; }
-    public ICommand AddNetworkCommand { get; }
     public ICommand ManualAddNetworkCommand { get; }
     public ICommand ActivateInactiveNetworkCommand { get; }
     public ICommand SaveNetworkNameCommand { get; }

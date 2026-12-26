@@ -69,11 +69,14 @@ internal static class Program
         Require(model.ShowNetworkDns && !model.ShowNetworkDnsOverride && model.NetworkDnsServers.Count == 0
             && model.CanAddDnsServer && model.NetworkPolicySummaryDisplay == "Off" && model.ShowNetworkPolicyExample,
             "an admin starts with nothing in use");
+        Require(model.SavedNetworks.Single().Id == "other-network" && model.SavedNetworksTitle == "Saved networks (1)",
+            "saved networks leave out the one on screen");
         Render(new NetworkControlsSection { DataContext = model }, shots, "network-options-unused");
 
         Refresh(model, network => network.LocalIsAdmin = false);
         Require(!model.ShowNetworkDns && !model.ShowAccessRules && model.NetworkOptionsSubtitle.Contains("Only admins"),
             "other people do not see options that are not in use");
+        Render(new NetworkControlsSection { DataContext = model }, shots, "network-options-member");
         Refresh(model, network =>
         {
             network.DnsBlocked = true;
@@ -114,6 +117,8 @@ internal static class Program
             && model.NetworkDnsCandidates.Single().Npub == "phone", "servers are listed in order, once");
         Require(model.NetworkPolicyDraft == model.ActiveNetwork!.PolicyToml && !model.CanSaveNetworkPolicy,
             "saved rules load into the editor");
+        model.NetworkNameDraft = "Home";
+        model.NetworkMeshIdDraft = "1234-5678-9abc-def0";
         Render(new NetworkControlsSection { DataContext = model }, shots, "network-options");
         Render(Expanded(new NetworkControlsSection { DataContext = model }), shots, "network-options-open");
         Render(new DeviceNetworkControls { DataContext = model }, shots, "device-network");
@@ -243,7 +248,7 @@ internal static class Program
         var network = new NativeNetworkState { Id = "network", Enabled = true, LocalIsAdmin = true };
         network.Participants.Add(new NativeParticipantState { Npub = Participant, RosterAccepted = accepted });
         state.Networks.Add(network);
-        state.Networks.Add(new NativeNetworkState { Id = "other-network", LocalIsAdmin = true });
+        state.Networks.Add(new NativeNetworkState { Id = "other-network", Name = "Cabin", LocalIsAdmin = true });
         return state;
     }
 
