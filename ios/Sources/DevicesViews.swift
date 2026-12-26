@@ -21,7 +21,7 @@ struct DevicesPage: View {
                     )
                 }
                 if let network {
-                    NetworkDnsStatusBanner(network: network)
+                    NetworkDnsWarning(network: network)
                     if !network.enabled {
                         Button {
                             model.dispatch(
@@ -49,6 +49,8 @@ struct DevicesPage: View {
                     ForEach(sortedParticipants(network.participants, state: model.state)) { participant in
                         ParticipantRow(model: model, network: network, participant: participant)
                     }
+                    NetworkOptionsLink(model: model, network: network)
+                        .padding(.top, 8)
                     Button(role: .destructive) {
                         pendingNetworkRemoval = network
                     } label: {
@@ -56,7 +58,6 @@ struct DevicesPage: View {
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
-                    .padding(.top, 8)
                 } else {
                     NoticeCard(text: "No network")
                 }

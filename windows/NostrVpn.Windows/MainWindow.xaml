@@ -179,9 +179,11 @@
                 <StackPanel>
                   <DockPanel LastChildFill="True">
                     <Button DockPanel.Dock="Right" Command="{Binding ShowAddDeviceCommand}" Content="+ Add device" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource BoolToVisibility}}" AutomationProperties.AutomationId="ManualJoinAdminOpen" />
+                    <Button DockPanel.Dock="Right" Command="{Binding ShowNetworkOptionsCommand}" Content="&#xE9E9;" FontFamily="Segoe MDL2 Assets" ToolTip="Network options" AutomationProperties.Name="Network options" AutomationProperties.AutomationId="NetworkOptionsOpen" Margin="8,0" />
                     <StackPanel>
                       <TextBlock Text="Devices" FontSize="18" FontWeight="SemiBold" />
                       <TextBlock Text="{Binding HeroSubtitle}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,3,0,0" />
+                      <TextBlock Text="{Binding ActiveNetwork.DnsStatusText}" Foreground="{DynamicResource Danger}" FontSize="12" TextWrapping="Wrap" Margin="0,3,0,0" Visibility="{Binding ActiveNetwork.ShowDnsWarning, Converter={StaticResource BoolToVisibility}}" />
                     </StackPanel>
                   </DockPanel>
 
@@ -227,8 +229,6 @@
                                 <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Text="This device" Margin="8,0,0,0" Foreground="{DynamicResource Ok}" Visibility="{Binding IsSelf, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="Admin" Margin="8,0,0,0" Foreground="{DynamicResource Accent}" Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVisibility}}" />
-                                <TextBlock Text="DNS" Margin="8,0,0,0" Foreground="{DynamicResource Accent}" Visibility="{Binding ServesNetworkDns, Converter={StaticResource BoolToVisibility}}" />
-                                <TextBlock Text="Backup DNS" Margin="8,0,0,0" Foreground="{DynamicResource TextSecondary}" Visibility="{Binding ServesNetworkDnsBackup, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="Exit" Margin="8,0,0,0" Foreground="{DynamicResource Warn}" Visibility="{Binding OffersExitNode, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="via mesh" Margin="8,0,0,0" Foreground="{DynamicResource TextSecondary}" Visibility="{Binding IsFipsRouted, Converter={StaticResource BoolToVisibility}}" />
                               </WrapPanel>
@@ -258,6 +258,8 @@
                         <WrapPanel Margin="0,8,0,0">
                           <TextBlock Text="This device" Foreground="{DynamicResource Ok}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.IsSelf, Converter={StaticResource BoolToVisibility}}" />
                           <TextBlock Text="Admin" Foreground="{DynamicResource Accent}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.IsAdmin, Converter={StaticResource BoolToVisibility}}" />
+                          <TextBlock Text="DNS server" Foreground="{DynamicResource Accent}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.ServesNetworkDns, Converter={StaticResource BoolToVisibility}}" />
+                          <TextBlock Text="Backup DNS" Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.ServesNetworkDnsBackup, Converter={StaticResource BoolToVisibility}}" />
                           <TextBlock Text="Exit" Foreground="{DynamicResource Warn}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.OffersExitNode, Converter={StaticResource BoolToVisibility}}" />
                           <TextBlock Text="direct connection" Foreground="{DynamicResource Ok}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.IsFipsDirect, Converter={StaticResource BoolToVisibility}}" />
                           <TextBlock Text="via mesh" Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" Visibility="{Binding SelectedParticipant.IsFipsRouted, Converter={StaticResource BoolToVisibility}}" />
@@ -735,6 +737,7 @@
             </Border>
           </StackPanel>
 
+          <controls:NetworkControlsSection Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=NetworkOptions}" />
           <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Settings}">
             <Border Style="{StaticResource Card}">
               <StackPanel>
@@ -908,8 +911,6 @@
                 </ItemsControl>
               </StackPanel>
             </Border>
-
-            <controls:NetworkControlsSection />
 
             <Border Style="{StaticResource Card}">
               <StackPanel>

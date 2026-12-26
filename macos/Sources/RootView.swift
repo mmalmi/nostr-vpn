@@ -65,6 +65,8 @@ struct RootView: View {
     @State var selectedDevicePubkeyHex: String?
     @State var networkNameDrafts: [String: String] = [:]
     @State var savedNetworksExpanded = false
+    @State var networkOptionsShown = RootView.initialNetworkOptionsShown()
+    @State var deviceNetworkOptionsExpanded = false
     @State var pendingNetworkRemoval: NativeNetworkState?
     @State var pendingParticipantRemoval: PendingParticipantRemoval?
     @State var pendingJoinRequest: PendingJoinRequest?
@@ -129,6 +131,10 @@ struct RootView: View {
             return .settings
         }
         return .devices
+    }
+
+    static func initialNetworkOptionsShown() -> Bool {
+        CommandLine.arguments.contains("--nvpn-screenshot-network-options")
     }
 
     static func initialWireGuardUpstreamExpanded() -> Bool {
@@ -689,6 +695,7 @@ struct RootView: View {
         let selected = visibleSidebarItem == item
         return Button {
             selectedSidebarItem = item
+            networkOptionsShown = false
         } label: {
             HStack(spacing: 8) {
                 Label {
@@ -727,7 +734,11 @@ struct RootView: View {
         switch visibleSidebarItem {
         case .devices:
             if let shownNetwork {
-                devicesPane(shownNetwork)
+                if networkOptionsShown {
+                    networkOptionsPane(shownNetwork)
+                } else {
+                    devicesPane(shownNetwork)
+                }
             } else {
                 setupPane
             }

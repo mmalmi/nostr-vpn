@@ -2084,10 +2084,19 @@ public struct NativeNetworkState {
     public var policyEnabled: Bool
     public var policySummaryText: String
     public var policyToml: String
+    /**
+     * Starter rules for an admin's empty editor: valid for this network, and
+     * they keep its admins connected.
+     */
+    public var policyExampleToml: String
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
-    public init(id: String, name: String, enabled: Bool, networkId: String, localIsAdmin: Bool, joinRequestsEnabled: Bool, joinRequestAdminNpub: String, adminNpubs: [String], outboundJoinRequest: NativeOutboundJoinRequestState?, joinRequestQrCodeOrLink: String, inboundJoinRequests: [NativeInboundJoinRequestState], onlineCount: UInt64, expectedCount: UInt64, admins: [String], participants: [NativeParticipantState], dnsNodeNpubs: [String], dnsOverride: Bool, localIsDnsNode: Bool, dnsStatusText: String, dnsBlocked: Bool, splitDnsRules: [NativeSplitDnsRuleState], policyEnabled: Bool, policySummaryText: String, policyToml: String) {
+    public init(id: String, name: String, enabled: Bool, networkId: String, localIsAdmin: Bool, joinRequestsEnabled: Bool, joinRequestAdminNpub: String, adminNpubs: [String], outboundJoinRequest: NativeOutboundJoinRequestState?, joinRequestQrCodeOrLink: String, inboundJoinRequests: [NativeInboundJoinRequestState], onlineCount: UInt64, expectedCount: UInt64, admins: [String], participants: [NativeParticipantState], dnsNodeNpubs: [String], dnsOverride: Bool, localIsDnsNode: Bool, dnsStatusText: String, dnsBlocked: Bool, splitDnsRules: [NativeSplitDnsRuleState], policyEnabled: Bool, policySummaryText: String, policyToml: String,
+        /**
+         * Starter rules for an admin's empty editor: valid for this network, and
+         * they keep its admins connected.
+         */policyExampleToml: String) {
         self.id = id
         self.name = name
         self.enabled = enabled
@@ -2112,6 +2121,7 @@ public struct NativeNetworkState {
         self.policyEnabled = policyEnabled
         self.policySummaryText = policySummaryText
         self.policyToml = policyToml
+        self.policyExampleToml = policyExampleToml
     }
 }
 
@@ -2194,6 +2204,9 @@ extension NativeNetworkState: Equatable, Hashable {
         if lhs.policyToml != rhs.policyToml {
             return false
         }
+        if lhs.policyExampleToml != rhs.policyExampleToml {
+            return false
+        }
         return true
     }
 
@@ -2222,6 +2235,7 @@ extension NativeNetworkState: Equatable, Hashable {
         hasher.combine(policyEnabled)
         hasher.combine(policySummaryText)
         hasher.combine(policyToml)
+        hasher.combine(policyExampleToml)
     }
 }
 
@@ -2257,7 +2271,8 @@ public struct FfiConverterTypeNativeNetworkState: FfiConverterRustBuffer {
                 splitDnsRules: FfiConverterSequenceTypeNativeSplitDnsRuleState.read(from: &buf),
                 policyEnabled: FfiConverterBool.read(from: &buf),
                 policySummaryText: FfiConverterString.read(from: &buf),
-                policyToml: FfiConverterString.read(from: &buf)
+                policyToml: FfiConverterString.read(from: &buf),
+                policyExampleToml: FfiConverterString.read(from: &buf)
         )
     }
 
@@ -2286,6 +2301,7 @@ public struct FfiConverterTypeNativeNetworkState: FfiConverterRustBuffer {
         FfiConverterBool.write(value.policyEnabled, into: &buf)
         FfiConverterString.write(value.policySummaryText, into: &buf)
         FfiConverterString.write(value.policyToml, into: &buf)
+        FfiConverterString.write(value.policyExampleToml, into: &buf)
     }
 }
 

@@ -134,6 +134,10 @@ pub struct NativeNetworkState {
     pub policy_summary_text: String,
     #[serde(default)]
     pub policy_toml: String,
+    /// Starter rules for an admin's empty editor: valid for this network, and
+    /// they keep its admins connected.
+    #[serde(default)]
+    pub policy_example_toml: String,
 }
 
 #[derive(uniffi::Record, Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

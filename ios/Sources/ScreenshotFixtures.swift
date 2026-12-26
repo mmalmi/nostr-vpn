@@ -157,6 +157,14 @@ enum ScreenshotFixtures {
         network.onlineCount = 3
         network.expectedCount = 4
         network.inboundJoinRequests = []
+        network.dnsNodeNpubs = [linuxNpub, macNpub]
+        network.dnsOverride = true
+        network.splitDnsRules = [
+            SplitDnsRuleState(domain: "corp.internal", targets: [linuxNpub], displayTargets: "Linux server"),
+        ]
+        network.policyEnabled = true
+        network.policySummaryText = "Restricted · 1 rule"
+        network.policyToml = "[[grants]]\nsrc = \"*\"\ndst = \"*\"\nservices = [\"*\"]\n"
         network.participants = [
             participant(
                 npub: ownNpub,

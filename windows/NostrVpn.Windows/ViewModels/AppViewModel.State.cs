@@ -117,7 +117,6 @@ public sealed partial class AppViewModel
         }
         NetworkNameDraft = active?.Name ?? "";
         NetworkMeshIdDraft = DisplayNetworkId(active?.NetworkId ?? "");
-        SyncNetworkControlsDrafts(state);
     }
 
     private void SyncPaidRouteFilterDraft(NativePaidRouteMarketFilterState filter, bool force = false)

@@ -22,23 +22,16 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 import org.nostrvpn.app.core.AppState
 import org.nostrvpn.app.core.NativeActions
-import org.nostrvpn.app.core.NetworkState
 import org.nostrvpn.app.update.AndroidSelfUpdateState
 
 internal fun androidx.compose.foundation.lazy.LazyListScope.settingsPage(
     state: AppState,
-    network: NetworkState?,
     dispatch: (JSONObject) -> Unit,
     selfUpdateState: AndroidSelfUpdateState,
     selfUpdateActions: SelfUpdateActions,
 ) {
     item { DeviceSettingsCard(state, dispatch) }
     item { GeneralSettingsCard(state, dispatch) }
-    val activeNetwork = network ?: state.networks.firstOrNull { it.enabled }
-    if (activeNetwork != null) {
-        item { NetworkDnsSettingsCard(state, activeNetwork, dispatch) }
-        item { NetworkPolicySettingsCard(activeNetwork, dispatch) }
-    }
     if (state.paidRouteMarket.supported) {
         item { WalletDisplaySettingsCard(state, dispatch) }
     }

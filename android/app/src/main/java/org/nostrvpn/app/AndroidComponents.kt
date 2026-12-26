@@ -91,11 +91,6 @@ internal fun ParticipantRow(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (isSelf) Pill("This device", Color(0xFFECFDF5), Ok)
                     if (participant.isAdmin) Pill("Admin", Color(0xFFF5F3FF), Accent)
-                    if (participant.servesNetworkDns) {
-                        Pill("DNS server", Color(0xFFEFF6FF), Color(0xFF1D4ED8))
-                    } else if (participant.servesNetworkDnsBackup) {
-                        Pill("Backup DNS", Color(0xFFEFF6FF), Color(0xFF1D4ED8))
-                    }
                     if (participant.offersExitNode) {
                         Pill(
                             participant.exitNodeLabel(state),
@@ -202,6 +197,9 @@ private fun DeviceDetailDialog(
                 }
                 if (manageNetwork != null && manageDispatch != null) {
                     Spacer(Modifier.height(8.dp))
+                    if (state.error.isNotBlank()) {
+                        Text(state.error, color = MaterialTheme.colorScheme.error)
+                    }
                     OutlinedTextField(
                         value = aliasDraft,
                         onValueChange = { aliasDraft = it },
@@ -213,7 +211,6 @@ private fun DeviceDetailDialog(
                         manageDispatch(JSONObject().put("type", "set_participant_alias")
                             .put("npub", participant.npub).put("alias", aliasDraft))
                     }) { Text("Save alias") }
-                    DeviceNetworkAdminControls(manageNetwork, participant, manageDispatch)
                     if (!isSelf) {
                         OutlinedTextField(
                             value = endpointHintsDraft,
@@ -231,6 +228,9 @@ private fun DeviceDetailDialog(
                                     .filter { it.isNotEmpty() },
                             ))
                         }) { Text("Save hints") }
+                    }
+                    DeviceNetworkOptions(manageNetwork, participant, manageDispatch)
+                    if (!isSelf) {
                         OutlinedButton(onClick = {
                             val type = if (participant.isAdmin) "remove_admin" else "add_admin"
                             manageDispatch(JSONObject().put("type", type)
@@ -485,15 +485,6 @@ internal fun GeneralSettingsCard(state: AppState, dispatch: (JSONObject) -> Unit
                 },
             )
             Text("Block internet if selected source disconnects")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = state.acceptRoutes,
-                onCheckedChange = { enabled ->
-                    dispatch(NativeActions.updateSettings("acceptRoutes" to enabled))
-                },
-            )
-            Text("Accept shared local networks")
         }
     }
 }

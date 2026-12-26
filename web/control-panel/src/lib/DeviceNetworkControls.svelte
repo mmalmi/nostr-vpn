@@ -11,136 +11,98 @@
   let syncedKey = '';
   let syncedIp = '';
 
+  $: savedIp = participant.customTunnelIp ?? '';
   $: {
-    const key = participant.pubkeyHex || participant.npub;
-    const currentIp = participant.customTunnelIp ?? '';
+    const key = `${network.id}/${participant.npub}`;
     if (key !== syncedKey || customIpDraft === syncedIp) {
-      customIpDraft = currentIp;
+      customIpDraft = savedIp;
+    }
+    if (key !== syncedKey) {
+      routeCidrDraft = '';
     }
     syncedKey = key;
-    syncedIp = currentIp;
+    syncedIp = savedIp;
   }
 
   $: approvedRoutes = participant.approvedRoutes ?? [];
-  $: unapprovedAdvertised = (participant.advertisedRoutes ?? []).filter(
+  $: requestedRoutes = (participant.advertisedRoutes ?? []).filter(
     (route) => route !== '0.0.0.0/0' && route !== '::/0' && !approvedRoutes.includes(route),
   );
-  $: dnsNodes = network.dnsNodeNpubs ?? [];
 
-  async function saveTunnelIp(address: string) {
+  async function saveTunnelIp() {
     await run(
       '/api/set_participant_tunnel_address',
-      { networkId: network.id, npub: participant.npub, address: address.trim() },
-      address.trim() ? 'Saving VPN IP' : 'Resetting VPN IP',
+      { networkId: network.id, npub: participant.npub, address: customIpDraft.trim() },
+      'Saving VPN IP',
     );
   }
 
-  async function setDnsRole(role: 'primary' | 'backup' | 'none') {
-    const next = dnsNodes.filter((item) => item !== participant.npub);
-    if (role === 'primary') {
-      next.unshift(participant.npub);
-    } else if (role === 'backup') {
-      next.push(participant.npub);
-    }
-    await run(
-      '/api/set_network_dns',
-      {
-        networkId: network.id,
-        dnsNodeNpubs: next,
-        dnsOverride: next.length > 0 && Boolean(network.dnsOverride),
-      },
-      'Saving network DNS',
-    );
-  }
-
-  async function setRoute(cidr: string, approved: boolean) {
-    const trimmed = cidr.trim();
-    if (!trimmed) return;
-    const ok = await run(
+  async function setRoute(cidr: string, approved: boolean): Promise<boolean> {
+    return run(
       '/api/set_network_approved_route',
-      { networkId: network.id, npub: participant.npub, cidr: trimmed, approved },
-      approved ? 'Approving subnet route' : 'Removing subnet route',
+      { networkId: network.id, npub: participant.npub, cidr, approved },
+      'Saving shared networks',
     );
-    if (ok && approved && trimmed === routeCidrDraft.trim()) {
+  }
+
+  async function addRoute() {
+    const cidr = routeCidrDraft.trim();
+    if (cidr && (await setRoute(cidr, true))) {
       routeCidrDraft = '';
     }
   }
 </script>
 
-<div class="inline-form">
-  <input
-    aria-label="VPN IP"
-    placeholder="Automatic IP (e.g. 100.64.0.10)"
-    bind:value={customIpDraft}
-    disabled={busy}
-  />
-  <button type="button" class="small-button" disabled={busy} on:click={() => saveTunnelIp(customIpDraft)}>
-    Save IP
-  </button>
-  {#if participant.customTunnelIp}
-    <button type="button" class="small-button" disabled={busy} on:click={() => saveTunnelIp('')}>
-      Auto
-    </button>
-  {/if}
-</div>
-
-<div class="button-row">
-  {#if !participant.servesNetworkDns}
-    <button type="button" class="small-button" disabled={busy} on:click={() => setDnsRole('primary')}>
-      Make DNS server
-    </button>
-  {/if}
-  {#if !participant.servesNetworkDns && !participant.servesNetworkDnsBackup}
+{#each requestedRoutes as cidr (cidr)}
+  <div class="option-row">
+    <span>Wants to share {cidr}</span>
     <button
       type="button"
-      class="small-button"
-      disabled={busy || dnsNodes.length === 0}
-      on:click={() => setDnsRole('backup')}
-    >
-      Backup DNS
-    </button>
-  {/if}
-  {#if participant.servesNetworkDns || participant.servesNetworkDnsBackup}
-    <button type="button" class="small-button" disabled={busy} on:click={() => setDnsRole('none')}>
-      Remove DNS
-    </button>
-  {/if}
-</div>
-
-<div class="detail-list">
-  <div>
-    <span>Shared local networks</span>
-  </div>
-  {#each approvedRoutes as cidr (cidr)}
-    <div class="inline-form">
-      <code>{cidr}</code>
-      <button type="button" class="small-button danger" disabled={busy} on:click={() => setRoute(cidr, false)}>
-        Remove
-      </button>
-    </div>
-  {/each}
-  {#each unapprovedAdvertised as cidr (cidr)}
-    <div class="inline-form">
-      <code>{cidr} (requested)</code>
-      <button type="button" class="small-button" disabled={busy} on:click={() => setRoute(cidr, true)}>
-        Approve
-      </button>
-    </div>
-  {/each}
-  <div class="inline-form">
-    <input
-      aria-label="Approve subnet route"
-      placeholder="192.168.10.0/24"
-      bind:value={routeCidrDraft}
+      class="small-button primary"
+      aria-label={`Allow ${cidr}`}
       disabled={busy}
-    />
-    <button
-      type="button"
-      class="small-button"
-      disabled={busy || !routeCidrDraft.trim()}
-      on:click={() => setRoute(routeCidrDraft, true)}
+      on:click={() => setRoute(cidr, true)}
     >
-      Approve
+      Allow
     </button>
   </div>
-</div>
+{/each}
+
+<details class="options">
+  <summary>IP and shared networks</summary>
+  <div class="options-body">
+    <form class="inline-form" on:submit|preventDefault={saveTunnelIp}>
+      <label>
+        <span>VPN IP</span>
+        <input placeholder="Automatic" bind:value={customIpDraft} disabled={busy} />
+      </label>
+      <button type="submit" class="small-button" disabled={busy || customIpDraft.trim() === savedIp}>Save</button>
+    </form>
+    <p class="settings-panel-help">Leave empty for an automatic address.</p>
+
+    <span class="option-label">Shared networks</span>
+    {#each approvedRoutes as cidr (cidr)}
+      <div class="option-row">
+        <span>{cidr}</span>
+        <button
+          type="button"
+          class="small-button"
+          aria-label={`Remove ${cidr}`}
+          disabled={busy}
+          on:click={() => setRoute(cidr, false)}
+        >
+          Remove
+        </button>
+      </div>
+    {/each}
+    <form class="inline-form" on:submit|preventDefault={addRoute}>
+      <input
+        aria-label="Network to share"
+        placeholder="192.168.10.0/24"
+        bind:value={routeCidrDraft}
+        disabled={busy}
+      />
+      <button type="submit" class="small-button" disabled={busy || !routeCidrDraft.trim()}>Allow</button>
+    </form>
+  </div>
+</details>

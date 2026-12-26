@@ -1,443 +1,516 @@
 import Foundation
 import SwiftUI
 
-struct NetworkDnsStatusBanner: View {
+// Network-wide DNS, access rules and shared networks. Most people never need
+// these, so they live one level below Devices and collapsed on a device.
+
+/// The Devices page mentions network DNS only while lookups are failing.
+struct NetworkDnsWarning: View {
     let network: NetworkState
 
     var body: some View {
-        if !network.dnsStatusText.isEmpty {
+        if network.enabled && network.dnsBlocked {
             AppCard {
-                HStack(spacing: 8) {
-                    Image(systemName: network.dnsBlocked ? "exclamationmark.triangle.fill" : "server.rack")
-                        .foregroundStyle(network.dnsBlocked ? Color.red : AppColors.accent)
-                    Text(network.dnsStatusText)
-                        .font(.subheadline)
-                        .foregroundStyle(network.dnsBlocked ? Color.red : .primary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Label(network.dnsStatusText, systemImage: "exclamationmark.triangle.fill")
+                    .font(.subheadline)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 }
 
-struct DeviceNetworkAdminCard: View {
+struct DeviceNetworkOptions: View {
     @ObservedObject var model: AppModel
     let network: NetworkState
     let participant: ParticipantState
 
+    @State private var expanded = false
     @State private var customIpDraft = ""
-    @State private var routeCidrDraft = ""
+    @State private var sharedNetworkDraft = ""
 
-    private var unapprovedAdvertisedSubnets: [String] {
+    /// Subnets the device offers that no admin has allowed yet.
+    private var requestedNetworks: [String] {
         participant.advertisedRoutes.filter { route in
-            route != "0.0.0.0/0"
-                && route != "::/0"
-                && !participant.approvedRoutes.contains(route)
+            route != "0.0.0.0/0" && route != "::/0" && !participant.approvedRoutes.contains(route)
         }
     }
 
     var body: some View {
-        AppCard {
-            Text("IP, DNS & Shared Networks")
-                .font(.headline)
-
-            TextField("Automatic IP (e.g. 100.64.0.10)", text: $customIpDraft)
-                .textFieldStyle(.roundedBorder)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .onAppear { customIpDraft = participant.customTunnelIp }
-
-            HStack(spacing: 8) {
-                Button {
-                    model.dispatch(
-                        NativeActions.setParticipantTunnelAddress(
-                            networkId: network.id,
-                            npub: participant.npub,
-                            address: customIpDraft
-                        ),
-                        status: "Saving VPN IP"
-                    )
-                } label: {
-                    Label("Save IP", systemImage: "checkmark")
-                }
-                .buttonStyle(.bordered)
-                .disabled(model.actionInFlight)
-
-                if !participant.customTunnelIp.isEmpty {
-                    Button("Automatic") {
-                        customIpDraft = ""
-                        model.dispatch(
-                            NativeActions.setParticipantTunnelAddress(
-                                networkId: network.id,
-                                npub: participant.npub,
-                                address: ""
-                            ),
-                            status: "Resetting VPN IP"
-                        )
-                    }
+        ForEach(requestedNetworks, id: \.self) { cidr in
+            HStack {
+                Text("Wants to share \(cidr)")
+                    .font(.callout)
+                Spacer()
+                Button("Allow") { setSharedNetwork(cidr, allowed: true) }
                     .buttonStyle(.bordered)
                     .disabled(model.actionInFlight)
-                }
-            }
-
-            Divider()
-
-            HStack(spacing: 8) {
-                if !participant.servesNetworkDns {
-                    Button("Make DNS server") {
-                        var next = network.dnsNodeNpubs.filter { $0 != participant.npub }
-                        next.insert(participant.npub, at: 0)
-                        model.dispatch(
-                            NativeActions.setNetworkDns(
-                                networkId: network.id,
-                                dnsNodeNpubs: next,
-                                dnsOverride: network.dnsOverride
-                            ),
-                            status: "Saving network DNS"
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.actionInFlight)
-                }
-                if !participant.servesNetworkDns && !participant.servesNetworkDnsBackup {
-                    Button("Backup DNS") {
-                        var next = network.dnsNodeNpubs.filter { $0 != participant.npub }
-                        next.append(participant.npub)
-                        model.dispatch(
-                            NativeActions.setNetworkDns(
-                                networkId: network.id,
-                                dnsNodeNpubs: next,
-                                dnsOverride: network.dnsOverride
-                            ),
-                            status: "Saving network DNS"
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.actionInFlight || network.dnsNodeNpubs.isEmpty)
-                }
-                if participant.servesNetworkDns || participant.servesNetworkDnsBackup {
-                    Button("Remove DNS") {
-                        let next = network.dnsNodeNpubs.filter { $0 != participant.npub }
-                        model.dispatch(
-                            NativeActions.setNetworkDns(
-                                networkId: network.id,
-                                dnsNodeNpubs: next,
-                                dnsOverride: next.isEmpty ? false : network.dnsOverride
-                            ),
-                            status: "Saving network DNS"
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.actionInFlight)
-                }
-            }
-
-            Divider()
-
-            Text("Shared local networks")
-                .font(.subheadline.weight(.semibold))
-
-            ForEach(participant.approvedRoutes, id: \.self) { cidr in
-                HStack {
-                    Text(cidr)
-                        .font(.callout.monospaced())
-                    Spacer()
-                    Button(role: .destructive) {
-                        model.dispatch(
-                            NativeActions.setNetworkApprovedRoute(
-                                networkId: network.id,
-                                npub: participant.npub,
-                                cidr: cidr,
-                                approved: false
-                            ),
-                            status: "Removing subnet route"
-                        )
-                    } label: {
-                        Image(systemName: "trash")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(model.actionInFlight)
-                }
-            }
-
-            ForEach(unapprovedAdvertisedSubnets, id: \.self) { cidr in
-                HStack {
-                    Text(cidr)
-                        .font(.callout.monospaced())
-                    Spacer()
-                    Button("Approve") {
-                        model.dispatch(
-                            NativeActions.setNetworkApprovedRoute(
-                                networkId: network.id,
-                                npub: participant.npub,
-                                cidr: cidr,
-                                approved: true
-                            ),
-                            status: "Approving subnet route"
-                        )
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(model.actionInFlight)
-                }
-            }
-
-            HStack(spacing: 8) {
-                TextField("192.168.10.0/24", text: $routeCidrDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Approve") {
-                    let trimmed = routeCidrDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty else { return }
-                    model.dispatch(
-                        NativeActions.setNetworkApprovedRoute(
-                            networkId: network.id,
-                            npub: participant.npub,
-                            cidr: trimmed,
-                            approved: true
-                        ),
-                        status: "Approving subnet route"
-                    )
-                    routeCidrDraft = ""
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(
-                    routeCidrDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || model.actionInFlight
-                )
             }
         }
+        DisclosureGroup("IP and shared networks", isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("VPN IP")
+                    .font(.subheadline.weight(.semibold))
+                HStack(spacing: 8) {
+                    TextField("Automatic", text: $customIpDraft)
+                        .plainInput()
+                        .keyboardType(.numbersAndPunctuation)
+                    Button("Save") {
+                        model.dispatch(
+                            NativeActions.setParticipantTunnelAddress(
+                                networkId: network.id, npub: participant.npub, address: trimmed(customIpDraft)),
+                            status: "Saving VPN IP"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(trimmed(customIpDraft) == participant.customTunnelIp || model.actionInFlight)
+                }
+                Text("Leave empty for an automatic address.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                Text("Shared networks")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.top, 6)
+                ForEach(participant.approvedRoutes, id: \.self) { cidr in
+                    HStack {
+                        Text(cidr)
+                            .font(.callout.monospaced())
+                        Spacer()
+                        RemoveButton(label: "Stop sharing \(cidr)", disabled: model.actionInFlight) {
+                            setSharedNetwork(cidr, allowed: false)
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    TextField("192.168.10.0/24", text: $sharedNetworkDraft)
+                        .plainInput()
+                        .keyboardType(.numbersAndPunctuation)
+                    Button("Allow") {
+                        if setSharedNetwork(trimmed(sharedNetworkDraft), allowed: true) {
+                            sharedNetworkDraft = ""
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(trimmed(sharedNetworkDraft).isEmpty || model.actionInFlight)
+                }
+            }
+            .padding(.top, 10)
+        }
+        .accessibilityIdentifier("device-network-options")
+        .onChange(of: participant.customTunnelIp, initial: true) { _, next in customIpDraft = next }
+    }
+
+    @discardableResult
+    private func setSharedNetwork(_ cidr: String, allowed: Bool) -> Bool {
+        model.dispatch(
+            NativeActions.setNetworkApprovedRoute(
+                networkId: network.id, npub: participant.npub, cidr: cidr, approved: allowed),
+            status: allowed ? "Allowing shared network" : "Removing shared network"
+        )
     }
 }
 
-struct NetworkDnsSettingsCard: View {
+struct NetworkOptionsLink: View {
     @ObservedObject var model: AppModel
     let network: NetworkState
 
-    @State private var splitDomainDraft = ""
-    @State private var splitTargetsDraft = ""
-
-    private var primaryDnsNpub: String {
-        network.dnsNodeNpubs.first ?? ""
-    }
-
-    private var dnsHintText: String {
-        if !network.dnsOverride {
-            return "Selected, but not enforced. Devices keep using their local DNS."
-        }
-        if network.localIsDnsNode {
-            return "This device serves the network's DNS, so it keeps its own resolver settings."
-        }
-        return "All DNS on this network resolves through the selected server. If it goes offline, lookups fail rather than falling back."
-    }
-
     var body: some View {
-        AppCard {
-            Text("Network DNS")
-                .font(.headline)
-
-            Picker("DNS server", selection: Binding(
-                get: { primaryDnsNpub },
-                set: { npub in
-                    if npub.isEmpty {
-                        model.dispatch(
-                            NativeActions.setNetworkDns(
-                                networkId: network.id,
-                                dnsNodeNpubs: [],
-                                dnsOverride: false
-                            ),
-                            status: "Saving network DNS"
-                        )
-                    } else {
-                        var next = [npub]
-                        next.append(contentsOf: network.dnsNodeNpubs.filter { $0 != npub })
-                        model.dispatch(
-                            NativeActions.setNetworkDns(
-                                networkId: network.id,
-                                dnsNodeNpubs: next,
-                                dnsOverride: network.dnsOverride
-                            ),
-                            status: "Saving network DNS"
-                        )
-                    }
-                }
-            )) {
-                Text("Off").tag("")
-                ForEach(network.participants) { participant in
-                    Text(deviceName(participant, state: model.state)).tag(participant.npub)
-                }
-            }
-            .disabled(!network.localIsAdmin || model.actionInFlight)
-
-            if !primaryDnsNpub.isEmpty {
-                Toggle("Override local DNS", isOn: Binding(
-                    get: { network.dnsOverride },
-                    set: { enabled in
-                        model.dispatch(
-                            NativeActions.setNetworkDns(
-                                networkId: network.id,
-                                dnsNodeNpubs: network.dnsNodeNpubs,
-                                dnsOverride: enabled
-                            ),
-                            status: "Saving network DNS"
-                        )
-                    }
-                ))
-                .disabled(!network.localIsAdmin || model.actionInFlight)
-
-                Text(dnsHintText)
-                    .font(.caption)
-                    .foregroundStyle(network.dnsBlocked ? Color.red : .secondary)
-            }
-
-            Divider()
-
-            Text("Split DNS by domain")
-                .font(.subheadline.weight(.semibold))
-
-            ForEach(network.splitDnsRules) { rule in
+        NavigationLink {
+            NetworkOptionsPage(model: model, networkId: network.id)
+        } label: {
+            AppCard {
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(rule.domain)
-                            .font(.callout.monospaced())
-                        Text(rule.displayTargets)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Network options")
+                            .font(.headline)
+                        Text("DNS, access rules and shared networks")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if network.localIsAdmin {
-                        Button(role: .destructive) {
-                            model.dispatch(
-                                NativeActions.setNetworkSplitDns(
-                                    networkId: network.id,
-                                    domain: rule.domain,
-                                    targets: []
-                                ),
-                                status: "Removing split DNS"
-                            )
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(model.actionInFlight)
-                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("network-options-open")
+    }
+}
+
+/// One settings page about a single network. It looks the network up on every
+/// update, so a pushed page never shows an old copy.
+private struct NetworkSubpage<Content: View>: View {
+    @ObservedObject var model: AppModel
+    let networkId: String
+    let title: String
+    @ViewBuilder let content: (NetworkState) -> Content
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                if !model.state.error.isEmpty {
+                    NoticeCard(text: model.state.error)
+                }
+                if let network = model.state.networks.first(where: { $0.id == networkId }) {
+                    content(network)
                 }
             }
+            .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(AppColors.background)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
 
-            if network.localIsAdmin {
-                TextField("corp.internal", text: $splitDomainDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                TextField("Device name or IP (comma separated)", text: $splitTargetsDraft)
-                    .textFieldStyle(.roundedBorder)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Add split DNS rule") {
-                    let domain = splitDomainDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let targets = splitTargetsDraft
-                        .components(separatedBy: CharacterSet(charactersIn: ", \n\r\t"))
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    guard !domain.isEmpty, !targets.isEmpty else { return }
-                    model.dispatch(
-                        NativeActions.setNetworkSplitDns(
-                            networkId: network.id,
-                            domain: domain,
-                            targets: targets
-                        ),
-                        status: "Saving split DNS"
-                    )
-                    splitDomainDraft = ""
-                    splitTargetsDraft = ""
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(
-                    splitDomainDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || splitTargetsDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        || model.actionInFlight
-                )
+struct NetworkOptionsPage: View {
+    @ObservedObject var model: AppModel
+    let networkId: String
+
+    var body: some View {
+        NetworkSubpage(model: model, networkId: networkId, title: "Network options") { network in
+            Text(network.localIsAdmin
+                ? network.displayName
+                : "\(network.displayName) · Only admins can change DNS and access rules")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            AppCard {
+                Text("Shared networks")
+                    .font(.headline)
+                Toggle("Use networks shared by other devices", isOn: Binding(
+                    get: { model.state.acceptRoutes },
+                    set: { value in
+                        model.dispatch(NativeActions.updateSettings(["acceptRoutes": value]), status: "Saving")
+                    }
+                ))
+                .disabled(model.actionInFlight)
+                Text("Reach local networks, such as 192.168.10.0/24, through devices that share them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if network.localIsAdmin || !network.dnsNodeNpubs.isEmpty
+                || network.dnsOverride || !network.splitDnsRules.isEmpty {
+                NetworkDnsCard(model: model, network: network)
+            }
+            if network.localIsAdmin || network.policyEnabled {
+                AccessRulesCard(model: model, network: network)
             }
         }
     }
 }
 
-struct NetworkPolicySettingsCard: View {
+private struct NetworkDnsCard: View {
     @ObservedObject var model: AppModel
     let network: NetworkState
 
-    @State private var expanded = false
-    @State private var policyDraft = ""
-    @State private var syncedPolicy = ""
+    private var candidates: [ParticipantState] {
+        network.participants.filter { !network.dnsNodeNpubs.contains($0.npub) }
+    }
+
+    private var hint: String {
+        if network.dnsBlocked {
+            return network.dnsStatusText
+        }
+        if network.dnsNodeNpubs.isEmpty {
+            return "Let your own devices answer DNS lookups for this network."
+        }
+        if !network.dnsOverride {
+            return "Not in use yet. Devices keep their own DNS settings."
+        }
+        if network.localIsDnsNode {
+            return "This device is a DNS server, so it keeps its own DNS settings."
+        }
+        return "Every device looks up names here. If no server is online, lookups stop."
+    }
 
     var body: some View {
         AppCard {
             HStack {
-                Text("Access Rules")
+                Text("Network DNS")
                     .font(.headline)
                 Spacer()
-                Text(network.policySummaryText.isEmpty ? "Allow all" : network.policySummaryText)
-                    .font(.caption)
-                    .foregroundStyle(network.policyEnabled ? AppColors.accent : .secondary)
-            }
-            Text("When enabled, connections between devices are blocked unless allowed by a rule.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            if network.localIsAdmin {
-                DisclosureGroup("Edit access rules", isExpanded: $expanded) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextEditor(text: $policyDraft)
-                            .font(.system(.body, design: .monospaced))
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .frame(minHeight: 140)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color.secondary.opacity(0.25))
-                            )
-                        HStack(spacing: 8) {
-                            Button("Save Rules") {
-                                model.dispatch(
-                                    NativeActions.setNetworkPolicyToml(
-                                        networkId: network.id,
-                                        policyToml: policyDraft
-                                    ),
-                                    status: "Saving access rules"
-                                )
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(model.actionInFlight)
-
-                            if network.policyEnabled {
-                                Button("Allow All", role: .destructive) {
-                                    policyDraft = ""
-                                    model.dispatch(
-                                        NativeActions.setNetworkPolicyToml(
-                                            networkId: network.id,
-                                            policyToml: ""
-                                        ),
-                                        status: "Clearing access rules"
-                                    )
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(model.actionInFlight)
+                if network.localIsAdmin && !candidates.isEmpty {
+                    Menu("Add server") {
+                        ForEach(candidates) { participant in
+                            Button(deviceName(participant, state: model.state)) {
+                                setServers(network.dnsNodeNpubs + [participant.npub])
                             }
                         }
                     }
-                    .padding(.top, 8)
+                    .disabled(model.actionInFlight)
+                    .accessibilityIdentifier("network-dns-add-server")
+                }
+            }
+            Text(hint)
+                .font(.caption)
+                .foregroundStyle(network.dnsBlocked ? Color.red : .secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ForEach(Array(network.dnsNodeNpubs.enumerated()), id: \.element) { index, npub in
+                HStack(spacing: 8) {
+                    Text(serverName(npub))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(index == 0 ? "Primary" : "Backup")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if network.localIsAdmin {
+                        RemoveButton(label: "Remove \(serverName(npub))", disabled: model.actionInFlight) {
+                            setServers(network.dnsNodeNpubs.filter { $0 != npub })
+                        }
+                    }
+                }
+            }
+
+            // Still shown without servers, so lookups that are stuck can be freed.
+            if !network.dnsNodeNpubs.isEmpty || network.dnsOverride {
+                Toggle("Use for all DNS lookups", isOn: Binding(
+                    get: { network.dnsOverride },
+                    set: { save(servers: network.dnsNodeNpubs, inUse: $0) }
+                ))
+                .disabled(!network.localIsAdmin || model.actionInFlight)
+                .accessibilityIdentifier("network-dns-override-toggle")
+            }
+
+            if network.localIsAdmin || !network.splitDnsRules.isEmpty {
+                Divider()
+                NavigationLink {
+                    DomainDnsPage(model: model, networkId: network.id)
+                } label: {
+                    DetailLinkRow(
+                        title: "DNS by domain",
+                        value: network.splitDnsRules.isEmpty ? "" : "\(network.splitDnsRules.count)")
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func setServers(_ npubs: [String]) {
+        save(servers: npubs, inUse: !npubs.isEmpty && network.dnsOverride)
+    }
+
+    private func save(servers: [String], inUse: Bool) {
+        model.dispatch(
+            NativeActions.setNetworkDns(networkId: network.id, dnsNodeNpubs: servers, dnsOverride: inUse),
+            status: "Saving network DNS"
+        )
+    }
+
+    private func serverName(_ npub: String) -> String {
+        network.participants.first { $0.npub == npub }.map { deviceName($0, state: model.state) } ?? npub
+    }
+}
+
+private struct DomainDnsPage: View {
+    @ObservedObject var model: AppModel
+    let networkId: String
+
+    @State private var domainDraft = ""
+    @State private var targetsDraft = ""
+
+    private var targets: [String] {
+        targetsDraft
+            .components(separatedBy: CharacterSet(charactersIn: ", \n\r\t"))
+            .filter { !$0.isEmpty }
+    }
+
+    var body: some View {
+        NetworkSubpage(model: model, networkId: networkId, title: "DNS by domain") { network in
+            Text("Send lookups for one domain to a device or an IP address.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(network.splitDnsRules) { rule in
+                AppCard {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(rule.domain)
+                                .font(.callout.monospaced())
+                            Text(rule.displayTargets)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if network.localIsAdmin {
+                            RemoveButton(label: "Remove \(rule.domain)", disabled: model.actionInFlight) {
+                                model.dispatch(
+                                    NativeActions.setNetworkSplitDns(
+                                        networkId: network.id, domain: rule.domain, targets: []),
+                                    status: "Removing DNS rule"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if network.localIsAdmin {
+                AppCard {
+                    Text("Add domain")
+                        .font(.headline)
+                    TextField("corp.internal", text: $domainDraft)
+                        .plainInput()
+                        .keyboardType(.URL)
+                    TextField("Device names or IPs", text: $targetsDraft)
+                        .plainInput()
+                    Button("Add") {
+                        let saved = model.dispatch(
+                            NativeActions.setNetworkSplitDns(
+                                networkId: network.id, domain: trimmed(domainDraft), targets: targets),
+                            status: "Saving DNS rule"
+                        )
+                        if saved {
+                            domainDraft = ""
+                            targetsDraft = ""
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(trimmed(domainDraft).isEmpty || targets.isEmpty || model.actionInFlight)
                 }
             }
         }
-        .onAppear {
-            policyDraft = network.policyToml
-            syncedPolicy = network.policyToml
-        }
-        .onChange(of: network.policyToml) { _, next in
-            if policyDraft == syncedPolicy {
-                policyDraft = next
+    }
+}
+
+private struct AccessRulesCard: View {
+    @ObservedObject var model: AppModel
+    let network: NetworkState
+
+    var body: some View {
+        AppCard {
+            HStack {
+                Text("Access rules")
+                    .font(.headline)
+                Spacer()
+                Text(network.policyEnabled ? network.policySummaryText : "Off")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            syncedPolicy = next
+            Text(network.policyEnabled
+                ? "Devices can only make the connections these rules allow."
+                : "Every device can connect to every other. Add rules to limit that.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if network.localIsAdmin {
+                Divider()
+                NavigationLink {
+                    AccessRulesPage(model: model, networkId: network.id)
+                } label: {
+                    DetailLinkRow(title: "Edit rules")
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
+}
+
+private struct AccessRulesPage: View {
+    @ObservedObject var model: AppModel
+    let networkId: String
+
+    @State private var draft = ""
+    @State private var syncedRules = ""
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        NetworkSubpage(model: model, networkId: networkId, title: "Access rules") { network in
+            AppCard {
+                TextEditor(text: $draft)
+                    .font(.system(.callout, design: .monospaced))
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .frame(minHeight: 280)
+                    .accessibilityIdentifier("access-rules-editor")
+                if draft.isEmpty && !network.policyExampleToml.isEmpty {
+                    Button("Start from an example") { draft = network.policyExampleToml }
+                }
+                Button("Save") { save(draft, network: network) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(draft == network.policyToml || model.actionInFlight)
+            }
+            .onChange(of: network.policyToml, initial: true) { _, next in
+                if draft == syncedRules {
+                    draft = next
+                }
+                syncedRules = next
+            }
+            if network.policyEnabled {
+                Button("Remove all rules", role: .destructive) { confirmingRemoval = true }
+                    .disabled(model.actionInFlight)
+                    .confirmationDialog(
+                        "Remove all access rules?", isPresented: $confirmingRemoval, titleVisibility: .visible
+                    ) {
+                        Button("Remove", role: .destructive) {
+                            draft = ""
+                            save("", network: network)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Every device will be able to connect to every other.")
+                    }
+            }
+        }
+    }
+
+    private func save(_ rules: String, network: NetworkState) {
+        model.dispatch(
+            NativeActions.setNetworkPolicyToml(networkId: network.id, policyToml: rules),
+            status: "Saving access rules"
+        )
+    }
+}
+
+private struct DetailLinkRow: View {
+    let title: String
+    var value = ""
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text(value)
+                .foregroundStyle(.secondary)
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
+    }
+}
+
+private struct RemoveButton: View {
+    let label: String
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Image(systemName: "trash.fill")
+        }
+        .buttonStyle(.borderless)
+        .disabled(disabled)
+        .accessibilityLabel(label)
+    }
+}
+
+private extension View {
+    /// A field for addresses and names, which autocorrect would only break.
+    func plainInput() -> some View {
+        textFieldStyle(.roundedBorder)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+    }
+}
+
+private func trimmed(_ value: String) -> String {
+    value.trimmingCharacters(in: .whitespacesAndNewlines)
 }

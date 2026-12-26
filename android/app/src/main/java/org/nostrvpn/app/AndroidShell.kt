@@ -1,5 +1,6 @@
 package org.nostrvpn.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.darkColorScheme
@@ -33,6 +35,7 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -134,6 +137,7 @@ internal fun NostrVpnApp(
     importWireGuardConfigFile: () -> Unit,
 ) {
     var page by remember { mutableStateOf(Page.Devices) }
+    var optionsPage by remember { mutableStateOf<NetworkOptionsPage?>(null) }
     var manualExitChooserOpen by remember { mutableStateOf(false) }
     var showAddDevice by remember { mutableStateOf(false) }
     var showAddNetwork by remember { mutableStateOf(false) }
@@ -161,6 +165,15 @@ internal fun NostrVpnApp(
             page = Page.Devices
         }
     }
+    // A page below Devices starts at its top; Devices keeps its place.
+    val pageListState = rememberLazyListState()
+    val openOptionsPage = optionsPage.takeIf { network != null && effectivePage == Page.Devices }
+    val listState = if (openOptionsPage == null) {
+        pageListState
+    } else {
+        key(openOptionsPage) { rememberLazyListState() }
+    }
+    BackHandler(enabled = openOptionsPage != null) { optionsPage = openOptionsPage?.parent }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -184,7 +197,10 @@ internal fun NostrVpnApp(
                     visiblePages.forEach { item ->
                         NavigationBarItem(
                             selected = effectivePage == item,
-                            onClick = { page = item },
+                            onClick = {
+                                page = item
+                                optionsPage = null
+                            },
                             modifier = Modifier.mobileUiSelector(
                                 id = "navigation-${item.title.lowercase()}",
                                 description = "${item.title} tab",
@@ -213,6 +229,7 @@ internal fun NostrVpnApp(
         },
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .exposeMobileUiSelectors()
@@ -233,16 +250,21 @@ internal fun NostrVpnApp(
                 )
             } else {
                 when (effectivePage) {
-                    Page.Devices -> devicesPage(
+                    Page.Devices -> if (openOptionsPage != null) {
+                        networkOptionsPage(openOptionsPage, state, network, dispatch, dispatchSucceeded) {
+                            optionsPage = it
+                        }
+                    } else devicesPage(
                         state,
                         network,
                         dispatch,
                         onAddDevice = { showAddDevice = true },
+                        onOpenOptions = { optionsPage = NetworkOptionsPage.Overview },
                         onDeleteNetwork = { pendingNetworkRemoval = network },
                     )
                     Page.Internet -> internetPage(state, network, dispatch, importWireGuardConfigFile, manualExitChooserOpen) { manualExitChooserOpen = it }
                     Page.Wallet -> walletPage(state, qrJson, dispatch)
-                    Page.Settings -> settingsPage(state, network, dispatch, selfUpdateState, selfUpdateActions)
+                    Page.Settings -> settingsPage(state, dispatch, selfUpdateState, selfUpdateActions)
                 }
             }
         }

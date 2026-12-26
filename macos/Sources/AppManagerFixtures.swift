@@ -242,7 +242,7 @@ extension AppManager {
             txBytes: 5_820_192,
             rxBytes: 4_911_240,
             advertisedRoutes: ["10.88.0.0/16"],
-            approvedRoutes: [],
+            approvedRoutes: ["192.168.10.0/24"],
             offersExitNode: true,
             fipsEndpointNpub: ubuntuNpub,
             fipsEndpointHints: [],
@@ -272,6 +272,17 @@ extension AppManager {
             requesterNodeName: "ipad",
             requestedAtText: "2m ago"
         )
+        let policyExample = """
+        # Admins can reach every device. Add a grant for anything else.
+        [groups]
+        admins = ["mini"]
+
+        [[grants]]
+        src = "group:admins"
+        dst = "*"
+        services = ["*"]
+        """
+        let networkOptions = CommandLine.arguments.contains("--nvpn-screenshot-network-options")
         let network = NativeNetworkState(
             id: "demo",
             name: "Home Mesh",
@@ -288,15 +299,18 @@ extension AppManager {
             expectedCount: 5,
             admins: [selfNpub],
             participants: [local, macbook, iphone, android, ubuntu],
-            dnsNodeNpubs: [],
-            dnsOverride: false,
+            dnsNodeNpubs: networkOptions ? [ubuntuNpub, macbookNpub] : [],
+            dnsOverride: networkOptions,
             localIsDnsNode: false,
-            dnsStatusText: "",
+            dnsStatusText: networkOptions ? "DNS via ubuntu (+1 backup)" : "",
             dnsBlocked: false,
-            splitDnsRules: [],
-            policyEnabled: false,
-            policySummaryText: "Allow all (no access rules)",
-            policyToml: ""
+            splitDnsRules: networkOptions
+                ? [NativeSplitDnsRuleState(domain: "corp.internal", targets: [ubuntuNpub], displayTargets: "ubuntu")]
+                : [],
+            policyEnabled: networkOptions,
+            policySummaryText: networkOptions ? "Restricted · 1 group · 1 rule" : "Allow all (no access rules)",
+            policyToml: networkOptions ? policyExample : "",
+            policyExampleToml: networkOptions ? "" : policyExample
         )
         let sellerScreenshot = CommandLine.arguments.contains("--nvpn-screenshot-paid-seller")
 
@@ -361,7 +375,7 @@ extension AppManager {
             exitDnsThroughExitServers: "",
             advertiseExitNode: false,
             acceptRoutes: true,
-            advertisedRoutes: [],
+            advertisedRoutes: ["192.168.10.0/24", "192.168.20.0/24"],
             effectiveAdvertisedRoutes: [],
             wireguardExitEnabled: false,
             wireguardExitConfigured: true,

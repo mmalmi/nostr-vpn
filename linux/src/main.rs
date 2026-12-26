@@ -56,6 +56,7 @@ enum Page {
     SellInternet,
     Wallet,
     Settings,
+    NetworkOptions,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +75,7 @@ struct PageScrollOffsets {
     sell_internet: f64,
     wallet: f64,
     settings: f64,
+    network_options: f64,
 }
 
 impl PageScrollOffsets {
@@ -87,6 +89,7 @@ impl PageScrollOffsets {
             Page::SellInternet => self.sell_internet,
             Page::Wallet => self.wallet,
             Page::Settings => self.settings,
+            Page::NetworkOptions => self.network_options,
         }
     }
 
@@ -100,6 +103,7 @@ impl PageScrollOffsets {
             Page::SellInternet => self.sell_internet = offset,
             Page::Wallet => self.wallet = offset,
             Page::Settings => self.settings = offset,
+            Page::NetworkOptions => self.network_options = offset,
         }
     }
 }
@@ -209,6 +213,12 @@ struct AppModel {
     manual_join_expanded: bool,
     wireguard_setup_expanded: bool,
     diagnostics_expanded: bool,
+    device_network_expanded: bool,
+    domain_dns_expanded: bool,
+    access_rules_expanded: bool,
+    /// Unsaved access rules and the network they belong to. Saving rebuilds the
+    /// page, and a rejected edit must not be lost with it.
+    access_rules_draft: Option<(String, String)>,
 }
 
 impl AppModel {
@@ -282,6 +292,10 @@ impl AppModel {
             manual_join_expanded: false,
             wireguard_setup_expanded: false,
             diagnostics_expanded,
+            device_network_expanded: false,
+            domain_dns_expanded: false,
+            access_rules_expanded: false,
+            access_rules_draft: None,
         }
     }
 }
@@ -300,5 +314,6 @@ include!("main/network_controls.rs");
 include!("main/saved_networks.rs");
 include!("main/widgets.rs");
 include!("main/tests_and_selection.rs");
+include!("main/network_options_tests.rs");
 include!("main/update_stripe_tests.rs");
 include!("main/utilities.rs");

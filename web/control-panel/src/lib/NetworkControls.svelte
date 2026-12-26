@@ -1,75 +1,87 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import type { NetworkView, ParticipantView } from './types';
 
   export let network: NetworkView;
+  export let acceptRoutes = true;
   export let busy = false;
   export let participantName: (participant: ParticipantView) => string;
   export let run: (path: string, body: Record<string, unknown>, label: string) => Promise<boolean>;
+  export let onBack: () => void;
 
   let splitDomainDraft = '';
   let splitTargetsDraft = '';
-  let policyExpanded = false;
   let policyDraft = '';
   let syncedNetworkId = '';
   let syncedPolicy = '';
 
+  $: savedPolicy = network.policyToml ?? '';
   $: {
-    const incoming = network.policyToml ?? '';
-    if (network.id !== syncedNetworkId || policyDraft === syncedPolicy) {
-      policyDraft = incoming;
+    const id = network.id ?? '';
+    if (id !== syncedNetworkId || policyDraft === syncedPolicy) {
+      policyDraft = savedPolicy;
     }
-    syncedNetworkId = network.id;
-    syncedPolicy = incoming;
+    syncedNetworkId = id;
+    syncedPolicy = savedPolicy;
   }
 
-  $: dnsNodes = network.dnsNodeNpubs ?? [];
-  $: primaryDnsNpub = dnsNodes[0] ?? '';
+  $: isAdmin = Boolean(network.localIsAdmin);
+  $: servers = network.dnsNodeNpubs ?? [];
+  $: candidates = (network.participants).filter((item) => !servers.includes(item.npub));
   $: splitDnsRules = network.splitDnsRules ?? [];
+  $: showDns = isAdmin || servers.length > 0 || Boolean(network.dnsOverride) || splitDnsRules.length > 0;
+  $: showRules = isAdmin || Boolean(network.policyEnabled);
+  $: dnsHint = network.dnsBlocked
+    ? network.dnsStatusText ?? ''
+    : servers.length === 0
+      ? 'Let your own devices answer DNS lookups for this network.'
+      : !network.dnsOverride
+        ? 'Not in use yet. Devices keep their own DNS settings.'
+        : network.localIsDnsNode
+          ? 'This device is a DNS server, so it keeps its own DNS settings.'
+          : 'Every device looks up names here. If no server is online, lookups stop.';
 
-  $: dnsHint = !network.dnsOverride
-    ? 'Selected, but not enforced. Devices keep using their local DNS.'
-    : network.localIsDnsNode
-      ? "This device serves the network's DNS, so it keeps its own resolver settings."
-      : 'All DNS on this network resolves through the selected server. If it goes offline, lookups fail rather than falling back to the local network.';
+  function serverName(npub: string): string {
+    const participant = network.participants.find((item) => item.npub === npub);
+    return participant ? participantName(participant) : npub;
+  }
 
-  async function onSelectPrimaryDns(event: Event) {
-    const chosen = (event.currentTarget as HTMLSelectElement).value;
-    if (!chosen) {
-      await run(
-        '/api/set_network_dns',
-        { networkId: network.id, dnsNodeNpubs: [], dnsOverride: false },
-        'Saving network DNS',
-      );
-      return;
-    }
-    const next = [chosen, ...dnsNodes.filter((item) => item !== chosen)];
+  async function saveDns(dnsNodeNpubs: string[], dnsOverride: boolean) {
     await run(
       '/api/set_network_dns',
-      { networkId: network.id, dnsNodeNpubs: next, dnsOverride: Boolean(network.dnsOverride) },
+      { networkId: network.id, dnsNodeNpubs, dnsOverride },
       'Saving network DNS',
     );
   }
 
-  async function onToggleDnsOverride(event: Event) {
-    const checked = (event.currentTarget as HTMLInputElement).checked;
-    await run(
-      '/api/set_network_dns',
-      { networkId: network.id, dnsNodeNpubs: dnsNodes, dnsOverride: checked },
-      'Saving network DNS',
-    );
+  async function addServer(event: Event) {
+    const select = event.currentTarget as HTMLSelectElement;
+    const npub = select.value;
+    select.value = '';
+    if (npub) await saveDns([...servers, npub], Boolean(network.dnsOverride));
+  }
+
+  async function removeServer(npub: string) {
+    const next = servers.filter((item) => item !== npub);
+    await saveDns(next, next.length > 0 && Boolean(network.dnsOverride));
+  }
+
+  async function setSwitch(event: Event, saved: () => boolean, save: (value: boolean) => Promise<unknown>) {
+    const input = event.currentTarget as HTMLInputElement;
+    await save(input.checked);
+    await tick();
+    // Show what is saved, also when the change was rejected.
+    input.checked = saved();
   }
 
   async function addSplitDns() {
     const domain = splitDomainDraft.trim();
-    const targets = splitTargetsDraft
-      .split(/[\s,]+/)
-      .map((item) => item.trim())
-      .filter(Boolean);
+    const targets = splitTargetsDraft.split(/[\s,]+/).filter(Boolean);
     if (!domain || targets.length === 0) return;
     const ok = await run(
       '/api/set_network_split_dns',
       { networkId: network.id, domain, targets },
-      'Saving split DNS',
+      'Saving DNS by domain',
     );
     if (ok) {
       splitDomainDraft = '';
@@ -81,116 +93,200 @@
     await run(
       '/api/set_network_split_dns',
       { networkId: network.id, domain, targets: [] },
-      'Removing split DNS',
+      'Removing DNS by domain',
     );
   }
 
-  async function savePolicy(toml: string) {
-    await run(
+  async function savePolicy(policyToml: string) {
+    const ok = await run(
       '/api/set_network_policy_toml',
-      { networkId: network.id, policyToml: toml },
-      toml.trim() ? 'Saving access rules' : 'Clearing access rules',
+      { networkId: network.id, policyToml },
+      'Saving access rules',
     );
+    if (ok) {
+      await tick();
+      policyDraft = network.policyToml ?? '';
+    }
+  }
+
+  async function removePolicy() {
+    if (window.confirm('Remove all access rules?\n\nEvery device will be able to connect to every other.')) {
+      await savePolicy('');
+    }
   }
 </script>
 
-<div class="panel wide">
-  <div class="section-heading">
+<section class="subpage">
+  <header class="subpage-header">
+    <button type="button" class="small-button" aria-label="Back to Devices" on:click={onBack}>Back</button>
     <div>
-      <h3>Network DNS</h3>
-      {#if network.dnsStatusText}
-        <p class:blocked={network.dnsBlocked}>{network.dnsStatusText}</p>
-      {/if}
+      <h2>Network options</h2>
+      <p>{network.name}{isAdmin ? '' : ' · Only admins can change DNS and access rules'}</p>
     </div>
-  </div>
+  </header>
 
-  <label>
-    <span>DNS server</span>
-    <select value={primaryDnsNpub} disabled={!network.localIsAdmin || busy} on:change={onSelectPrimaryDns}>
-      <option value="">Off</option>
-      {#each network.participants as participant (participant.npub)}
-        <option value={participant.npub}>{participantName(participant)}</option>
-      {/each}
-    </select>
-  </label>
-
-  {#if primaryDnsNpub}
+  <div class="panel">
+    <div class="section-heading"><h3>Shared networks</h3></div>
     <label class="switch-row">
-      <span>Override local DNS</span>
+      <span>Use networks shared by other devices</span>
       <input
         type="checkbox"
-        checked={Boolean(network.dnsOverride)}
-        disabled={!network.localIsAdmin || busy}
-        on:change={onToggleDnsOverride}
+        checked={acceptRoutes}
+        disabled={busy}
+        on:change={(event) =>
+          setSwitch(event, () => acceptRoutes, (value) =>
+            run('/api/update_settings', { acceptRoutes: value }, 'Saving settings'))}
       />
     </label>
-    <p class="settings-panel-help">{dnsHint}</p>
-  {/if}
+    <p class="settings-panel-help">
+      Reach local networks, such as 192.168.10.0/24, through devices that share them.
+    </p>
+  </div>
 
-  <div class="detail-list">
-    <div>
-      <span>Split DNS by domain</span>
-    </div>
-    {#each splitDnsRules as rule (rule.domain)}
-      <div class="inline-form">
-        <span><code>{rule.domain}</code> &rarr; {rule.displayTargets}</span>
-        {#if network.localIsAdmin}
-          <button type="button" class="small-button danger" disabled={busy} on:click={() => removeSplitDns(rule.domain)}>
-            Remove
-          </button>
+  {#if showDns}
+    <div class="panel">
+      <div class="section-heading">
+        <h3>Network DNS</h3>
+        {#if isAdmin && candidates.length > 0}
+          <select class="add-server" aria-label="Add server" disabled={busy} on:change={addServer}>
+            <option value="">Add server</option>
+            {#each candidates as participant (participant.npub)}
+              <option value={participant.npub}>{participantName(participant)}</option>
+            {/each}
+          </select>
         {/if}
       </div>
-    {/each}
-    {#if network.localIsAdmin}
-      <form class="inline-form" on:submit|preventDefault={addSplitDns}>
-        <input placeholder="corp.internal" bind:value={splitDomainDraft} disabled={busy} />
-        <input placeholder="Device name or IP" bind:value={splitTargetsDraft} disabled={busy} />
-        <button type="submit" class="small-button" disabled={busy || !splitDomainDraft.trim() || !splitTargetsDraft.trim()}>
-          Add
-        </button>
-      </form>
-    {/if}
-  </div>
-</div>
+      <p class="settings-panel-help" class:blocked={network.dnsBlocked}>{dnsHint}</p>
 
-<div class="panel wide">
-  <div class="section-heading">
-    <div>
-      <h3>Access Rules</h3>
-      <p>{network.policySummaryText || 'Allow all (no access rules)'}</p>
+      {#each servers as npub, index (npub)}
+        <div class="option-row">
+          <span>{serverName(npub)}</span>
+          <span class="option-role">{index === 0 ? 'Primary' : 'Backup'}</span>
+          {#if isAdmin}
+            <button
+              type="button"
+              class="small-button"
+              aria-label={`Remove ${serverName(npub)}`}
+              disabled={busy}
+              on:click={() => removeServer(npub)}
+            >
+              Remove
+            </button>
+          {/if}
+        </div>
+      {/each}
+
+      <!-- Still shown without servers, so lookups that are stuck can be freed. -->
+      {#if servers.length > 0 || network.dnsOverride}
+        <label class="switch-row">
+          <span>Use for all DNS lookups</span>
+          <input
+            type="checkbox"
+            checked={Boolean(network.dnsOverride)}
+            disabled={!isAdmin || busy}
+            on:change={(event) =>
+              setSwitch(event, () => Boolean(network.dnsOverride), (value) => saveDns(servers, value))}
+          />
+        </label>
+      {/if}
+
+      {#if isAdmin || splitDnsRules.length > 0}
+        <details class="options">
+          <summary>DNS by domain{splitDnsRules.length > 0 ? ` (${splitDnsRules.length})` : ''}</summary>
+          <div class="options-body">
+            <p class="settings-panel-help">Send lookups for one domain to a device or an IP address.</p>
+            {#each splitDnsRules as rule (rule.domain)}
+              <div class="option-row">
+                <span>{rule.domain} &rarr; {rule.displayTargets}</span>
+                {#if isAdmin}
+                  <button
+                    type="button"
+                    class="small-button"
+                    aria-label={`Remove ${rule.domain}`}
+                    disabled={busy}
+                    on:click={() => removeSplitDns(rule.domain)}
+                  >
+                    Remove
+                  </button>
+                {/if}
+              </div>
+            {/each}
+            {#if isAdmin}
+              <form class="inline-form domain-form" on:submit|preventDefault={addSplitDns}>
+                <input aria-label="Domain" placeholder="corp.internal" bind:value={splitDomainDraft} disabled={busy} />
+                <input
+                  aria-label="Device names or IPs"
+                  placeholder="Device names or IPs"
+                  bind:value={splitTargetsDraft}
+                  disabled={busy}
+                />
+                <button
+                  type="submit"
+                  class="small-button"
+                  disabled={busy || !splitDomainDraft.trim() || !splitTargetsDraft.trim()}
+                >
+                  Add
+                </button>
+              </form>
+            {/if}
+          </div>
+        </details>
+      {/if}
     </div>
-  </div>
-  <p class="settings-panel-help">
-    When enabled, connections between devices are blocked unless allowed by a rule.
-  </p>
-
-  {#if network.localIsAdmin}
-    <button type="button" class="secondary-button" on:click={() => (policyExpanded = !policyExpanded)}>
-      {policyExpanded ? 'Hide access rules editor' : 'Edit access rules'}
-    </button>
-    {#if policyExpanded}
-      <label>
-        <span>Access rules (TOML)</span>
-        <textarea rows="8" bind:value={policyDraft} disabled={busy}></textarea>
-      </label>
-      <div class="button-row">
-        <button type="button" class="small-button primary" disabled={busy} on:click={() => savePolicy(policyDraft)}>
-          Save Rules
-        </button>
-        {#if network.policyEnabled}
-          <button
-            type="button"
-            class="small-button danger"
-            disabled={busy}
-            on:click={() => {
-              policyDraft = '';
-              savePolicy('');
-            }}
-          >
-            Allow All
-          </button>
-        {/if}
-      </div>
-    {/if}
   {/if}
-</div>
+
+  {#if showRules}
+    <div class="panel">
+      <div class="section-heading">
+        <h3>Access rules</h3>
+        <p>{network.policyEnabled ? network.policySummaryText : 'Off'}</p>
+      </div>
+      <p class="settings-panel-help">
+        {network.policyEnabled
+          ? 'Devices can only make the connections these rules allow.'
+          : 'Every device can connect to every other. Add rules to limit that.'}
+      </p>
+
+      {#if isAdmin}
+        <details class="options">
+          <summary>Edit rules</summary>
+          <div class="options-body">
+            <textarea
+              class="rules-editor"
+              aria-label="Access rules"
+              rows="10"
+              spellcheck="false"
+              bind:value={policyDraft}
+              disabled={busy}
+            ></textarea>
+            <div class="button-row">
+              <button
+                type="button"
+                class="small-button primary"
+                disabled={busy || policyDraft === savedPolicy}
+                on:click={() => savePolicy(policyDraft)}
+              >
+                Save
+              </button>
+              {#if !policyDraft && network.policyExampleToml}
+                <button
+                  type="button"
+                  class="small-button"
+                  disabled={busy}
+                  on:click={() => (policyDraft = network.policyExampleToml ?? '')}
+                >
+                  Start from an example
+                </button>
+              {/if}
+              {#if network.policyEnabled}
+                <button type="button" class="small-button danger" disabled={busy} on:click={removePolicy}>
+                  Remove all rules
+                </button>
+              {/if}
+            </div>
+          </div>
+        </details>
+      {/if}
+    </div>
+  {/if}
+</section>

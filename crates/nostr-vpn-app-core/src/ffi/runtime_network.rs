@@ -259,12 +259,18 @@ impl NativeAppRuntime {
         let split_dns_rules = self.split_dns_rule_states(network);
         let (policy_enabled, policy_summary_text, policy_toml) =
             self.network_policy_ui_fields(network);
+        let local_is_admin = self.config.is_network_admin(&network.id, own_pubkey_hex);
+        let policy_example_toml = if local_is_admin && !policy_enabled {
+            self.network_policy_example_toml(network)
+        } else {
+            String::new()
+        };
         NativeNetworkState {
             id: network.id.clone(),
             name: network.name.clone(),
             enabled: network.enabled,
             network_id: normalize_runtime_network_id(&network.network_id),
-            local_is_admin: self.config.is_network_admin(&network.id, own_pubkey_hex),
+            local_is_admin,
             join_requests_enabled: network.listen_for_join_requests,
             join_request_admin_npub: if network.join_request_admin.is_empty() {
                 String::new()
@@ -295,6 +301,7 @@ impl NativeAppRuntime {
             policy_enabled,
             policy_summary_text,
             policy_toml,
+            policy_example_toml,
         }
     }
 
@@ -376,6 +383,20 @@ impl NativeAppRuntime {
         let display_policy = self.policy_with_display_selectors(policy);
         let toml_text = toml::to_string_pretty(&display_policy).unwrap_or_default();
         (true, summary, toml_text)
+    }
+
+    fn network_policy_example_toml(&self, network: &NetworkConfig) -> String {
+        let example = NetworkPolicy {
+            groups: [("admins".to_string(), network.admins.clone())].into(),
+            grants: vec![NetworkPolicyGrant {
+                src: "group:admins".to_string(),
+                dst: "*".to_string(),
+                services: vec!["*".to_string()],
+            }],
+        };
+        let rules =
+            toml::to_string_pretty(&self.policy_with_display_selectors(&example)).unwrap_or_default();
+        format!("# Admins can reach every device. Add a grant for anything else.\n{rules}")
     }
 
     fn policy_with_display_selectors(&self, policy: &NetworkPolicy) -> NetworkPolicy {

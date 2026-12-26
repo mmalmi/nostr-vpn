@@ -51,16 +51,99 @@ internal static class Program
         Preserve("alias edit during dispatch", model => model.ParticipantAliasInput = "different-alias");
         Console.WriteLine($"WINDOWS_JOIN_NAVIGATION_OK: {_passed} cases");
 
-        UpdateSteps(args.Length > 0 ? args[0] : null);
+        new NostrVpn.Windows.App().InitializeComponent();
+        var shots = args.Length > 0 ? args[0] : null;
+        NetworkOptions(shots);
+        Console.WriteLine($"WINDOWS_NETWORK_OPTIONS_OK: {_passed} cases");
+
+        UpdateSteps(shots);
         Console.WriteLine($"WINDOWS_UPDATE_STEPS_OK: {_passed} cases");
     }
+
+    /// DNS, access rules and shared networks stay quiet until they are in use,
+    /// and a refresh never replaces what someone is still typing.
+    private static void NetworkOptions(string? shots)
+    {
+        var model = Create(accepted: true);
+        Refresh(model, network => network.PolicyExampleToml = "example");
+        Require(model.ShowNetworkDns && !model.ShowNetworkDnsOverride && model.NetworkDnsServers.Count == 0
+            && model.CanAddDnsServer && model.NetworkPolicySummaryDisplay == "Off" && model.ShowNetworkPolicyExample,
+            "an admin starts with nothing in use");
+        Render(new NetworkControlsSection { DataContext = model }, shots, "network-options-unused");
+
+        Refresh(model, network => network.LocalIsAdmin = false);
+        Require(!model.ShowNetworkDns && !model.ShowAccessRules && model.NetworkOptionsSubtitle.Contains("Only admins"),
+            "other people do not see options that are not in use");
+        Refresh(model, network =>
+        {
+            network.DnsBlocked = true;
+            network.DnsOverride = true;
+            network.DnsStatusText = "No DNS server is online";
+        });
+        Require(model.ShowNetworkDnsOverride && model.NetworkDnsHintText == "No DNS server is online"
+            && model.ActiveNetwork!.ShowDnsWarning, "stuck lookups are explained and can be freed");
+        Pass("network options follow what is in use");
+
+        Set(model, "_selectedParticipantKey", Participant);
+        Refresh(model, network => network.Participants[0].CustomTunnelIp = "10.44.0.5");
+        Require(model.ParticipantCustomIpDraft == "10.44.0.5", "the saved IP is shown");
+        model.ParticipantCustomIpDraft = "10.44.0.";
+        model.NetworkPolicyDraft = "half a rule";
+        Refresh(model, network => network.Participants[0].CustomTunnelIp = "10.44.0.5");
+        Require(model.ParticipantCustomIpDraft == "10.44.0." && model.NetworkPolicyDraft == "half a rule"
+            && model.CanSaveNetworkPolicy, "a refresh keeps unfinished edits");
+        model.NetworkPolicyDraft = "";
+        Pass("network option drafts survive a refresh");
+
+        Refresh(model, network =>
+        {
+            network.Name = "Home";
+            network.Participants[0].Alias = "server";
+            network.Participants[0].AdvertisedRoutes = ["0.0.0.0/0", "192.168.10.0/24", "192.168.20.0/24"];
+            network.Participants[0].ApprovedRoutes = ["192.168.10.0/24"];
+            network.Participants.Add(new NativeParticipantState { Npub = "laptop", Alias = "laptop" });
+            network.Participants.Add(new NativeParticipantState { Npub = "phone", Alias = "phone" });
+            network.DnsNodeNpubs = [Participant, "laptop"];
+            network.DnsOverride = true;
+            network.SplitDnsRules.Add(new NativeSplitDnsRuleState { Domain = "corp.internal", DisplayTargets = "server" });
+            network.PolicyEnabled = true;
+            network.PolicySummaryText = "Restricted · 1 rule";
+            network.PolicyToml = "[[grants]]\nsrc = \"*\"\ndst = \"*\"\nservices = [\"*\"]\n";
+        });
+        Require(model.NetworkDnsServers.Select(server => server.Role).SequenceEqual(["Primary", "Backup"])
+            && model.NetworkDnsCandidates.Single().Npub == "phone", "servers are listed in order, once");
+        Require(model.NetworkPolicyDraft == model.ActiveNetwork!.PolicyToml && !model.CanSaveNetworkPolicy,
+            "saved rules load into the editor");
+        Render(new NetworkControlsSection { DataContext = model }, shots, "network-options");
+        Render(Expanded(new NetworkControlsSection { DataContext = model }), shots, "network-options-open");
+        Render(new DeviceNetworkControls { DataContext = model }, shots, "device-network");
+        Render(Expanded(new DeviceNetworkControls { DataContext = model }), shots, "device-network-open");
+        Pass("network options in use");
+    }
+
+    private static void Refresh(AppViewModel model, Action<NativeNetworkState> change)
+    {
+        var state = State(accepted: true);
+        change(state.Networks[0]);
+        typeof(AppViewModel).GetProperty(nameof(AppViewModel.State))!
+            .GetSetMethod(nonPublic: true)!.Invoke(model, [state]);
+    }
+
+    private static FrameworkElement Expanded(FrameworkElement view)
+    {
+        view.ApplyTemplate();
+        foreach (var expander in Descendants(view).OfType<System.Windows.Controls.Expander>()) expander.IsExpanded = true;
+        return view;
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root) =>
+        LogicalTreeHelper.GetChildren(root).OfType<DependencyObject>()
+            .SelectMany(child => Descendants(child).Prepend(child));
 
     /// The banner renders each install step the core reports: progress while
     /// busy, then a plain failure with Retry and a fallback, or the result.
     private static void UpdateSteps(string? shots)
     {
-        var app = new NostrVpn.Windows.App();
-        app.InitializeComponent();
         var model = Create(accepted: false);
         Set(model, "_updateAvailable", true);
         Set(model, "_updateVersion", "v4.1.22");
@@ -132,18 +215,21 @@ internal static class Program
     private static void Show(AppViewModel model, DesktopUpdateView view) =>
         typeof(AppViewModel).GetProperty(nameof(AppViewModel.UpdateView))!.GetSetMethod(nonPublic: true)!.Invoke(model, [view]);
 
-    private static void Render(AppViewModel model, string? shots, string name)
+    private static void Render(AppViewModel model, string? shots, string name) =>
+        Render(new UpdateBanner { DataContext = model }, shots, name);
+
+    private static void Render(FrameworkElement view, string? shots, string name)
     {
         if (shots is null)
         {
             return;
         }
-        var banner = new UpdateBanner { DataContext = model, Width = 920 };
-        banner.Measure(new Size(920, double.PositiveInfinity));
-        banner.Arrange(new Rect(new Size(920, banner.DesiredSize.Height)));
-        banner.UpdateLayout();
-        var bitmap = new RenderTargetBitmap(920, Math.Max(1, (int)Math.Ceiling(banner.ActualHeight)), 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(banner);
+        view.Width = 920;
+        view.Measure(new Size(920, double.PositiveInfinity));
+        view.Arrange(new Rect(new Size(920, view.DesiredSize.Height)));
+        view.UpdateLayout();
+        var bitmap = new RenderTargetBitmap(920, Math.Max(1, (int)Math.Ceiling(view.ActualHeight)), 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(view);
         var encoder = new PngBitmapEncoder();
         encoder.Frames.Add(BitmapFrame.Create(bitmap));
         Directory.CreateDirectory(shots);

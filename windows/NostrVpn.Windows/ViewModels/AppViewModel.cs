@@ -25,6 +25,7 @@ public enum AppPage
     Wallet,
     SellAccess,
     Settings,
+    NetworkOptions,
 }
 
 public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
@@ -129,6 +130,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
         ShowWalletCommand = new RelayCommand(_ => Page = AppPage.Wallet, _ => PaidRouteMarketVisible);
         ShowSellAccessCommand = new RelayCommand(_ => Page = AppPage.SellAccess, _ => PaidExitSellerVisible);
         ShowSettingsCommand = new RelayCommand(_ => Page = AppPage.Settings);
+        ShowNetworkOptionsCommand = new RelayCommand(_ => Page = AppPage.NetworkOptions);
         RefreshCommand = new AsyncRelayCommand(_ => RefreshAsync(), _ => !ActionInFlight);
         ToggleVpnCommand = new AsyncRelayCommand(
             _ => ToggleVpnAsync(),
@@ -721,6 +723,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     public ICommand ShowWalletCommand { get; }
     public ICommand ShowSellAccessCommand { get; }
     public ICommand ShowSettingsCommand { get; }
+    public ICommand ShowNetworkOptionsCommand { get; }
     public ICommand RefreshCommand { get; }
     public ICommand ToggleVpnCommand { get; }
     public ICommand CopyThisDeviceCommand { get; }

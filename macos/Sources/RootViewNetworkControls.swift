@@ -1,501 +1,449 @@
 import AppKit
 import SwiftUI
 
+/// Network-wide DNS, access rules and shared networks. Most people never need
+/// these, so they live one level below Devices and collapsed on a device.
 extension RootView {
+    /// The Devices page mentions network DNS only while lookups are failing.
     @ViewBuilder
-    func networkDnsStatusLine(_ network: NativeNetworkState) -> some View {
-        if !network.dnsStatusText.isEmpty {
-            Label(
-                network.dnsStatusText,
-                systemImage: network.dnsBlocked
-                    ? "exclamationmark.triangle.fill"
-                    : network.dnsStatusText.hasPrefix("DNS via")
-                        ? "server.rack"
-                        : "globe"
-            )
-            .font(.caption)
-            .foregroundStyle(network.dnsBlocked ? Color.red : Color.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityIdentifier("devices-network-dns-status")
+    func networkDnsWarning(_ network: NativeNetworkState) -> some View {
+        if network.enabled && network.dnsBlocked {
+            Label(network.dnsStatusText, systemImage: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("devices-network-dns-status")
         }
     }
 
+    @ViewBuilder
     func deviceNetworkAdminControls(
         _ participant: NativeParticipantState,
         network: NativeNetworkState
     ) -> some View {
-        DeviceNetworkAdminControls(
-            manager: manager,
-            network: network,
-            participant: participant
-        )
+        ForEach(requestedNetworks(participant), id: \.self) { cidr in
+            HStack(spacing: 8) {
+                Text("Wants to share \(cidr)")
+                Spacer()
+                Button("Allow") {
+                    manager.setNetworkApprovedRoute(
+                        networkId: network.id, npub: participant.npub, cidr: cidr, approved: true)
+                }
+                .controlSize(.small)
+                .disabled(manager.actionInFlight)
+            }
+        }
+        disclosureSection(
+            title: "IP and shared networks",
+            systemImage: "",
+            isExpanded: $deviceNetworkOptionsExpanded,
+            font: .subheadline.weight(.medium)
+        ) {
+            DeviceNetworkOptions(manager: manager, network: network, participant: participant)
+                .padding(.top, 10)
+        }
+        .accessibilityIdentifier("device-network-options")
     }
 
-    @ViewBuilder
-    var networkDnsAndPolicySettings: some View {
-        if let network = shownNetwork {
-            NetworkDnsSettingsCard(
-                manager: manager,
-                network: network,
-                deviceName: { deviceName($0) }
-            )
-            NetworkPolicySettingsCard(
-                manager: manager,
-                network: network
-            )
+    /// Subnets the device offers that no admin has allowed yet.
+    private func requestedNetworks(_ participant: NativeParticipantState) -> [String] {
+        participant.advertisedRoutes.filter { route in
+            route != "0.0.0.0/0" && route != "::/0" && !participant.approvedRoutes.contains(route)
         }
+    }
+
+    var networkOptionsButton: some View {
+        Button {
+            networkOptionsShown = true
+        } label: {
+            Label("Network options", systemImage: "slider.horizontal.3")
+                .labelStyle(.iconOnly)
+        }
+        .controlSize(.small)
+        .help("Network options")
+        .accessibilityIdentifier("network-options-open")
+    }
+
+    func networkOptionsPane(_ network: NativeNetworkState) -> some View {
+        pageScroll {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    networkOptionsShown = false
+                } label: {
+                    Label("Devices", systemImage: "chevron.left")
+                }
+                .buttonStyle(.link)
+                .accessibilityIdentifier("network-options-back")
+                pageTitle("Network options", "slider.horizontal.3")
+                Text(network.localIsAdmin
+                    ? displayName(network)
+                    : "\(displayName(network)) · Only admins can change DNS and access rules")
+                    .foregroundStyle(.secondary)
+            }
+            VStack(alignment: .leading, spacing: 14) {
+                surface {
+                    sectionHeader("Shared networks", systemImage: "point.3.filled.connected.trianglepath.dotted")
+                    settingsToggleRow("Use networks shared by other devices", isOn: Binding(
+                        get: { state.acceptRoutes },
+                        set: { manager.setAcceptRoutes($0) }
+                    ), disabled: manager.actionInFlight)
+                    Text("Reach local networks, such as 192.168.10.0/24, through devices that share them.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if network.localIsAdmin || !network.dnsNodeNpubs.isEmpty
+                    || network.dnsOverride || !network.splitDnsRules.isEmpty {
+                    surface {
+                        NetworkDnsSettings(
+                            manager: manager, network: network, deviceName: { deviceName($0) })
+                    }
+                }
+                if network.localIsAdmin || network.policyEnabled {
+                    surface {
+                        AccessRulesSettings(manager: manager, network: network)
+                    }
+                }
+            }
+        }
+        .id("network-options")
     }
 }
 
-private struct DeviceNetworkAdminControls: View {
+private struct DeviceNetworkOptions: View {
     @ObservedObject var manager: AppManager
     let network: NativeNetworkState
     let participant: NativeParticipantState
 
-    @State private var routeCidrDraft = ""
-
-    private var unapprovedAdvertisedSubnets: [String] {
-        participant.advertisedRoutes.filter { route in
-            route != "0.0.0.0/0"
-                && route != "::/0"
-                && !participant.approvedRoutes.contains(route)
-        }
-    }
+    @State private var sharedNetworkDraft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             SyncedTextFieldRow(
                 title: "VPN IP",
-                placeholder: "Automatic (e.g. 100.64.0.10)",
+                placeholder: "Automatic",
                 identity: participant.pubkeyHex,
                 value: participant.customTunnelIp,
                 systemImage: "checkmark",
                 disabled: manager.actionInFlight
             ) { draft in
                 manager.setParticipantTunnelAddress(
-                    networkId: network.id,
-                    npub: participant.npub,
-                    address: draft
-                )
+                    networkId: network.id, npub: participant.npub, address: draft)
             }
+            Text("Leave empty for an automatic address.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 94)
 
-            if !participant.customTunnelIp.isEmpty {
-                HStack {
-                    Spacer().frame(width: 94)
-                    Button("Use automatic IP") {
-                        manager.setParticipantTunnelAddress(
-                            networkId: network.id,
-                            npub: participant.npub,
-                            address: ""
-                        )
-                    }
-                    .controlSize(.small)
-                    .disabled(manager.actionInFlight)
-                }
-            }
-
-            HStack(spacing: 6) {
-                Text("DNS")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("Shares")
                     .foregroundStyle(.secondary)
                     .frame(width: 86, alignment: .leading)
-                if !participant.servesNetworkDns {
-                    Button {
-                        manager.setNetworkDnsRole(
-                            network: network,
-                            participantNpub: participant.npub,
-                            role: .primary
-                        )
-                    } label: {
-                        Label("Make DNS server", systemImage: "server.rack")
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(participant.approvedRoutes, id: \.self) { cidr in
+                        HStack(spacing: 8) {
+                            Text(cidr)
+                                .font(.subheadline.monospaced())
+                            Spacer()
+                            RemoveButton(label: "Stop sharing \(cidr)", disabled: manager.actionInFlight) {
+                                setSharedNetwork(cidr, allowed: false)
+                            }
+                        }
                     }
-                    .disabled(manager.actionInFlight)
-                    .accessibilityIdentifier("device-make-dns-server")
-                }
-                if !participant.servesNetworkDns && !participant.servesNetworkDnsBackup {
-                    Button {
-                        manager.setNetworkDnsRole(
-                            network: network,
-                            participantNpub: participant.npub,
-                            role: .backup
-                        )
-                    } label: {
-                        Label("Make backup DNS", systemImage: "server.rack")
+                    HStack(spacing: 8) {
+                        TextField("192.168.10.0/24", text: $sharedNetworkDraft)
+                            .onSubmit(allowDraft)
+                        Button("Allow", action: allowDraft)
+                            .disabled(trimmedDraft.isEmpty || manager.actionInFlight)
                     }
-                    .disabled(manager.actionInFlight || network.dnsNodeNpubs.isEmpty)
-                    .help(
-                        network.dnsNodeNpubs.isEmpty
-                            ? "Choose a primary DNS server first."
-                            : "Use this device as a backup DNS server."
-                    )
-                    .accessibilityIdentifier("device-make-backup-dns")
-                }
-                if participant.servesNetworkDns || participant.servesNetworkDnsBackup {
-                    Button {
-                        manager.setNetworkDnsRole(
-                            network: network,
-                            participantNpub: participant.npub,
-                            role: .none
-                        )
-                    } label: {
-                        Label("Remove DNS", systemImage: "xmark.circle")
-                    }
-                    .disabled(manager.actionInFlight)
-                    .accessibilityIdentifier("device-remove-dns")
                 }
             }
-            .controlSize(.small)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Shared local networks")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                ForEach(participant.approvedRoutes, id: \.self) { cidr in
-                    HStack(spacing: 8) {
-                        Text(cidr)
-                            .font(.subheadline.monospaced())
-                        Text("Approved")
-                            .font(.caption)
-                            .foregroundStyle(.green)
-                        Spacer()
-                        Button(role: .destructive) {
-                            manager.setNetworkApprovedRoute(
-                                networkId: network.id,
-                                npub: participant.npub,
-                                cidr: cidr,
-                                approved: false
-                            )
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                        .disabled(manager.actionInFlight)
-                    }
-                }
-
-                ForEach(unapprovedAdvertisedSubnets, id: \.self) { cidr in
-                    HStack(spacing: 8) {
-                        Text(cidr)
-                            .font(.subheadline.monospaced())
-                        Text("Requested")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                        Spacer()
-                        Button("Approve") {
-                            manager.setNetworkApprovedRoute(
-                                networkId: network.id,
-                                npub: participant.npub,
-                                cidr: cidr,
-                                approved: true
-                            )
-                        }
-                        .controlSize(.small)
-                        .disabled(manager.actionInFlight)
-                    }
-                }
-
-                HStack(spacing: 8) {
-                    TextField("Add subnet (e.g. 192.168.10.0/24)", text: $routeCidrDraft)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { approveRouteDraft() }
-                    Button("Approve") { approveRouteDraft() }
-                        .controlSize(.small)
-                        .disabled(
-                            routeCidrDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                || manager.actionInFlight
-                        )
-                }
-            }
-            .padding(.top, 4)
         }
     }
 
-    private func approveRouteDraft() {
-        let trimmed = routeCidrDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+    private var trimmedDraft: String {
+        sharedNetworkDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func allowDraft() {
+        guard !trimmedDraft.isEmpty else { return }
+        setSharedNetwork(trimmedDraft, allowed: true)
+        sharedNetworkDraft = ""
+    }
+
+    private func setSharedNetwork(_ cidr: String, allowed: Bool) {
         manager.setNetworkApprovedRoute(
-            networkId: network.id,
-            npub: participant.npub,
-            cidr: trimmed,
-            approved: true
-        )
-        routeCidrDraft = ""
+            networkId: network.id, npub: participant.npub, cidr: cidr, approved: allowed)
     }
 }
 
-private struct NetworkDnsSettingsCard: View {
+private struct NetworkDnsSettings: View {
     @ObservedObject var manager: AppManager
     let network: NativeNetworkState
     let deviceName: (NativeParticipantState) -> String
 
-    @State private var splitDomainDraft = ""
-    @State private var splitTargetsDraft = ""
+    @State private var domainsExpanded = false
+    @State private var domainDraft = ""
+    @State private var targetsDraft = ""
 
-    private var primaryDnsNpub: String {
-        network.dnsNodeNpubs.first ?? ""
+    private var candidates: [NativeParticipantState] {
+        network.participants.filter { !network.dnsNodeNpubs.contains($0.npub) }
     }
 
-    private var backupDnsNames: [String] {
-        network.dnsNodeNpubs.dropFirst().map { npub in
-            if let match = network.participants.first(where: { $0.npub == npub }) {
-                return deviceName(match)
-            }
-            return npub
+    private var hint: String {
+        if network.dnsBlocked {
+            return network.dnsStatusText
         }
-    }
-
-    private var dnsHintText: String {
+        if network.dnsNodeNpubs.isEmpty {
+            return "Let your own devices answer DNS lookups for this network."
+        }
         if !network.dnsOverride {
-            return "Selected, but not enforced. Devices keep using their local DNS."
+            return "Not in use yet. Devices keep their own DNS settings."
         }
         if network.localIsDnsNode {
-            return "This device serves the network's DNS, so it keeps its own resolver settings."
+            return "This device is a DNS server, so it keeps its own DNS settings."
         }
-        return "All DNS on this network resolves through the selected server. If it goes offline, lookups fail rather than falling back to the local network."
+        return "Every device looks up names here. If no server is online, lookups stop."
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        HStack {
             Label("Network DNS", systemImage: "server.rack")
                 .font(.headline)
-
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    Text("DNS server")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 86, alignment: .leading)
-                    Picker("", selection: Binding(
-                        get: { primaryDnsNpub },
-                        set: { npub in
-                            if npub.isEmpty {
-                                manager.setNetworkDns(
-                                    networkId: network.id,
-                                    dnsNodeNpubs: [],
-                                    dnsOverride: false
-                                )
-                            } else {
-                                var next = [npub]
-                                next.append(contentsOf: network.dnsNodeNpubs.filter { $0 != npub })
-                                manager.setNetworkDns(
-                                    networkId: network.id,
-                                    dnsNodeNpubs: next,
-                                    dnsOverride: network.dnsOverride
-                                )
-                            }
-                        }
-                    )) {
-                        Text("Off").tag("")
-                        ForEach(network.participants, id: \.npub) { participant in
-                            Text(deviceName(participant)).tag(participant.npub)
+            Spacer()
+            if network.localIsAdmin && !candidates.isEmpty {
+                Menu("Add server") {
+                    ForEach(candidates, id: \.npub) { participant in
+                        Button(deviceName(participant)) {
+                            setServers(network.dnsNodeNpubs + [participant.npub])
                         }
                     }
-                    .labelsHidden()
-                    .disabled(!network.localIsAdmin || manager.actionInFlight)
-                    .accessibilityIdentifier("network-dns-server-picker")
                 }
-
-                if !backupDnsNames.isEmpty {
-                    GridRow {
-                        Text("Backups")
-                            .foregroundStyle(.secondary)
-                            .frame(width: 86, alignment: .leading)
-                        Text(backupDnsNames.joined(separator: ", "))
-                            .font(.subheadline)
-                    }
-                }
+                .fixedSize()
+                .disabled(manager.actionInFlight)
+                .accessibilityIdentifier("network-dns-add-server")
             }
+        }
+        Text(hint)
+            .font(.caption)
+            .foregroundStyle(network.dnsBlocked ? Color.red : Color.secondary)
+            .fixedSize(horizontal: false, vertical: true)
 
-            if !primaryDnsNpub.isEmpty {
-                Toggle("Override local DNS", isOn: Binding(
-                    get: { network.dnsOverride },
-                    set: { enabled in
-                        manager.setNetworkDns(
-                            networkId: network.id,
-                            dnsNodeNpubs: network.dnsNodeNpubs,
-                            dnsOverride: enabled
-                        )
-                    }
-                ))
-                .disabled(!network.localIsAdmin || manager.actionInFlight)
-                .accessibilityIdentifier("network-dns-override-toggle")
-
-                Text(dnsHintText)
-                    .font(.caption)
-                    .foregroundStyle(network.dnsBlocked ? Color.red : Color.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Split DNS by domain")
-                    .font(.subheadline.weight(.semibold))
-                Text("Send lookups for specific domains to a network device or IP address.")
+        ForEach(Array(network.dnsNodeNpubs.enumerated()), id: \.element) { index, npub in
+            HStack(spacing: 8) {
+                Text(serverName(npub))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(index == 0 ? "Primary" : "Backup")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-
-                ForEach(network.splitDnsRules, id: \.domain) { rule in
-                    HStack(spacing: 8) {
-                        Text(rule.domain)
-                            .font(.subheadline.monospaced())
-                        Text("→ \(rule.displayTargets)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                        Spacer()
-                        if network.localIsAdmin {
-                            Button(role: .destructive) {
-                                manager.setNetworkSplitDns(
-                                    networkId: network.id,
-                                    domain: rule.domain,
-                                    targets: []
-                                )
-                            } label: {
-                                Image(systemName: "trash")
-                            }
-                            .buttonStyle(.borderless)
-                            .disabled(manager.actionInFlight)
-                        }
-                    }
-                }
-
+                Spacer()
                 if network.localIsAdmin {
-                    HStack(spacing: 8) {
-                        TextField("corp.internal", text: $splitDomainDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 150)
-                        TextField("Device name or IP (comma separated)", text: $splitTargetsDraft)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit { addSplitDnsRule() }
-                        Button("Add") { addSplitDnsRule() }
-                            .disabled(
-                                splitDomainDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || splitTargetsDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                    || manager.actionInFlight
-                            )
+                    RemoveButton(label: "Remove \(serverName(npub))", disabled: manager.actionInFlight) {
+                        setServers(network.dnsNodeNpubs.filter { $0 != npub })
                     }
                 }
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
+
+        // Still shown without servers, so lookups that are stuck can be freed.
+        if !network.dnsNodeNpubs.isEmpty || network.dnsOverride {
+            HStack(spacing: 12) {
+                Text("Use for all DNS lookups")
+                Spacer(minLength: 16)
+                Toggle("Use for all DNS lookups", isOn: Binding(
+                    get: { network.dnsOverride },
+                    set: { enabled in
+                        manager.setNetworkDns(
+                            networkId: network.id, dnsNodeNpubs: network.dnsNodeNpubs, dnsOverride: enabled)
+                    }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .accessibilityIdentifier("network-dns-override-toggle")
+            }
+            .disabled(!network.localIsAdmin || manager.actionInFlight)
+        }
+
+        if network.localIsAdmin || !network.splitDnsRules.isEmpty {
+            DisclosureSection(
+                title: network.splitDnsRules.isEmpty
+                    ? "DNS by domain" : "DNS by domain (\(network.splitDnsRules.count))",
+                isExpanded: $domainsExpanded,
+                font: .subheadline.weight(.medium)
+            ) {
+                domainRules
+                    .padding(.top, 8)
+            }
+        }
     }
 
-    private func addSplitDnsRule() {
-        let domain = splitDomainDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let targets = splitTargetsDraft
+    private var domainRules: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Send lookups for one domain to a device or an IP address.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            ForEach(network.splitDnsRules, id: \.domain) { rule in
+                HStack(spacing: 8) {
+                    Text(rule.domain)
+                        .font(.subheadline.monospaced())
+                    Text("→ \(rule.displayTargets)")
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer()
+                    if network.localIsAdmin {
+                        RemoveButton(label: "Remove \(rule.domain)", disabled: manager.actionInFlight) {
+                            manager.setNetworkSplitDns(networkId: network.id, domain: rule.domain, targets: [])
+                        }
+                    }
+                }
+            }
+            if network.localIsAdmin {
+                HStack(spacing: 8) {
+                    TextField("corp.internal", text: $domainDraft)
+                        .frame(width: 150)
+                    TextField("Device names or IPs", text: $targetsDraft)
+                        .onSubmit(addDomainRule)
+                    Button("Add", action: addDomainRule)
+                        .disabled(trimmedDomain.isEmpty || targets.isEmpty || manager.actionInFlight)
+                }
+            }
+        }
+    }
+
+    private var trimmedDomain: String {
+        domainDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var targets: [String] {
+        targetsDraft
             .components(separatedBy: CharacterSet(charactersIn: ", \n\r\t"))
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        guard !domain.isEmpty, !targets.isEmpty else { return }
-        manager.setNetworkSplitDns(
-            networkId: network.id,
-            domain: domain,
-            targets: targets
-        )
-        splitDomainDraft = ""
-        splitTargetsDraft = ""
+    }
+
+    private func addDomainRule() {
+        guard !trimmedDomain.isEmpty, !targets.isEmpty else { return }
+        manager.setNetworkSplitDns(networkId: network.id, domain: trimmedDomain, targets: targets)
+        domainDraft = ""
+        targetsDraft = ""
+    }
+
+    private func setServers(_ npubs: [String]) {
+        manager.setNetworkDns(
+            networkId: network.id, dnsNodeNpubs: npubs, dnsOverride: !npubs.isEmpty && network.dnsOverride)
+    }
+
+    private func serverName(_ npub: String) -> String {
+        network.participants.first { $0.npub == npub }.map(deviceName) ?? npub
     }
 }
 
-private struct NetworkPolicySettingsCard: View {
+private struct AccessRulesSettings: View {
     @ObservedObject var manager: AppManager
     let network: NativeNetworkState
 
     @State private var expanded = false
-    @State private var policyDraft = ""
+    @State private var confirmingRemoval = false
+    @State private var draft = ""
     @State private var syncedNetworkId = ""
-    @State private var syncedPolicy = ""
-
-    private static let placeholderExample = """
-    [groups]
-    admins = ["laptop"]
-
-    [[grants]]
-    src = "group:admins"
-    dst = "*"
-    services = ["*"]
-    """
+    @State private var syncedRules = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Label("Access Rules", systemImage: "lock.shield")
-                    .font(.headline)
-                Spacer()
-                Text(network.policySummaryText.isEmpty ? "Allow all" : network.policySummaryText)
-                    .font(.caption)
-                    .foregroundStyle(network.policyEnabled ? Color.accentColor : Color.secondary)
-            }
-
-            Text("When access rules are enabled, connections between devices are blocked unless allowed by a rule.")
+        HStack {
+            Label("Access rules", systemImage: "lock.shield.fill")
+                .font(.headline)
+            Spacer()
+            Text(network.policyEnabled ? network.policySummaryText : "Off")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        }
+        Text(network.policyEnabled
+            ? "Devices can only make the connections these rules allow."
+            : "Every device can connect to every other. Add rules to limit that.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .onAppear { syncDraft(force: true) }
+            .onChange(of: network.id) { _, _ in syncDraft(force: true) }
+            .onChange(of: network.policyToml) { _, _ in syncDraft(force: false) }
 
-            if network.localIsAdmin {
-                DisclosureGroup("Edit access rules", isExpanded: $expanded) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        TextEditor(text: $policyDraft)
-                            .font(.system(.body, design: .monospaced))
-                            .frame(minHeight: 140)
-                            .padding(6)
-                            .background(Color(nsColor: .textBackgroundColor))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color(nsColor: .separatorColor))
-                            )
-
-                        HStack(spacing: 8) {
-                            Button {
-                                manager.setNetworkPolicyToml(
-                                    networkId: network.id,
-                                    policyToml: policyDraft
-                                )
-                            } label: {
-                                Label("Save Rules", systemImage: "checkmark")
-                            }
-                            .disabled(manager.actionInFlight)
-
-                            if policyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                Button("Insert example") {
-                                    policyDraft = Self.placeholderExample
-                                }
-                                .disabled(manager.actionInFlight)
-                            }
-
-                            if network.policyEnabled {
-                                Button(role: .destructive) {
-                                    policyDraft = ""
-                                    manager.setNetworkPolicyToml(
-                                        networkId: network.id,
-                                        policyToml: ""
-                                    )
-                                } label: {
-                                    Label("Allow All", systemImage: "lock.open")
-                                }
-                                .disabled(manager.actionInFlight)
-                            }
-                        }
-                    }
+        if network.localIsAdmin {
+            DisclosureSection(
+                title: "Edit rules", isExpanded: $expanded, font: .subheadline.weight(.medium)
+            ) {
+                editor
                     .padding(.top, 8)
+            }
+        }
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextEditor(text: $draft)
+                .font(.system(.body, design: .monospaced))
+                .frame(minHeight: 180)
+                .padding(6)
+                .background(Color(nsColor: .textBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color(nsColor: .separatorColor))
+                )
+            HStack(spacing: 8) {
+                Button {
+                    manager.setNetworkPolicyToml(networkId: network.id, policyToml: draft)
+                } label: {
+                    Label("Save", systemImage: "checkmark")
+                }
+                .disabled(draft == network.policyToml || manager.actionInFlight)
+                if draft.isEmpty && !network.policyExampleToml.isEmpty {
+                    Button("Start from an example") {
+                        draft = network.policyExampleToml
+                    }
+                }
+                Spacer()
+                if network.policyEnabled {
+                    Button("Remove all rules", role: .destructive) {
+                        confirmingRemoval = true
+                    }
+                    .disabled(manager.actionInFlight)
                 }
             }
         }
-        .padding(14)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8))
-        .onAppear { syncDraft(force: true) }
-        .onChange(of: network.id) { _, _ in syncDraft(force: true) }
-        .onChange(of: network.policyToml) { _, _ in syncDraft(force: false) }
+        .confirmationDialog(
+            "Remove all access rules?", isPresented: $confirmingRemoval, titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                draft = ""
+                manager.setNetworkPolicyToml(networkId: network.id, policyToml: "")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every device will be able to connect to every other.")
+        }
     }
 
     private func syncDraft(force: Bool) {
-        if force || syncedNetworkId != network.id || policyDraft == syncedPolicy {
-            policyDraft = network.policyToml
+        if force || syncedNetworkId != network.id || draft == syncedRules {
+            draft = network.policyToml
         }
         syncedNetworkId = network.id
-        syncedPolicy = network.policyToml
+        syncedRules = network.policyToml
+    }
+}
+
+private struct RemoveButton: View {
+    let label: String
+    let disabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(role: .destructive, action: action) {
+            Image(systemName: "trash.fill")
+        }
+        .buttonStyle(.borderless)
+        .disabled(disabled)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }

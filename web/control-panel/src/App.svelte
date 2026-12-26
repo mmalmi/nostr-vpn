@@ -43,6 +43,7 @@
   let joinerInput = '';
   let pendingJoinRequest = '';
   let settingsDirty = false;
+  let networkOptionsOpen = false;
   let participantNpub = '';
   let participantAlias = '';
   let manualAdminNpub = '';
@@ -76,7 +77,6 @@
     nostrPubsubMaxHops: 2,
     nostrPubsubMaxEventBytes: 65536,
     advertisedRoutes: '',
-    acceptRoutes: true,
     fipsHostTunnelEnabled: false,
     connectToNonRosterFipsPeers: true,
     fipsNostrDiscoveryEnabled: true,
@@ -218,7 +218,6 @@
       nostrPubsubMaxHops: next.nostrPubsubMaxHops || 2,
       nostrPubsubMaxEventBytes: next.nostrPubsubMaxEventBytes || 65536,
       advertisedRoutes: next.advertisedRoutes.join(', '),
-      acceptRoutes: next.acceptRoutes ?? true,
       fipsHostTunnelEnabled: next.fipsHostTunnelEnabled,
       connectToNonRosterFipsPeers: next.connectToNonRosterFipsPeers,
       fipsNostrDiscoveryEnabled: next.fipsNostrDiscoveryEnabled,
@@ -990,7 +989,10 @@
             type="button"
             class:active={tab === item.id}
             aria-current={tab === item.id ? 'page' : undefined}
-            on:click={() => (tab = item.id)}
+            on:click={() => {
+              tab = item.id;
+              networkOptionsOpen = false;
+            }}
           >
             <span>{item.label}</span>
           </button>
@@ -1197,7 +1199,16 @@
         </Modal>
       {/if}
 
-      {#if tab === 'devices'}
+      {#if tab === 'devices' && networkOptionsOpen && shownNetwork}
+        <NetworkControls
+          network={shownNetwork}
+          acceptRoutes={state.acceptRoutes ?? true}
+          busy={Boolean(busyAction)}
+          {participantName}
+          {run}
+          onBack={() => (networkOptionsOpen = false)}
+        />
+      {:else if tab === 'devices'}
         <FileTransfers connected={state.vpnActive} transfers={state.fileTransfers ?? []} onChanged={() => refresh(false)} />
         <section
           class="devices-layout"
@@ -1208,9 +1219,25 @@
               <div>
                 <h2>Devices</h2>
                 <p>{shownNetwork ? `${shownNetwork.onlineCount}/${shownNetwork.expectedCount} online` : 'No network'}</p>
+                {#if shownNetwork?.enabled && shownNetwork.dnsBlocked}
+                  <p class="blocked">{shownNetwork.dnsStatusText}</p>
+                {/if}
               </div>
               {#if shownNetwork}
                 <div class="header-actions">
+                  <button
+                    type="button"
+                    class="header-icon-button"
+                    aria-label="Network options"
+                    title="Network options"
+                    on:click={() => (networkOptionsOpen = true)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 16 16" focusable="false">
+                      <path d="M2 5h5M11 5h3M2 11h3M9 11h5" />
+                      <circle cx="9" cy="5" r="2" />
+                      <circle cx="7" cy="11" r="2" />
+                    </svg>
+                  </button>
                   {#if !shownNetwork.enabled}
                     <button type="button" class="small-button primary" on:click={() => activateNetwork(shownNetwork)}>
                       Activate
@@ -1262,11 +1289,6 @@
                         {/if}
                         {#if participant.isAdmin}
                           <span class="badge muted">Admin</span>
-                        {/if}
-                        {#if participant.servesNetworkDns}
-                          <span class="badge active">DNS server</span>
-                        {:else if participant.servesNetworkDnsBackup}
-                          <span class="badge muted">Backup DNS</span>
                         {/if}
                         {#if exitNodeBadgeText(participant)}
                           <span
@@ -1769,15 +1791,6 @@
               </div>
 
               <label class="switch-row">
-                <span>Accept shared local networks</span>
-                <input
-                  type="checkbox"
-                  bind:checked={settingsDraft.acceptRoutes}
-                  on:change={() => (settingsDirty = true)}
-                />
-              </label>
-
-              <label class="switch-row">
                 <span>Connect to non-roster FIPS peers</span>
                 <input
                   type="checkbox"
@@ -1936,15 +1949,6 @@
               {/each}
             </div>
           </div>
-
-          {#if shownNetwork}
-            <NetworkControls
-              network={shownNetwork}
-              busy={Boolean(busyAction)}
-              {participantName}
-              {run}
-            />
-          {/if}
 
           <div class="panel">
             <div class="section-heading">

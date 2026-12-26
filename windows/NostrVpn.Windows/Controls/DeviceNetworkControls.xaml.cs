@@ -19,49 +19,22 @@ public partial class DeviceNetworkControls : UserControl
             await vm.SetParticipantTunnelAddressAsync(participant, vm.ParticipantCustomIpDraft);
     }
 
-    private async void ResetCustomIp_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is { SelectedParticipant: { } participant } vm)
-            await vm.SetParticipantTunnelAddressAsync(participant, "");
-    }
-
-    private async void MakePrimaryDns_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is { SelectedParticipant: { } participant } vm)
-            await vm.SetParticipantDnsRoleAsync(participant, "primary");
-    }
-
-    private async void MakeBackupDns_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is { SelectedParticipant: { } participant } vm)
-            await vm.SetParticipantDnsRoleAsync(participant, "backup");
-    }
-
-    private async void RemoveDns_Click(object sender, RoutedEventArgs e)
-    {
-        if (ViewModel is { SelectedParticipant: { } participant } vm)
-            await vm.SetParticipantDnsRoleAsync(participant, "none");
-    }
-
-    private async void RemoveRoute_Click(object sender, RoutedEventArgs e)
+    private async void RemoveSharedNetwork_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string cidr } && ViewModel is { SelectedParticipant: { } participant } vm)
             await vm.SetNetworkApprovedRouteAsync(participant, cidr, false);
     }
 
-    private async void ApproveAdvertisedRoute_Click(object sender, RoutedEventArgs e)
+    private async void AllowRequestedNetwork_Click(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: string cidr } && ViewModel is { SelectedParticipant: { } participant } vm)
             await vm.SetNetworkApprovedRouteAsync(participant, cidr, true);
     }
 
-    private async void ApproveDraftRoute_Click(object sender, RoutedEventArgs e)
+    private async void AllowDraftNetwork_Click(object sender, RoutedEventArgs e)
     {
-        if (ViewModel is { SelectedParticipant: { } participant } vm && !string.IsNullOrWhiteSpace(vm.ParticipantRouteCidrDraft))
-        {
-            var cidr = vm.ParticipantRouteCidrDraft.Trim();
+        if (ViewModel is { SelectedParticipant: { } participant } vm
+            && await vm.SetNetworkApprovedRouteAsync(participant, vm.ParticipantRouteCidrDraft, true))
             vm.ParticipantRouteCidrDraft = "";
-            await vm.SetNetworkApprovedRouteAsync(participant, cidr, true);
-        }
     }
 }

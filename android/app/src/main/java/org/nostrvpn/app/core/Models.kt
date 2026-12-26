@@ -107,6 +107,7 @@ data class NetworkState(
     val policyEnabled: Boolean = false,
     val policySummaryText: String = "",
     val policyToml: String = "",
+    val policyExampleToml: String = "",
 )
 
 data class ParticipantState(
@@ -512,6 +513,7 @@ private fun JSONArray?.toNetworkList(): List<NetworkState> = mapObjects { item -
         policyEnabled = item.optBoolean("policyEnabled"),
         policySummaryText = item.optString("policySummaryText"),
         policyToml = item.optString("policyToml"),
+        policyExampleToml = item.optString("policyExampleToml"),
     )
 }
 

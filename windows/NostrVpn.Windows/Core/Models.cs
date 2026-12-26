@@ -504,6 +504,8 @@ public sealed class NativeNetworkState
     public bool PolicyEnabled { get; set; }
     public string PolicySummaryText { get; set; } = "";
     public string PolicyToml { get; set; } = "";
+    public string PolicyExampleToml { get; set; } = "";
+    public bool ShowDnsWarning => Enabled && DnsBlocked;
 }
 
 public sealed class NativeParticipantState
@@ -634,12 +636,8 @@ public sealed class NativeParticipantState
     }
     public string FipsEndpointHintsText => FipsEndpointHints.Count == 0 ? "-" : string.Join(", ", FipsEndpointHints);
     public string FipsEndpointHintsEditText => string.Join(", ", FipsEndpointHints);
-    public bool HasCustomTunnelIp => !string.IsNullOrWhiteSpace(CustomTunnelIp);
     public bool HasApprovedRoutes => ApprovedRoutes.Count > 0;
     public string ApprovedRoutesText => string.Join(", ", ApprovedRoutes);
-    public bool ServesAnyNetworkDns => ServesNetworkDns || ServesNetworkDnsBackup;
-    public bool CanMakePrimaryDns => !ServesNetworkDns;
-    public bool CanMakeBackupDns => !ServesNetworkDns && !ServesNetworkDnsBackup;
     public List<string> UnapprovedAdvertisedSubnets => AdvertisedRoutes
         .Where(route => route != "0.0.0.0/0" && route != "::/0" && !ApprovedRoutes.Contains(route))
         .ToList();

@@ -219,6 +219,7 @@ struct NetworkState: Decodable, Identifiable {
     var policyEnabled = false
     var policySummaryText = ""
     var policyToml = ""
+    var policyExampleToml = ""
 
     var displayName: String {
         name.isEmpty ? "Private network" : name
@@ -229,7 +230,7 @@ struct NetworkState: Decodable, Identifiable {
         case joinRequestAdminNpub, outboundJoinRequest, joinRequestQrCodeOrLink, inboundJoinRequests
         case onlineCount, expectedCount, participants
         case dnsNodeNpubs, dnsOverride, localIsDnsNode, dnsStatusText, dnsBlocked
-        case splitDnsRules, policyEnabled, policySummaryText, policyToml
+        case splitDnsRules, policyEnabled, policySummaryText, policyToml, policyExampleToml
     }
 
     init() {}
@@ -258,6 +259,7 @@ struct NetworkState: Decodable, Identifiable {
         policyEnabled = container.bool(.policyEnabled)
         policySummaryText = container.string(.policySummaryText)
         policyToml = container.string(.policyToml)
+        policyExampleToml = container.string(.policyExampleToml)
     }
 }
 

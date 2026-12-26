@@ -193,7 +193,9 @@ code {
   margin: 4px 0 0;
 }
 
-.section-heading p.blocked {
+.section-heading p.blocked,
+.list-header p.blocked,
+.settings-panel-help.blocked {
   color: var(--bad);
 }
 
@@ -1067,6 +1069,106 @@ input.invalid {
   transform: translateX(16px);
 }
 
+.subpage {
+  display: grid;
+  gap: 18px;
+  max-width: 760px;
+  margin: 28px;
+}
+
+.subpage-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.subpage-header h2,
+.subpage-header p {
+  margin: 0;
+}
+
+.subpage-header p {
+  margin-top: 4px;
+  color: var(--text-secondary);
+}
+
+.subpage .panel {
+  display: grid;
+  gap: 12px;
+}
+
+.subpage .section-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+.subpage .section-heading p,
+.subpage .switch-row {
+  margin-top: 0;
+}
+
+.subpage select.add-server {
+  width: auto;
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text-primary);
+  background: var(--control);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.option-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.option-row > span:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.option-role,
+.option-label {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+}
+
+.options-body {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+}
+
+.option-label {
+  margin-top: 6px;
+}
+
+.options summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.options .inline-form {
+  align-items: end;
+  margin-bottom: 0;
+}
+
+.options .domain-form {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+}
+
+.options .rules-editor {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+}
+
 .form-status {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1352,6 +1454,14 @@ input.invalid {
   .network-fields,
   .detail-list.two-column {
     grid-template-columns: 1fr;
+  }
+
+  .options .domain-form {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .options .domain-form input:first-child {
+    grid-column: 1 / -1;
   }
 
   .detail-header,

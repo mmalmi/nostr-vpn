@@ -6,7 +6,7 @@ using NostrVpn.Windows.Core;
 
 namespace NostrVpn.Windows.ViewModels;
 
-public sealed record NetworkDnsOption(string Npub, string Label);
+public sealed record NetworkDnsServer(string Npub, string Name, string Role);
 
 public sealed partial class AppViewModel
 {
@@ -17,6 +17,8 @@ public sealed partial class AppViewModel
     private string _networkPolicyDraft = "";
     private string _lastSyncedPolicyNetworkId = "";
     private string _lastSyncedPolicyToml = "";
+    private string _lastSyncedIpKey = "";
+    private string _lastSyncedIp = "";
 
     public string ParticipantCustomIpDraft
     {
@@ -45,222 +47,185 @@ public sealed partial class AppViewModel
     public string NetworkPolicyDraft
     {
         get => _networkPolicyDraft;
-        set => SetField(ref _networkPolicyDraft, value);
-    }
-
-    public bool HasNetworkDnsPrimary => ActiveNetwork?.DnsNodeNpubs.Count > 0;
-
-    public bool CanAssignBackupDns => HasNetworkDnsPrimary
-        && SelectedParticipant is { CanMakeBackupDns: true };
-
-    public string SelectedNetworkDnsPrimaryNpub => ActiveNetwork?.DnsNodeNpubs.FirstOrDefault() ?? "";
-
-    public List<NetworkDnsOption> NetworkDnsOptions
-    {
-        get
+        set
         {
-            var options = new List<NetworkDnsOption> { new("", "Off") };
-            if (ActiveNetwork is { } network)
-            {
-                options.AddRange(network.Participants.Select(participant =>
-                    new NetworkDnsOption(participant.Npub, participant.DisplayName)));
-            }
-            return options;
+            SetField(ref _networkPolicyDraft, value);
+            OnPropertyChanged(nameof(CanSaveNetworkPolicy));
+            OnPropertyChanged(nameof(ShowNetworkPolicyExample));
         }
     }
 
-    public string NetworkDnsHintText
+    public string NetworkOptionsSubtitle => ActiveNetwork?.LocalIsAdmin == false
+        ? $"{ActiveNetworkName} · Only admins can change DNS and access rules"
+        : ActiveNetworkName;
+
+    public bool ShowNetworkDns => ActiveNetwork is { } network
+        && (network.LocalIsAdmin || network.DnsNodeNpubs.Count > 0
+            || network.DnsOverride || network.SplitDnsRules.Count > 0);
+
+    public bool ShowNetworkDnsOverride => ActiveNetwork is { } network
+        && (network.DnsNodeNpubs.Count > 0 || network.DnsOverride);
+
+    public bool ShowDomainDns => ActiveNetwork is { } network
+        && (network.LocalIsAdmin || network.SplitDnsRules.Count > 0);
+
+    public string DomainDnsTitle => ActiveNetwork is { SplitDnsRules.Count: > 0 } network
+        ? $"DNS by domain ({network.SplitDnsRules.Count})"
+        : "DNS by domain";
+
+    public List<NativeParticipantState> NetworkDnsCandidates => ActiveNetwork is { } network
+        ? network.Participants.Where(item => !network.DnsNodeNpubs.Contains(item.Npub)).ToList()
+        : [];
+
+    public bool CanAddDnsServer => ActiveNetwork?.LocalIsAdmin == true && NetworkDnsCandidates.Count > 0;
+
+    public List<NetworkDnsServer> NetworkDnsServers => ActiveNetwork is { } network
+        ? network.DnsNodeNpubs.Select((npub, index) => new NetworkDnsServer(
+            npub,
+            network.Participants.FirstOrDefault(item => item.Npub == npub)?.DisplayName ?? npub,
+            index == 0 ? "Primary" : "Backup")).ToList()
+        : [];
+
+    public string NetworkDnsHintText => ActiveNetwork switch
     {
-        get
-        {
-            var network = ActiveNetwork;
-            if (network is null || network.DnsNodeNpubs.Count == 0)
-            {
-                return "";
-            }
-            if (!network.DnsOverride)
-            {
-                return "Selected, but not enforced. Devices keep using their local DNS.";
-            }
-            if (network.LocalIsDnsNode)
-            {
-                return "This device serves the network's DNS, so it keeps its own resolver settings.";
-            }
-            return "All DNS resolves through the selected server. If it goes offline, lookups fail instead of falling back.";
-        }
-    }
+        null => "",
+        { DnsBlocked: true } network => network.DnsStatusText,
+        { DnsNodeNpubs.Count: 0 } => "Let your own devices answer DNS lookups for this network.",
+        { DnsOverride: false } => "Not in use yet. Devices keep their own DNS settings.",
+        { LocalIsDnsNode: true } => "This device is a DNS server, so it keeps its own DNS settings.",
+        _ => "Every device looks up names here. If no server is online, lookups stop.",
+    };
 
-    public string NetworkPolicySummaryDisplay =>
-        string.IsNullOrWhiteSpace(ActiveNetwork?.PolicySummaryText)
-            ? "Allow all (no access rules)"
-            : ActiveNetwork!.PolicySummaryText;
+    public bool ShowAccessRules => ActiveNetwork is { } network && (network.LocalIsAdmin || network.PolicyEnabled);
 
-    private void SyncNetworkControlsDrafts(NativeAppState state)
+    public string NetworkPolicySummaryDisplay => ActiveNetwork is { PolicyEnabled: true } network
+        ? network.PolicySummaryText
+        : "Off";
+
+    public string NetworkPolicyHintText => ActiveNetwork?.PolicyEnabled == true
+        ? "Devices can only make the connections these rules allow."
+        : "Every device can connect to every other. Add rules to limit that.";
+
+    public bool CanSaveNetworkPolicy => ActiveNetwork is { } network
+        && WithPlainLineEnds(NetworkPolicyDraft) != WithPlainLineEnds(network.PolicyToml);
+
+    public bool ShowNetworkPolicyExample => string.IsNullOrEmpty(NetworkPolicyDraft)
+        && !string.IsNullOrEmpty(ActiveNetwork?.PolicyExampleToml);
+
+    // Text boxes insert Windows line ends; saved rules have plain ones.
+    private static string WithPlainLineEnds(string? text) => (text ?? "").Replace("\r\n", "\n");
+
+    /// Follows saved values, but never replaces what someone is still typing.
+    private void SyncNetworkControlsDrafts()
     {
-        var network = state.Networks.FirstOrDefault(item => item.Id == _shownNetworkId)
-            ?? state.Networks.FirstOrDefault(item => item.Enabled)
-            ?? state.Networks.FirstOrDefault();
-        if (network is null)
+        var network = ActiveNetwork;
+        var networkId = network?.Id ?? "";
+        var policy = network?.PolicyToml ?? "";
+        if (networkId != _lastSyncedPolicyNetworkId
+            || WithPlainLineEnds(NetworkPolicyDraft) == WithPlainLineEnds(_lastSyncedPolicyToml))
         {
-            _networkPolicyDraft = "";
-            _lastSyncedPolicyNetworkId = "";
-            _lastSyncedPolicyToml = "";
-            OnPropertyChanged(nameof(NetworkPolicyDraft));
+            NetworkPolicyDraft = policy;
         }
-        else if (_lastSyncedPolicyNetworkId != network.Id || _networkPolicyDraft == _lastSyncedPolicyToml)
-        {
-            _networkPolicyDraft = network.PolicyToml;
-            _lastSyncedPolicyNetworkId = network.Id;
-            _lastSyncedPolicyToml = network.PolicyToml;
-            OnPropertyChanged(nameof(NetworkPolicyDraft));
-        }
-        else
-        {
-            _lastSyncedPolicyToml = network.PolicyToml;
-        }
+        _lastSyncedPolicyNetworkId = networkId;
+        _lastSyncedPolicyToml = policy;
 
-        if (SelectedParticipant is { } participant)
+        var participant = SelectedParticipant;
+        var ipKey = $"{networkId}/{participant?.Npub}";
+        var ip = participant?.CustomTunnelIp ?? "";
+        if (ipKey != _lastSyncedIpKey)
         {
-            ParticipantCustomIpDraft = participant.CustomTunnelIp;
+            ParticipantRouteCidrDraft = "";
         }
+        if (ipKey != _lastSyncedIpKey || ParticipantCustomIpDraft == _lastSyncedIp)
+        {
+            ParticipantCustomIpDraft = ip;
+        }
+        _lastSyncedIpKey = ipKey;
+        _lastSyncedIp = ip;
     }
 
     private void RaiseNetworkControlsChanged()
     {
-        OnPropertyChanged(nameof(HasNetworkDnsPrimary));
-        OnPropertyChanged(nameof(CanAssignBackupDns));
-        OnPropertyChanged(nameof(SelectedNetworkDnsPrimaryNpub));
-        OnPropertyChanged(nameof(NetworkDnsOptions));
+        SyncNetworkControlsDrafts();
+        OnPropertyChanged(nameof(NetworkOptionsSubtitle));
+        OnPropertyChanged(nameof(ShowNetworkDns));
+        OnPropertyChanged(nameof(ShowNetworkDnsOverride));
+        OnPropertyChanged(nameof(ShowDomainDns));
+        OnPropertyChanged(nameof(DomainDnsTitle));
+        OnPropertyChanged(nameof(CanAddDnsServer));
+        OnPropertyChanged(nameof(NetworkDnsServers));
         OnPropertyChanged(nameof(NetworkDnsHintText));
+        OnPropertyChanged(nameof(ShowAccessRules));
         OnPropertyChanged(nameof(NetworkPolicySummaryDisplay));
-        if (SelectedParticipant is { } participant)
-        {
-            ParticipantCustomIpDraft = participant.CustomTunnelIp;
-        }
+        OnPropertyChanged(nameof(NetworkPolicyHintText));
+        OnPropertyChanged(nameof(CanSaveNetworkPolicy));
+        OnPropertyChanged(nameof(ShowNetworkPolicyExample));
     }
 
-    public Task SetAcceptRoutesAsync(bool enabled)
-    {
-        return DispatchAsync(
-            NativeActions.UpdateSettings(new SettingsPatch { AcceptRoutes = enabled }),
-            "Saving routing option");
-    }
+    public Task SetAcceptRoutesAsync(bool enabled) => DispatchAsync(
+        NativeActions.UpdateSettings(new SettingsPatch { AcceptRoutes = enabled }),
+        "Saving shared networks");
 
-    public Task SetParticipantTunnelAddressAsync(NativeParticipantState participant, string address)
-    {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true)
-        {
-            return Task.CompletedTask;
-        }
-        return DispatchAsync(
-            NativeActions.SetParticipantTunnelAddress(network.Id, participant.Npub, address.Trim()),
-            string.IsNullOrWhiteSpace(address) ? "Resetting VPN IP" : "Saving VPN IP");
-    }
+    public Task SetParticipantTunnelAddressAsync(NativeParticipantState participant, string address) =>
+        DispatchAsAdminAsync(
+            network => NativeActions.SetParticipantTunnelAddress(network.Id, participant.Npub, address.Trim()),
+            "Saving VPN IP");
 
-    public Task SetParticipantDnsRoleAsync(NativeParticipantState participant, string role)
-    {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true)
-        {
-            return Task.CompletedTask;
-        }
-        var next = network.DnsNodeNpubs.Where(item => item != participant.Npub).ToList();
-        switch (role)
-        {
-            case "primary":
-                next.Insert(0, participant.Npub);
-                break;
-            case "backup":
-                next.Add(participant.Npub);
-                break;
-        }
-        var nextOverride = next.Count > 0 && network.DnsOverride;
-        return DispatchAsync(
-            NativeActions.SetNetworkDns(network.Id, next, nextOverride),
-            "Saving network DNS");
-    }
+    public Task AddNetworkDnsServerAsync(string npub) => DispatchAsAdminAsync(
+        network => NativeActions.SetNetworkDns(
+            network.Id,
+            network.DnsNodeNpubs.Where(item => item != npub).Append(npub).ToList(),
+            network.DnsOverride),
+        "Saving network DNS");
 
-    public Task SetNetworkDnsPrimaryAsync(string npub)
-    {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true)
+    public Task RemoveNetworkDnsServerAsync(string npub) => DispatchAsAdminAsync(
+        network =>
         {
-            return Task.CompletedTask;
-        }
-        if (string.IsNullOrWhiteSpace(npub))
-        {
-            return DispatchAsync(
-                NativeActions.SetNetworkDns(network.Id, [], false),
-                "Saving network DNS");
-        }
-        var next = new List<string> { npub };
-        next.AddRange(network.DnsNodeNpubs.Where(item => item != npub));
-        return DispatchAsync(
-            NativeActions.SetNetworkDns(network.Id, next, network.DnsOverride),
-            "Saving network DNS");
-    }
+            var next = network.DnsNodeNpubs.Where(item => item != npub).ToList();
+            return NativeActions.SetNetworkDns(network.Id, next, next.Count > 0 && network.DnsOverride);
+        },
+        "Saving network DNS");
 
-    public Task SetNetworkDnsOverrideAsync(bool enabled)
-    {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true || network.DnsNodeNpubs.Count == 0)
-        {
-            return Task.CompletedTask;
-        }
-        return DispatchAsync(
-            NativeActions.SetNetworkDns(network.Id, network.DnsNodeNpubs, enabled),
-            "Saving network DNS");
-    }
+    public Task SetNetworkDnsOverrideAsync(bool enabled) => DispatchAsAdminAsync(
+        network => NativeActions.SetNetworkDns(network.Id, network.DnsNodeNpubs, enabled),
+        "Saving network DNS");
 
-    public Task SetNetworkSplitDnsAsync(string domain, List<string> targets)
-    {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true || string.IsNullOrWhiteSpace(domain))
-        {
-            return Task.CompletedTask;
-        }
-        return DispatchAsync(
-            NativeActions.SetNetworkSplitDns(network.Id, domain.Trim(), targets),
-            targets.Count == 0 ? "Removing split DNS" : "Saving split DNS");
-    }
+    public Task<bool> SetNetworkSplitDnsAsync(string domain, List<string> targets) => DispatchAsAdminAsync(
+        network => NativeActions.SetNetworkSplitDns(network.Id, domain.Trim(), targets),
+        "Saving DNS by domain");
 
-    public Task AddSplitDnsFromDraftAsync()
+    public async Task AddSplitDnsFromDraftAsync()
     {
         var domain = SplitDnsDomainDraft.Trim();
         var targets = SplitDnsTargetsDraft
             .Split([',', ' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToList();
-        if (string.IsNullOrWhiteSpace(domain) || targets.Count == 0)
+        if (domain.Length > 0 && targets.Count > 0 && await SetNetworkSplitDnsAsync(domain, targets))
         {
-            return Task.CompletedTask;
+            SplitDnsDomainDraft = "";
+            SplitDnsTargetsDraft = "";
         }
-        SplitDnsDomainDraft = "";
-        SplitDnsTargetsDraft = "";
-        return SetNetworkSplitDnsAsync(domain, targets);
     }
 
-    public Task SetNetworkApprovedRouteAsync(NativeParticipantState participant, string cidr, bool approved)
+    public Task<bool> SetNetworkApprovedRouteAsync(NativeParticipantState participant, string cidr, bool approved) =>
+        string.IsNullOrWhiteSpace(cidr)
+            ? Task.FromResult(false)
+            : DispatchAsAdminAsync(
+                network => NativeActions.SetNetworkApprovedRoute(network.Id, participant.Npub, cidr.Trim(), approved),
+                "Saving shared networks");
+
+    public async Task SaveNetworkPolicyAsync(string policyToml)
     {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true || string.IsNullOrWhiteSpace(cidr))
+        if (await DispatchAsAdminAsync(
+            network => NativeActions.SetNetworkPolicyToml(network.Id, WithPlainLineEnds(policyToml)),
+            "Saving access rules"))
         {
-            return Task.CompletedTask;
+            NetworkPolicyDraft = ActiveNetwork?.PolicyToml ?? "";
         }
-        return DispatchAsync(
-            NativeActions.SetNetworkApprovedRoute(network.Id, participant.Npub, cidr.Trim(), approved),
-            approved ? "Approving subnet route" : "Removing subnet route");
     }
 
-    public Task SaveNetworkPolicyAsync(string policyToml)
-    {
-        var network = ActiveNetwork;
-        if (network?.LocalIsAdmin != true)
-        {
-            return Task.CompletedTask;
-        }
-        return DispatchAsync(
-            NativeActions.SetNetworkPolicyToml(network.Id, policyToml),
-            string.IsNullOrWhiteSpace(policyToml) ? "Clearing access rules" : "Saving access rules");
-    }
+    private Task<bool> DispatchAsAdminAsync(Func<NativeNetworkState, string> action, string status) =>
+        ActiveNetwork is { LocalIsAdmin: true } network
+            ? DispatchAsync(action(network), status)
+            : Task.FromResult(false);
 }

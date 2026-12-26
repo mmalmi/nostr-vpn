@@ -28,6 +28,7 @@ TUN packet APIs directly to the Rust mobile tunnel.
 | Device detail, alias, endpoint hints, admin, and removal | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
 | Direct, WireGuard, and trusted-device Internet sources   | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
 | Exit leak protection and exit DNS policy                 | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
+| Network options: DNS, access rules, shared networks      | Devices page            | Devices page                 | Devices page                             | Devices page                 | Devices page                                 |
 | Diagnostics, relay, FIPS, and device settings            | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
 | Deep links into an already-running app                   | Yes                     | Yes                          | Yes                                      | Android task routing         | iOS scene routing                            |
 | Desktop service and CLI management                       | Yes                     | Yes                          | Yes                                      | N/A                          | N/A                                          |
@@ -39,6 +40,15 @@ The Android `VpnService` and iOS Packet Tunnel packet loops are implemented, not
 stubs. `just mobile-test-kit-device` exercises physical TUN traffic, and
 `just mobile-test-kit-exit` verifies the production WireGuard exit/DNS path. See
 [Mobile Test Kit](mobile-test-kit.md) for the evidence boundary.
+
+## Network options
+
+DNS servers, DNS by domain, access rules and the shared-network switch live on
+one "Network options" page opened from Devices on every platform, the web panel
+included. Keep them out of Settings, which holds this device's own preferences.
+Sections that are not in use stay collapsed, and people who are not admins only
+see the ones in use. Custom IPs and shared networks for a single device sit in a
+collapsed section of that device's details.
 
 ## Intentional differences and remaining gaps
 

@@ -33,8 +33,9 @@ fn build_devices_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     availability.add_css_class("dim-label");
     availability.set_xalign(0.0);
     heading.append(&availability);
-    append_network_dns_status_label(&heading, &network);
+    append_network_dns_warning(&heading, &network);
     header.append(&heading);
+    header.append(&network_options_button(app));
     if network.local_is_admin {
         let add = icon_text_button("Link device", "list-add-symbolic");
         add.set_widget_name("nvpn-link-device");
@@ -423,7 +424,7 @@ fn device_detail_card(
             row.append(&remove);
         }
         manage.append(&row);
-        append_device_network_admin_controls(app, &manage, network, &participant);
+        append_device_network_options(app, &manage, network, &participant);
         detail.append(&manage);
     }
 

@@ -206,12 +206,6 @@ extension AppManager {
         )
     }
 
-    enum NetworkDnsRole {
-        case primary
-        case backup
-        case none
-    }
-
     func setNetworkDns(networkId: String, dnsNodeNpubs: [String], dnsOverride: Bool) {
         dispatch(
             .setNetworkDns(
@@ -223,24 +217,10 @@ extension AppManager {
         )
     }
 
-    func setNetworkDnsRole(network: NativeNetworkState, participantNpub: String, role: NetworkDnsRole) {
-        var next = network.dnsNodeNpubs.filter { $0 != participantNpub }
-        switch role {
-        case .primary:
-            next.insert(participantNpub, at: 0)
-        case .backup:
-            next.append(participantNpub)
-        case .none:
-            break
-        }
-        let nextOverride = next.isEmpty ? false : network.dnsOverride
-        setNetworkDns(networkId: network.id, dnsNodeNpubs: next, dnsOverride: nextOverride)
-    }
-
     func setNetworkSplitDns(networkId: String, domain: String, targets: [String]) {
         dispatch(
             .setNetworkSplitDns(networkId: networkId, domain: domain, targets: targets),
-            status: targets.isEmpty ? "Removing split DNS rule" : "Saving split DNS rule"
+            status: targets.isEmpty ? "Removing DNS rule" : "Saving DNS rule"
         )
     }
 
@@ -252,7 +232,7 @@ extension AppManager {
                 cidr: cidr,
                 approved: approved
             ),
-            status: approved ? "Approving subnet route" : "Removing subnet route"
+            status: approved ? "Allowing shared network" : "Removing shared network"
         )
     }
 

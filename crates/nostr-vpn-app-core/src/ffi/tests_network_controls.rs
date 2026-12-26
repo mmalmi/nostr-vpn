@@ -219,6 +219,28 @@ services = ["tcp:443", "udp:53"]
         "clear policy: {}",
         runtime.last_error
     );
-    assert!(!runtime.state().networks[0].policy_enabled);
+    let state = runtime.state();
+    assert!(!state.networks[0].policy_enabled);
+
+    // The starter rules save unedited and keep the admin connected.
+    let example = state.networks[0].policy_example_toml.clone();
+    runtime.dispatch(NativeAppAction::SetNetworkPolicyToml {
+        network_id: state.networks[0].id.clone(),
+        policy_toml: example,
+    });
+    assert!(
+        runtime.last_error.is_empty(),
+        "save starter policy: {}",
+        runtime.last_error
+    );
+    let own_pubkey = runtime.config.own_nostr_pubkey_hex().expect("own pubkey");
+    let policy = runtime.config.networks[0]
+        .policy
+        .as_ref()
+        .expect("starter policy");
+    assert_eq!(policy.groups["admins"], vec![own_pubkey]);
+    assert_eq!(policy.grants.len(), 1);
+    assert_eq!(policy.grants[0].dst, "*");
+    assert!(runtime.state().networks[0].policy_example_toml.is_empty());
     let _ = fs::remove_dir_all(&dir);
 }

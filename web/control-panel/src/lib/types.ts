@@ -106,6 +106,7 @@ export type NetworkView = {
   policyEnabled?: boolean;
   policySummaryText?: string;
   policyToml?: string;
+  policyExampleToml?: string;
 };
 
 export type UiState = {

@@ -193,6 +193,7 @@ fn render(app: &AppRef) {
         Page::SellInternet => build_paid_exit_seller_page(app, &page_box, &state),
         Page::Wallet => build_paid_route_wallet_page(app, &page_box, &state),
         Page::Settings => build_settings_page(app, &page_box, &state),
+        Page::NetworkOptions => build_network_options_page(app, &page_box, &state),
     }
 
     scroll.set_child(Some(&page_box));
@@ -498,7 +499,7 @@ fn build_sidebar(app: &AppRef, sidebar: &gtk::Box, state: &NativeAppState, page:
         let button = nav_button(
             &title,
             icon,
-            page == target,
+            page == target || (target == Page::Devices && page == Page::NetworkOptions),
             target == Page::Devices && has_incoming_join_requests,
         );
         let app = app.clone();

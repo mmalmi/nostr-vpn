@@ -115,6 +115,7 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(
     network: NetworkState,
     dispatch: (JSONObject) -> Unit,
     onAddDevice: () -> Unit,
+    onOpenOptions: () -> Unit,
     onDeleteNetwork: () -> Unit,
 ) {
     if (!network.enabled) {
@@ -127,7 +128,9 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(
             }
         }
     }
-    item { NetworkDnsStatusBanner(network) }
+    if (network.enabled && network.dnsBlocked) {
+        item { NetworkDnsWarning(network) }
+    }
     item { FileTransfersCard(state, dispatch) }
     if (network.localIsAdmin) {
         item {
@@ -148,12 +151,11 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.devicesPage(
     items(sortedParticipants(network.participants, state), key = { it.pubkeyHex.ifBlank { it.npub } }) { participant ->
         ParticipantRow(state, participant, network = network, dispatch = dispatch)
     }
+    item { NetworkOptionsCard(onOpenOptions) }
     item {
         OutlinedButton(
             onClick = onDeleteNetwork,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Delete network", color = Color(0xFFB00020))
         }

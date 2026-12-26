@@ -11,10 +11,6 @@ struct SettingsPage: View {
             LazyVStack(spacing: 14) {
                 DeviceSettingsCard(model: model)
                 GeneralSettingsCard(model: model)
-                if let network = model.activeNetwork {
-                    NetworkDnsSettingsCard(model: model, network: network)
-                    NetworkPolicySettingsCard(model: model, network: network)
-                }
                 FipsSettingsCard(model: model)
                 PubsubSettingsCard(model: model)
                 RelaySettingsCard(model: model)
@@ -65,11 +61,6 @@ struct ParticipantRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                             if participant.isAdmin {
                                 Pill("Admin", tint: AppColors.accent)
-                            }
-                            if participant.servesNetworkDns {
-                                Pill("DNS server", tint: .blue)
-                            } else if participant.servesNetworkDnsBackup {
-                                Pill("Backup DNS", tint: .blue)
                             }
                             if isSelf(participant, state: model.state) {
                                 Pill("This device", tint: AppColors.ok)
@@ -195,10 +186,13 @@ struct DeviceDetailSheet: View {
                 }
 
                 if localIsAdmin {
-                    DeviceNetworkAdminCard(model: model, network: network, participant: participant)
                     AppCard {
                         Text("Manage")
                             .font(.headline)
+                        if !model.state.error.isEmpty {
+                            Text(model.state.error)
+                                .foregroundStyle(.red)
+                        }
                         TextField("Alias", text: $aliasDraft)
                             .textFieldStyle(.roundedBorder)
                             .onAppear { aliasDraft = participant.magicDnsAlias }
@@ -230,7 +224,11 @@ struct DeviceDetailSheet: View {
                                 Label("Save hints", systemImage: "network")
                             }
                             .buttonStyle(.bordered)
+                        }
 
+                        DeviceNetworkOptions(model: model, network: network, participant: participant)
+
+                        if !isMe {
                             Button {
                                 if participant.isAdmin {
                                     model.dispatch(
@@ -437,13 +435,6 @@ struct GeneralSettingsCard: View {
             .disabled(model.actionInFlight)
             .accessibilityIdentifier("autoconnect-toggle")
             .accessibilityValue(model.state.autoconnect ? "On" : "Off")
-            Toggle("Accept shared local networks", isOn: Binding(
-                get: { model.state.acceptRoutes },
-                set: { value in
-                    model.dispatch(NativeActions.updateSettings(["acceptRoutes": value]), status: "Saving")
-                }
-            ))
-            .disabled(model.actionInFlight)
         }
     }
 }

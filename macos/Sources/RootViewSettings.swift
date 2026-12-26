@@ -34,7 +34,6 @@ extension RootView {
             pubsubSettings
             relaySettings
             networkSettings
-            networkDnsAndPolicySettings
             systemSettings
             diagnosticsSection
         }
@@ -46,12 +45,6 @@ extension RootView {
             Toggle("Block internet if selected source disconnects", isOn: Binding(
                 get: { state.exitNodeLeakProtection },
                 set: { manager.setExitNodeLeakProtection($0) }
-            ))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .disabled(manager.actionInFlight)
-            Toggle("Accept shared local networks", isOn: Binding(
-                get: { state.acceptRoutes },
-                set: { manager.setAcceptRoutes($0) }
             ))
             .frame(maxWidth: .infinity, alignment: .leading)
             .disabled(manager.actionInFlight)
@@ -694,12 +687,25 @@ extension RootView {
         systemImage: String,
         isExpanded: Binding<Bool>,
         font: Font = .headline,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: @escaping () -> Content
     ) -> some View {
+        DisclosureSection(title: title, systemImage: systemImage, isExpanded: isExpanded, font: font, content: content)
+    }
+}
+
+/// A disclosure whose whole title row is clickable.
+struct DisclosureSection<Content: View>: View {
+    let title: String
+    var systemImage = ""
+    @Binding var isExpanded: Bool
+    var font: Font = .headline
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button {
                 withAnimation(.easeInOut(duration: 0.14)) {
-                    isExpanded.wrappedValue.toggle()
+                    isExpanded.toggle()
                 }
             } label: {
                 HStack(spacing: 7) {
@@ -707,9 +713,14 @@ extension RootView {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                         .frame(width: 10)
-                        .rotationEffect(.degrees(isExpanded.wrappedValue ? 90 : 0))
-                    Label(title, systemImage: systemImage)
-                        .font(font)
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    if systemImage.isEmpty {
+                        Text(title)
+                            .font(font)
+                    } else {
+                        Label(title, systemImage: systemImage)
+                            .font(font)
+                    }
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -717,9 +728,9 @@ extension RootView {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(title)
-            .accessibilityValue(isExpanded.wrappedValue ? "Expanded" : "Collapsed")
+            .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
 
-            if isExpanded.wrappedValue {
+            if isExpanded {
                 content()
             }
         }

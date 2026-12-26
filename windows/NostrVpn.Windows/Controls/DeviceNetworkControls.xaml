@@ -2,54 +2,52 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <StackPanel Visibility="{Binding SelectedParticipantCanRename, Converter={StaticResource BoolToVisibility}}">
-    <Grid Margin="0,0,0,8">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="80" />
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-      <TextBlock Text="VPN IP" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
-      <TextBox Grid.Column="1" Text="{Binding ParticipantCustomIpDraft, UpdateSourceTrigger=PropertyChanged}" ToolTip="Automatic (e.g. 100.64.0.10)" Margin="0,0,8,0" />
-      <Button Grid.Column="2" Content="Save" Click="SaveCustomIp_Click" Margin="0,0,6,0" />
-      <Button Grid.Column="3" Content="Auto" Click="ResetCustomIp_Click" Visibility="{Binding SelectedParticipant.HasCustomTunnelIp, Converter={StaticResource BoolToVisibility}}" />
-    </Grid>
-
-    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-      <TextBlock Text="DNS" Width="80" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
-      <Button Content="Make DNS server" Click="MakePrimaryDns_Click" Margin="0,0,6,0" Visibility="{Binding SelectedParticipant.CanMakePrimaryDns, Converter={StaticResource BoolToVisibility}}" />
-      <Button Content="Backup DNS" Click="MakeBackupDns_Click" Margin="0,0,6,0" IsEnabled="{Binding HasNetworkDnsPrimary}" Visibility="{Binding SelectedParticipant.CanMakeBackupDns, Converter={StaticResource BoolToVisibility}}" />
-      <Button Content="Remove DNS" Click="RemoveDns_Click" Visibility="{Binding SelectedParticipant.ServesAnyNetworkDns, Converter={StaticResource BoolToVisibility}}" />
-    </StackPanel>
-
-    <TextBlock Text="Shared local networks" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,2,0,4" />
-    <ItemsControl ItemsSource="{Binding SelectedParticipant.ApprovedRoutes}">
-      <ItemsControl.ItemTemplate>
-        <DataTemplate>
-          <DockPanel Margin="0,0,0,4">
-            <Button DockPanel.Dock="Right" Content="Remove" Tag="{Binding}" Click="RemoveRoute_Click" />
-            <TextBlock Text="{Binding}" FontFamily="Consolas" VerticalAlignment="Center" />
-          </DockPanel>
-        </DataTemplate>
-      </ItemsControl.ItemTemplate>
-    </ItemsControl>
     <ItemsControl ItemsSource="{Binding SelectedParticipant.UnapprovedAdvertisedSubnets}">
       <ItemsControl.ItemTemplate>
         <DataTemplate>
-          <DockPanel Margin="0,0,0,4">
-            <Button DockPanel.Dock="Right" Content="Approve" Tag="{Binding}" Click="ApproveAdvertisedRoute_Click" />
-            <TextBlock Text="{Binding}" FontFamily="Consolas" Foreground="{DynamicResource Warn}" VerticalAlignment="Center" />
+          <DockPanel Margin="0,0,0,8">
+            <Button DockPanel.Dock="Right" Content="Allow" Tag="{Binding}" Click="AllowRequestedNetwork_Click" />
+            <TextBlock Text="{Binding StringFormat='Wants to share {0}'}" VerticalAlignment="Center" />
           </DockPanel>
         </DataTemplate>
       </ItemsControl.ItemTemplate>
     </ItemsControl>
-    <Grid Margin="0,4,0,0">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" />
-        <ColumnDefinition Width="Auto" />
-      </Grid.ColumnDefinitions>
-      <TextBox Text="{Binding ParticipantRouteCidrDraft, UpdateSourceTrigger=PropertyChanged}" ToolTip="192.168.10.0/24" Margin="0,0,8,0" />
-      <Button Grid.Column="1" Content="Approve" Click="ApproveDraftRoute_Click" />
-    </Grid>
+
+    <Expander Header="IP and shared networks" AutomationProperties.AutomationId="DeviceNetworkOptions">
+      <StackPanel Margin="0,10,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="80" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="VPN IP" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+          <TextBox Grid.Column="1" Text="{Binding ParticipantCustomIpDraft, UpdateSourceTrigger=PropertyChanged}" AutomationProperties.Name="VPN IP" Margin="0,0,8,0" />
+          <Button Grid.Column="2" Content="Save" Click="SaveCustomIp_Click" />
+        </Grid>
+        <TextBlock Text="Leave empty for an automatic address." Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="80,4,0,12" />
+
+        <TextBlock Text="Shared networks" Foreground="{DynamicResource TextSecondary}" Margin="0,0,0,6" />
+        <ItemsControl ItemsSource="{Binding SelectedParticipant.ApprovedRoutes}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <DockPanel Margin="0,0,0,6">
+                <Button DockPanel.Dock="Right" Content="Remove" Tag="{Binding}" Click="RemoveSharedNetwork_Click" />
+                <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+              </DockPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+          </Grid.ColumnDefinitions>
+          <TextBox Text="{Binding ParticipantRouteCidrDraft, UpdateSourceTrigger=PropertyChanged}" ToolTip="192.168.10.0/24" AutomationProperties.Name="Network to share" Margin="0,0,8,0" />
+          <Button Grid.Column="1" Content="Allow" Click="AllowDraftNetwork_Click" />
+        </Grid>
+        <TextBlock Text="For example, 192.168.10.0/24" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0" />
+      </StackPanel>
+    </Expander>
   </StackPanel>
 </UserControl>

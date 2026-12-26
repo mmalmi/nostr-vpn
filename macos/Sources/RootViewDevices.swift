@@ -82,9 +82,10 @@ extension RootView {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                        networkDnsStatusLine(network)
+                        networkDnsWarning(network)
                     }
                     Spacer()
+                    networkOptionsButton
                     if network.localIsAdmin {
                         Button {
                             addDevicePresented = true
@@ -168,11 +169,6 @@ extension RootView {
                     }
                     if participant.isAdmin {
                         badge("Admin", style: selected ? .selected : .muted)
-                    }
-                    if participant.servesNetworkDns {
-                        badge("DNS server", style: selected ? .selected : .dns)
-                    } else if participant.servesNetworkDnsBackup {
-                        badge("Backup DNS", style: selected ? .selected : .dns)
                     }
                     if network.enabled && participant.offersExitNode {
                         badge(exitNodeBadgeText(participant), style: selected ? .selected : exitNodeBadgeStyle(participant))
