@@ -93,7 +93,7 @@ impl Mint {
                         .collect();
                     serde_json::json!({"signatures": signatures}).to_string()
                 } else {
-                    serde_json::json!({"quote": path.rsplit('/').next().unwrap(), "request": "lnbc-test", "state": if paid { "PAID" } else { "UNPAID" }, "expiry": 1}).to_string()
+                    serde_json::json!({"quote": path.rsplit('/').next().unwrap(), "request": "lnbc-test", "state": if paid { "PAID" } else { "UNPAID" }, "expiry": if path.ends_with("/live") { 4_000_000_000_u64 } else { 1 }}).to_string()
                 };
                 socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
@@ -106,6 +106,15 @@ impl Mint {
     }
 
     async fn seed(&self, directory: &std::path::Path, quotes: usize) {
+        let quotes = (0..quotes).map(|index| format!("quote-{index}"));
+        self.seed_quotes(directory, quotes).await;
+    }
+
+    async fn seed_quotes(
+        &self,
+        directory: &std::path::Path,
+        quotes: impl Iterator<Item = String>,
+    ) {
         // Open once to create the seed and database, then seed only local state.
         drop(
             CashuWalletService::open_file_backed(directory)
@@ -116,15 +125,16 @@ impl Mint {
             .await
             .unwrap();
         db.add_mint(self.url.clone(), None).await.unwrap();
-        for index in 0..quotes {
+        for quote in quotes {
+            let expiry = if quote == "live" { 4_000_000_000 } else { 1 };
             db.add_mint_quote(cdk::wallet::MintQuote::new(
-                format!("quote-{index}"),
+                quote,
                 self.url.clone(),
                 PaymentMethod::BOLT11,
                 Some(cdk::Amount::from(5_u64)),
                 CurrencyUnit::Sat,
                 "lnbc-test".into(),
-                1,
+                expiry,
                 None,
             ))
             .await
@@ -161,6 +171,28 @@ impl Drop for Mint {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+#[tokio::test]
+async fn a_larger_budget_lets_a_payment_go_on_without_waiting() {
+    let mint = Mint::serve(200, true).await;
+    let directory = tempfile::tempdir().unwrap();
+    mint.seed(directory.path(), 1).await;
+    let service = CashuWalletService::open_file_backed(directory.path())
+        .await
+        .unwrap();
+    service.set_request_budget(20.try_into().unwrap(), 15.try_into().unwrap());
+    let started = std::time::Instant::now();
+    service.load_wallet_overview(true).await.unwrap();
+    for request in ["one", "two", "three", "four"] {
+        service
+            .preview_payment_token_reviewed(&mint.url.to_string(), 2, request)
+            .await
+            .unwrap();
+    }
+    assert!(mint.requests.lock().unwrap().len() >= 10);
+    // The default budget would hold these back for more than twenty seconds.
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
 }
 
 #[tokio::test]
@@ -204,6 +236,26 @@ async fn quote_polling_is_bounded_across_refreshes_and_restarts() {
         "repeated refreshes swept pending quotes: {requests:?}"
     );
     assert!(requests[0].starts_with("/v1/mint/quote/bolt11/"));
+}
+
+#[tokio::test]
+async fn a_shorter_interval_looks_again_sooner_but_not_after_a_failure() {
+    for (status, looks) in [(200, 3), (403, 1)] {
+        let mint = Mint::new(status).await;
+        let directory = tempfile::tempdir().unwrap();
+        let live = std::iter::once("live".to_owned());
+        mint.seed_quotes(directory.path(), live).await;
+        let service = CashuWalletService::open_file_backed(directory.path())
+            .await
+            .unwrap();
+        service.set_poll_interval(1);
+        for _ in 0..3 {
+            service.load_wallet_overview(true).await.unwrap();
+            service.load_wallet_overview(true).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        }
+        assert_eq!(mint.requests.lock().unwrap().len(), looks);
+    }
 }
 
 #[tokio::test]

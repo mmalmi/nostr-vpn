@@ -1,8 +1,9 @@
 use super::*;
 use cdk::amount::SplitTarget;
 use cdk::wallet::Wallet;
+use std::sync::atomic::Ordering;
 
-const POLL_INTERVAL_SECS: u64 = 15;
+pub(super) const POLL_INTERVAL_SECS: u64 = 15;
 const EXPIRED_QUOTE_INTERVAL_SECS: u64 = 24 * 3600;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -30,7 +31,10 @@ impl CashuWalletService {
         let poll = polls.entry(key.clone()).or_default();
         let now = wallet_activity_now_unix();
         let mut report = CashuWalletStartupRecoveryReport::default();
-        if now < poll.next_poll_unix {
+        // Saved times keep the default interval, so every client can read them.
+        let sooner = POLL_INTERVAL_SECS - self.poll_interval_secs.load(Ordering::Relaxed);
+        let due = now.saturating_add(if poll.failures == 0 { sooner } else { 0 });
+        if due < poll.next_poll_unix {
             return Ok(report);
         }
         poll.next_poll_unix = now.saturating_add(POLL_INTERVAL_SECS + 1);
@@ -70,7 +74,7 @@ impl CashuWalletService {
             // not turn one refresh into a burst. Live invoices take priority.
             let quote = quotes
                 .iter()
-                .filter(|quote| poll.quote_checks.get(&quote.id).copied().unwrap_or(0) <= now)
+                .filter(|quote| poll.quote_checks.get(&quote.id).copied().unwrap_or(0) <= due)
                 .min_by_key(|quote| {
                     (
                         quote.expiry > 0 && quote.expiry <= now,
