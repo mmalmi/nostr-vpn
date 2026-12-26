@@ -9,7 +9,7 @@ use fips_endpoint::{
     PeerConfig as FipsPeerConfig, PeerIdentity, RoutingMode, TransportInstances, UdpConfig,
     WebSocketConfig,
 };
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
 use fips_endpoint::{
     FIPS_ENDPOINT_DIRECT_PACKET_RUN_MAX_PACKETS, FipsEndpointDirectPacketRun,
     FipsEndpointDirectReceiver,
@@ -32,7 +32,7 @@ use nostr_vpn_core::fips_control_tcp::{
 #[cfg(test)]
 use nostr_vpn_core::fips_discovery::FIPS_LAN_DISCOVERY_SCOPE_PREFIX;
 use nostr_vpn_core::fips_discovery::fips_lan_discovery_scope;
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
 use nostr_vpn_core::fips_mesh::{
     FipsEndpointAdmissionCache, FipsEndpointSourceAdmitter, RoutedFipsPeer, packet_endpoints,
 };
@@ -51,14 +51,14 @@ use nostr_vpn_core::paid_routes::{PaidExitConfig, PaidRouteSessionOpen};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::pin::Pin;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 use std::process::Command as ProcessCommand;
 #[cfg(feature = "paid-exit")]
 use std::sync::Mutex;
@@ -68,7 +68,7 @@ use std::sync::{Arc, OnceLock};
 #[cfg(target_os = "windows")]
 use std::thread::{self, JoinHandle as ThreadJoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
 use tokio::sync::mpsc;
 
 const FIPS_PEER_ONLINE_GRACE_SECS: u64 = 20;
@@ -126,7 +126,7 @@ const FIPS_ENDPOINT_REKEY_AFTER_SECS: u64 = 3600;
 const FIPS_PEER_ACTIVE_PING_INTERVAL_SECS: u64 = 10;
 const FIPS_PEER_LINK_PING_INTERVAL_SECS: u64 = 5;
 const FIPS_PEER_DISCOVERY_PROBE_INTERVAL_SECS: u64 = 30;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "openbsd", test))]
 const MACOS_ENDPOINT_BYPASS_VERIFY_INTERVAL: Duration = Duration::from_secs(5);
 const FIPS_CONTROL_RTT_MAX_ACCEPT_MS: u128 = 10_000;
 const MESH_LAN_UNDERLAY_UDP_MTU: u16 = 1452;
@@ -136,16 +136,16 @@ const MESH_MIN_TUNNEL_MTU: u16 = 576;
 const MESH_MAX_MTU: u16 = 9000;
 #[cfg(target_os = "linux")]
 const FIPS_TUN_READ_BURST: usize = 128;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
 const FIPS_TUN_READ_BURST: usize = 64;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "openbsd", test))]
 const MACOS_UDP_SEND_BUF_MIN_MULTIPLIER: usize = 4;
 const MIN_FIPS_UDP_SEND_BUF_SIZE: usize = 64 * 1024;
 const MAX_FIPS_UDP_SEND_BUF_SIZE: usize = 8 * 1024 * 1024;
 
 pub(crate) type FipsJoinRosterDelivery = Pin<Box<dyn Future<Output = Result<()>> + Send + 'static>>;
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "openbsd", test))]
 const fn macos_default_udp_send_buf_size() -> usize {
     MIN_FIPS_UDP_SEND_BUF_SIZE * MACOS_UDP_SEND_BUF_MIN_MULTIPLIER
 }
@@ -154,15 +154,19 @@ const fn macos_default_udp_send_buf_size() -> usize {
 // whether the sender should yield between batches. FIPS's raw
 // `FIPS_MACOS_SEND_PACE_MBPS` rate knob remains opt-in for lab A/Bs; the default
 // path shapes backlog instead of sleeping to a fixed bandwidth number.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
 const FIPS_MESH_RECV_BURST: usize = FIPS_ENDPOINT_DIRECT_PACKET_RUN_MAX_PACKETS;
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
 const FIPS_MESH_EVENT_DRAIN_LIMIT: usize = 256;
 #[cfg(target_os = "linux")]
 const DEFAULT_LINUX_TUN_TX_QUEUE_LEN: usize = 4096;
 #[cfg(target_os = "macos")]
 const DEFAULT_FIPS_UDP_SEND_BUF_SIZE: Option<usize> = Some(macos_default_udp_send_buf_size());
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "openbsd")]
+const OPENBSD_UDP_SEND_BUF_SIZE: usize = 1024 * 1024;
+#[cfg(target_os = "openbsd")]
+const DEFAULT_FIPS_UDP_SEND_BUF_SIZE: Option<usize> = Some(OPENBSD_UDP_SEND_BUF_SIZE);
+#[cfg(not(any(target_os = "macos", target_os = "openbsd")))]
 const DEFAULT_FIPS_UDP_SEND_BUF_SIZE: Option<usize> = None;
 #[cfg(target_os = "windows")]
 const WINDOWS_FIPS_TUN_READ_BURST: usize = 128;
@@ -219,7 +223,7 @@ fn parse_linux_tun_tx_queue_len(raw: Option<&str>, default: usize) -> Option<usi
         .map(|value| value.clamp(64, 65_536))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "openbsd"))]
 use boringtun::device::tun::TunSocket;
 #[cfg(target_os = "windows")]
 use nostr_vpn_wintun::load_wintun;
@@ -230,15 +234,15 @@ use wintun::{Adapter, MAX_RING_CAPACITY, Session};
 
 #[cfg(target_os = "windows")]
 use crate::WindowsNetworkCleanupState;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 use crate::fips_host_tunnel::FipsHostTunnelConfig;
 
 pub(crate) struct FipsPrivateMeshRuntime {
     endpoint: Arc<FipsEndpoint>,
     pubsub_endpoint_config: crate::control_pubsub_runtime::ControlPubsubEndpointConfig,
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd", target_os = "windows"))]
     direct_endpoint_rx: FipsEndpointDirectReceiver,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     local_tunnel_ips: HashSet<IpAddr>,
     mesh: ArcSwap<FipsMeshRuntime>,
     mesh_generation: AtomicU64,

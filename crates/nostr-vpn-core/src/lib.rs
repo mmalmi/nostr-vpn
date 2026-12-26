@@ -58,7 +58,7 @@ pub use config::DEFAULT_RELAYS;
 /// silently break NAT-traversed or nested-tunnel routes. This mirrors
 /// Tailscale's policy: safe first-contact MTU, higher only with path
 /// evidence or an explicit operator override.
-pub const MESH_UNDERLAY_UDP_MTU: u16 = 1280;
+pub const MESH_UNDERLAY_UDP_MTU: u16 = 1452;
 
 /// Tunnel-side MTU: maximum IPv4/IPv6 packet a TUN device hands to the daemon
 /// for encryption + transit. Equals `MESH_UNDERLAY_UDP_MTU` minus the 106-byte
@@ -67,7 +67,7 @@ pub const MESH_UNDERLAY_UDP_MTU: u16 = 1280;
 /// COORDS warmup tag and any per-link variance. Single source of truth —
 /// every TUN config, every UdpConfig, every Wintun adapter, every linux
 /// `ip link set mtu` should derive from this.
-pub const MESH_TUNNEL_MTU: u16 = 1150;
+pub const MESH_TUNNEL_MTU: u16 = 1322;
 
 /// In-tunnel IPv4 address for the local MagicDNS responder.
 ///
