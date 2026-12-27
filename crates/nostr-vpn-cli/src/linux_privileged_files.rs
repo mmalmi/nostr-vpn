@@ -30,9 +30,7 @@ fn single_filename(path: &Path) -> Result<CString> {
         .context("system artifact has no filename")?;
     let mut components = Path::new(filename).components();
     match (components.next(), components.next()) {
-        (Some(Component::Normal(_)), None) => {
-            c_name(filename).map_err(Into::into)
-        }
+        (Some(Component::Normal(_)), None) => c_name(filename).map_err(Into::into),
         _ => bail!("system artifact requires a single normal filename"),
     }
 }
@@ -129,12 +127,10 @@ pub(crate) fn protected_directory(path: &Path, create: bool) -> Result<File> {
                                 format!("create protected directory {}", current.display())
                             });
                         }
-                        opened(unsafe {
-                            libc::openat(dir.as_raw_fd(), seg_c.as_ptr(), open_flags)
-                        })
-                        .with_context(|| {
-                            format!("open protected directory {}", current.display())
-                        })?
+                        opened(unsafe { libc::openat(dir.as_raw_fd(), seg_c.as_ptr(), open_flags) })
+                            .with_context(|| {
+                                format!("open protected directory {}", current.display())
+                            })?
                     }
                     Err(error) => {
                         return Err(error).with_context(|| {

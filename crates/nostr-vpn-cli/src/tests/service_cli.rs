@@ -368,13 +368,9 @@ fn linux_service_unit_parser_extracts_service_executable() {
 #[test]
 fn linux_service_unit_parser_extracts_exact_config_identity() {
     let config = Path::new("/home/example/Nostr VPN/config.toml");
-    let unit = crate::linux_service_unit_content(
-        Path::new("/usr/local/bin/nvpn"),
-        config,
-        "nvpn",
-        20,
-    )
-    .expect("valid systemd service unit");
+    let unit =
+        crate::linux_service_unit_content(Path::new("/usr/local/bin/nvpn"), config, "nvpn", 20)
+            .expect("valid systemd service unit");
 
     assert_eq!(
         linux_service_config_path_from_unit_contents(&unit).as_deref(),
@@ -423,13 +419,9 @@ fn linux_service_unit_rejects_injected_directives_in_every_input() {
 #[test]
 fn linux_service_unit_keeps_specifiers_and_environment_references_literal() {
     let config = Path::new("/srv/nvpn/%n/${USER}/with \\\"quotes\\\"/config.toml");
-    let unit = crate::linux_service_unit_content(
-        Path::new("/usr/local/bin/nvpn"),
-        config,
-        "${USER}",
-        20,
-    )
-    .expect("literal metacharacters are supported");
+    let unit =
+        crate::linux_service_unit_content(Path::new("/usr/local/bin/nvpn"), config, "${USER}", 20)
+            .expect("literal metacharacters are supported");
 
     assert!(unit.contains("--config \"/srv/nvpn/%%n/$${USER}/"));
     assert!(unit.contains("--iface \"$${USER}\""));
@@ -634,13 +626,9 @@ fn linux_service_ownership_accepts_relative_and_symlink_config_identity() {
     let canonical = std::fs::canonicalize(&path).unwrap();
     let link = directory.join("link.toml");
     std::os::unix::fs::symlink(&path, &link).unwrap();
-    let unit = crate::linux_service_unit_content(
-        Path::new("/usr/local/bin/nvpn"),
-        &canonical,
-        "nvpn",
-        20,
-    )
-    .unwrap();
+    let unit =
+        crate::linux_service_unit_content(Path::new("/usr/local/bin/nvpn"), &canonical, "nvpn", 20)
+            .unwrap();
     let mut relative = PathBuf::new();
     for _ in std::env::current_dir().unwrap().ancestors().skip(1) {
         relative.push("..");

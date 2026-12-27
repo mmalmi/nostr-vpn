@@ -148,7 +148,11 @@ fn root_daemon_log_is_user_readable_and_blocks_symlinks_hardlinks_and_parent_swa
     assert!(compact_daemon_log(&log, 20, 18, 12345).unwrap());
     assert_protected(&log, 0o644);
     assert_protected(&log_dir.join("daemon.log.1"), 0o644);
-    assert!(fs::read_to_string(&log).unwrap().contains("compacted at 12345"));
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("compacted at 12345")
+    );
 
     // Leaf symlink and hardlink are rejected without touching victim.
     let victim = fixture.path("victim");
