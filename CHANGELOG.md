@@ -2,6 +2,31 @@
 
 All notable changes to this project are documented in this file.
 
+## 4.2.0 - 2026-12-27
+
+### Release notes
+
+- Added signed v2 network rosters with anti-downgrade protection, default-deny
+  stateful access rules (ACLs), admin-assigned custom tunnel IPv4 addresses,
+  exact mobile `/32` routes, fail-closed Network DNS (primary and backup
+  failover) with per-domain Split DNS, and admin-approved IPv4 subnet routing
+  with local overlap protection and per-device route acceptance.
+- Added a unified **Network options** page across macOS, iOS, Android, Linux,
+  Windows, and the Web Control Panel for network DNS, Split DNS, access rules,
+  custom device IPs, approved subnet routes, and saved networks, keeping
+  Settings focused on this device.
+- Fixed MagicDNS alias management (`nvpn alias`), alias-only roster updates,
+  and macOS dynamic-store DNS cache refresh after switching networks, and
+  updated peer status to show peers online only while they answer end to end.
+- Updated FIPS (`0.4.136`), FIPS TCP (`0.2.70`), file transfer (`0.1.21`), and
+  Nostr Pubsub (`fips 0.7.9`) to keep configured peers reachable when the
+  session table is full.
+- Hardened Linux service logs under root-owned `/var/log/nvpn`, improved Linux
+  `iproute2` compatibility, interface disambiguation, and compact desktop
+  layout, kept dismissed Android file transfer failures hidden across
+  relaunches, and improved wallet backup safety and interactive mint polling
+  (`nvpn-cashu-service 0.4.15`).
+
 ## 4.1.29 - 2026-12-18
 
 ### Release notes

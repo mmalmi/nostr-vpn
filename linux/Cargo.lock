@@ -3911,7 +3911,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-app-core"
-version = "4.1.29"
+version = "4.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3941,7 +3941,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-core"
-version = "4.1.29"
+version = "4.2.0"
 dependencies = [
  "android-native-keyring-store",
  "anyhow",
@@ -3990,7 +3990,7 @@ dependencies = [
 
 [[package]]
 name = "nostr-vpn-linux"
-version = "4.1.29"
+version = "4.2.0"
 dependencies = [
  "gio",
  "glib",
@@ -4074,7 +4074,7 @@ dependencies = [
 
 [[package]]
 name = "nvpn-cashu-service"
-version = "0.4.14"
+version = "0.4.15"
 dependencies = [
  "anyhow",
  "async-trait",

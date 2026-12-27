@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "nvpn-cashu-service"
-version = "0.4.14"
+version = "0.4.15"
 authors = ["Martti Malmi"]
 build = false
 autolib = false
