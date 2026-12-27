@@ -159,6 +159,34 @@ function Find-Control {
           }
         }
         catch {
+        }
+        try {
+          $ScrollCond = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
+            "ContentScroll"
+          )
+          $Scroller = $Window.FindFirst(
+            [System.Windows.Automation.TreeScope]::Descendants,
+            $ScrollCond
+          )
+          if ($Scroller) {
+            $ScrollPat = $Scroller.GetCurrentPattern(
+              [System.Windows.Automation.ScrollPattern]::Pattern
+            )
+            if ($ScrollPat.Current.VerticallyScrollable) {
+              $TargetPercent = if ($Element.Current.BoundingRectangle.Top -lt $Scroller.Current.BoundingRectangle.Top) { 0.0 } else { 100.0 }
+              $ScrollPat.SetScrollPercent(
+                [System.Windows.Automation.ScrollPattern]::NoScroll,
+                $TargetPercent
+              )
+              Start-Sleep -Milliseconds 150
+              if (!$Element.Current.IsOffscreen) {
+                return $Element
+              }
+            }
+          }
+        }
+        catch {
           continue
         }
       }
