@@ -44,6 +44,39 @@ function Stop-IsolatedProcesses {
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 
+function Get-MainWindow {
+  $RootEl = [System.Windows.Automation.AutomationElement]::RootElement
+  $ProcCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+    $script:Process.Id
+  )
+  $WinCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Window
+  )
+  $NameCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::NameProperty,
+    "Nostr VPN"
+  )
+  $Named = $RootEl.FindFirst(
+    [System.Windows.Automation.TreeScope]::Children,
+    (New-Object System.Windows.Automation.AndCondition($ProcCond, $WinCond, $NameCond))
+  )
+  if ($Named) {
+    return $Named
+  }
+  $All = $RootEl.FindAll(
+    [System.Windows.Automation.TreeScope]::Children,
+    (New-Object System.Windows.Automation.AndCondition($ProcCond, $WinCond))
+  )
+  foreach ($Candidate in $All) {
+    if ($Candidate.Current.ClassName -ne "Popup") {
+      return $Candidate
+    }
+  }
+  return $null
+}
+
 function Find-Control {
   param([string]$AutomationId)
   $Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
@@ -53,10 +86,8 @@ function Find-Control {
     if ($script:Process.HasExited) {
       throw "Windows app exited while waiting for $AutomationId"
     }
-    if ($script:Process.MainWindowHandle -ne [IntPtr]::Zero) {
-      $Window = [System.Windows.Automation.AutomationElement]::FromHandle(
-        $script:Process.MainWindowHandle
-      )
+    $Window = Get-MainWindow
+    if ($Window) {
       $Condition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
         $AutomationId
@@ -216,12 +247,13 @@ function Save-Screenshot {
   param([string]$Name)
   $Bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
   $script:Process.Refresh()
-  [NvpnManualJoinInput]::SetForegroundWindow($script:Process.MainWindowHandle) |
+  $Window = Get-MainWindow
+  if (!$Window) {
+    throw "Windows app has no visible main window for screenshot"
+  }
+  [NvpnManualJoinInput]::SetForegroundWindow([IntPtr]$Window.Current.NativeWindowHandle) |
     Out-Null
   Start-Sleep -Milliseconds 250
-  $Window = [System.Windows.Automation.AutomationElement]::FromHandle(
-    $script:Process.MainWindowHandle
-  )
   $WindowBounds = $Window.Current.BoundingRectangle
   $SampleX = [Math]::Min(
     $Bounds.Width - 1,

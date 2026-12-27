@@ -120,6 +120,39 @@ function Start-App {
     -PassThru
 }
 
+function Get-MainWindow {
+  $RootEl = [System.Windows.Automation.AutomationElement]::RootElement
+  $ProcCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ProcessIdProperty,
+    $script:Process.Id
+  )
+  $WinCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+    [System.Windows.Automation.ControlType]::Window
+  )
+  $NameCond = New-Object System.Windows.Automation.PropertyCondition(
+    [System.Windows.Automation.AutomationElement]::NameProperty,
+    "Nostr VPN"
+  )
+  $Named = $RootEl.FindFirst(
+    [System.Windows.Automation.TreeScope]::Children,
+    (New-Object System.Windows.Automation.AndCondition($ProcCond, $WinCond, $NameCond))
+  )
+  if ($Named) {
+    return $Named
+  }
+  $All = $RootEl.FindAll(
+    [System.Windows.Automation.TreeScope]::Children,
+    (New-Object System.Windows.Automation.AndCondition($ProcCond, $WinCond))
+  )
+  foreach ($Candidate in $All) {
+    if ($Candidate.Current.ClassName -ne "Popup") {
+      return $Candidate
+    }
+  }
+  return $null
+}
+
 function Find-Control {
   param(
     [Parameter(Mandatory = $true)]
@@ -132,10 +165,8 @@ function Find-Control {
     if ($script:Process.HasExited) {
       throw "Windows app exited while waiting for $AutomationId"
     }
-    if ($script:Process.MainWindowHandle -ne [IntPtr]::Zero) {
-      $Window = [System.Windows.Automation.AutomationElement]::FromHandle(
-        $script:Process.MainWindowHandle
-      )
+    $Window = Get-MainWindow
+    if ($Window) {
       $Condition = New-Object System.Windows.Automation.PropertyCondition(
         [System.Windows.Automation.AutomationElement]::AutomationIdProperty,
         $AutomationId
@@ -366,12 +397,10 @@ function Read-PublicText {
 function Save-WindowScreenshot {
   param([string]$Label)
   $script:Process.Refresh()
-  if ($script:Process.MainWindowHandle -eq [IntPtr]::Zero) {
+  $Window = Get-MainWindow
+  if (!$Window) {
     throw "Windows app has no visible window for screenshot"
   }
-  $Window = [System.Windows.Automation.AutomationElement]::FromHandle(
-    $script:Process.MainWindowHandle
-  )
   $Bounds = $Window.Current.BoundingRectangle
   $Width = [Math]::Max(1, [int][Math]::Ceiling($Bounds.Width))
   $Height = [Math]::Max(1, [int][Math]::Ceiling($Bounds.Height))
