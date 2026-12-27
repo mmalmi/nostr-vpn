@@ -4074,7 +4074,7 @@ dependencies = [
 
 [[package]]
 name = "nvpn-cashu-service"
-version = "0.4.15"
+version = "0.4.16"
 dependencies = [
  "anyhow",
  "async-trait",
