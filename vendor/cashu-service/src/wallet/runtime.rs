@@ -27,6 +27,8 @@ pub struct CashuWalletService {
     pub(crate) http_client: reqwest::Client,
     localstore: Arc<WalletSqliteDatabase>,
     operation_lock: Mutex<()>,
+    /// Held for as long as one saved note is read and written back.
+    pub(super) notes: Mutex<()>,
     pub(super) poll_interval_secs: AtomicU64,
     _writer_lock: File,
 }
@@ -142,6 +144,7 @@ impl CashuWalletService {
             http_client,
             localstore,
             operation_lock: Mutex::new(()),
+            notes: Mutex::new(()),
             poll_interval_secs: AtomicU64::new(super::polling::POLL_INTERVAL_SECS),
             _writer_lock: writer_lock,
         })

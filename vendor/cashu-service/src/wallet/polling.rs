@@ -51,7 +51,13 @@ impl CashuWalletService {
         let result: Result<()> = async {
             report.finalized_melts = wallet.finalize_pending_melts().await?.len();
             let recovery = self.recover_wallet_sagas(wallet).await?;
-            if recovery.skipped > 0 { report.warnings.push("A reviewed payment is awaiting confirmation; its original reservation was preserved".into()); }
+            if recovery.skipped > 0 {
+                let waits_for_mint = self.has_unsettled_requests(wallet).await?;
+                report.warnings.push(match waits_for_mint {
+                    true => CashuPaymentUnsettled.to_string(),
+                    false => "A reviewed payment is awaiting confirmation; its original reservation was preserved".into(),
+                });
+            }
             report.recovered_sagas = recovery.recovered;
             report.compensated_sagas = recovery.compensated;
             report.pending_sagas = recovery.skipped;

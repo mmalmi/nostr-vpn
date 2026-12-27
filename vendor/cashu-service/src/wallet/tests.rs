@@ -749,6 +749,10 @@ async fn test_create_topup_quote_against_configured_mint() {
 }
 
 mod activity;
+#[cfg(feature = "simulation")]
+mod flaky_mint;
+#[cfg(feature = "simulation")]
+mod lost_answers;
 mod reservations;
 #[path = "tests_send_fees.rs"]
 mod tests_send_fees;

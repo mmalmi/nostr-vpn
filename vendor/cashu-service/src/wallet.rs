@@ -40,6 +40,11 @@ pub use reviewed_lightning::{CashuLightningResult, CashuLightningReview};
 mod reviewed;
 pub use reviewed::CashuSendReview;
 
+mod seed_coins;
+mod settling;
+pub use settling::CashuPaymentUnsettled;
+use settling::{coins_of, Look, Settled};
+
 mod send;
 #[cfg(test)]
 use send::{proofs_require_keyset_consolidation, refresh_active_keyset_id};
@@ -274,6 +279,7 @@ impl CashuWalletService {
         }
 
         let now_unix = wallet_activity_now_unix();
+        let taking_back = self.taking_back().await?;
         let mut changed = false;
         for entry in &mut entries {
             match entry.kind {
@@ -317,6 +323,9 @@ impl CashuWalletService {
                     let Some(operation_id) = entry.operation_id.as_deref() else {
                         continue;
                     };
+                    if taking_back.contains(operation_id) {
+                        continue;
+                    }
                     let Some(wallet) = wallets_by_mint.get(&entry.mint_url) else {
                         continue;
                     };
@@ -649,28 +658,25 @@ impl CashuWalletService {
             .ok()
             .flatten()
             .is_some();
-        let wallet = get_or_create_sat_wallet(self.repository(), &mint_url).await?;
-        let receive_result = async {
+        // Saved before the mint is asked: money that comes after a restart needs its wallet.
+        let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
+        let receive = async {
             self.recover_wallet_sagas(&wallet)
                 .await
                 .context("Failed to recover Cashu wallet state before receiving payment")?;
-            wallet
+            let amount = wallet
                 .receive(encoded_token, ReceiveOptions::default())
                 .await
-                .context("Failed to receive Cashu payment token")
-        }
-        .await;
-        let amount_received = match receive_result {
-            Ok(amount) => {
-                wallet
-                    .localstore
-                    .add_mint(mint_url.clone(), None)
-                    .await
-                    .context("Failed to persist Cashu mint metadata")?;
-                amount
-            }
+                .context("Failed to receive Cashu payment token")?;
+            Ok(amount.to_u64())
+        };
+        let coins = coins_of(&token)?;
+        let look = Look::Receive(&coins);
+        let (amount_sat, in_history) = match Box::pin(self.settled(&wallet, look, receive)).await {
+            Ok(Settled::Now(amount)) => (amount, false),
+            Ok(Settled::Earlier(amount)) => (amount, true),
             Err(error) => {
-                if !had_wallet && !had_stored_mint {
+                if !had_wallet && !had_stored_mint && !error.is::<CashuPaymentUnsettled>() {
                     let _ = self
                         .repository()
                         .remove_wallet(mint_url.clone(), CurrencyUnit::Sat)
@@ -684,31 +690,35 @@ impl CashuWalletService {
         let payment = CashuReceivedPayment {
             mint_url: normalized_mint,
             unit: CurrencyUnit::Sat.to_string(),
-            amount_sat: amount_received.to_u64(),
+            amount_sat,
         };
 
-        append_wallet_activity_entry(
-            self.localstore().as_ref(),
-            CashuWalletActivityEntry {
-                id: wallet_activity_id(),
-                kind: CashuWalletActivityKind::TokenReceive,
-                status: CashuWalletActivityStatus::Complete,
-                mint_url: payment.mint_url.clone(),
-                unit: payment.unit.clone(),
-                amount_sat: payment.amount_sat,
-                fee_sat: None,
-                created_at_unix: wallet_activity_now_unix(),
-                expires_at_unix: None,
-                quote_id: None,
-                operation_id: None,
-                payment_request: None,
-                token: None,
-            },
-        )
-        .await
-        .context("Failed to record Cashu receive activity")?;
+        if !in_history {
+            let entry = received_entry(wallet_activity_id(), payment.mint_url.clone(), amount_sat);
+            append_wallet_activity_entry(self.localstore().as_ref(), entry)
+                .await
+                .context("Failed to record Cashu receive activity")?;
+        }
 
         Ok(payment)
+    }
+}
+
+fn received_entry(id: String, mint_url: String, amount_sat: u64) -> CashuWalletActivityEntry {
+    CashuWalletActivityEntry {
+        id,
+        kind: CashuWalletActivityKind::TokenReceive,
+        status: CashuWalletActivityStatus::Complete,
+        mint_url,
+        unit: CurrencyUnit::Sat.to_string(),
+        amount_sat,
+        fee_sat: None,
+        created_at_unix: wallet_activity_now_unix(),
+        expires_at_unix: None,
+        quote_id: None,
+        operation_id: None,
+        payment_request: None,
+        token: None,
     }
 }
 
@@ -856,22 +866,27 @@ impl CashuWalletService {
         self.require_restored_review()?;
         reviewed::begin_reclaim(self, &normalized_mint, operation_id).await?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
-        self.recover_wallet_sagas(&wallet)
-            .await
-            .context("Failed to recover Cashu wallet state before revoking payment")?;
-
         let normalized_operation_id = operation_id.to_string();
         let operation_id = normalized_operation_id
             .parse()
             .context("Invalid Cashu send operation id")?;
-        let amount = wallet
-            .revoke_send(operation_id)
-            .await
-            .context("Failed to revoke Cashu payment token")?;
+        let take_back = async {
+            self.recover_wallet_sagas(&wallet)
+                .await
+                .context("Failed to recover Cashu wallet state before revoking payment")?;
+            let amount = wallet
+                .revoke_send(operation_id)
+                .await
+                .context("Failed to revoke Cashu payment token")?;
+            Ok(amount.to_u64())
+        };
+        let look = Look::TakeBack(operation_id);
+        let (Settled::Now(amount) | Settled::Earlier(amount)) =
+            Box::pin(self.settled(&wallet, look, take_back)).await?;
         mark_wallet_activity_reclaimed(self.localstore().as_ref(), &normalized_operation_id)
             .await
             .context("Failed to record reclaimed Cashu token")?;
-        Ok(amount.to_u64())
+        Ok(amount)
     }
 }
 

@@ -554,6 +554,14 @@ impl CashuWalletService {
         &self,
         wallet: &cdk::Wallet,
     ) -> Result<cdk::wallet::RecoveryReport> {
+        // Money that came waits for nobody's confirmation.
+        let settled = self
+            .settle_requests(wallet, super::settling::Look::Due)
+            .await?;
+        // Until the mint said what became of a request, nothing it was paid with is given back.
+        if settled.skipped > 0 {
+            return Ok(settled);
+        }
         let mut ids: Vec<Uuid> = load(self)
             .await?
             .values()
@@ -568,10 +576,10 @@ impl CashuWalletService {
             super::reviewed_lightning::reserved_intents(self, &wallet.mint_url.to_string()).await?,
         );
         for id in ids {
-            let saga =
-                wallet.localstore.get_saga(&id).await?.context(
-                    "Reviewed payment needs recovery; original reservation is unavailable",
-                )?;
+            // Nothing is set aside for it any more. The request itself says so when it is tried again.
+            let Some(saga) = wallet.localstore.get_saga(&id).await? else {
+                continue;
+            };
             anyhow::ensure!(
                 saga.mint_url == wallet.mint_url && saga.unit == CurrencyUnit::Sat,
                 "Reviewed operation identity changed"
@@ -583,10 +591,15 @@ impl CashuWalletService {
             ) {
                 return Ok(cdk::wallet::RecoveryReport {
                     skipped: 1,
-                    ..Default::default()
+                    ..settled
                 });
             }
         }
-        Ok(wallet.recover_incomplete_sagas().await?)
+        let recovery = wallet.recover_incomplete_sagas().await?;
+        Ok(cdk::wallet::RecoveryReport {
+            recovered: settled.recovered + recovery.recovered,
+            compensated: settled.compensated + recovery.compensated,
+            ..recovery
+        })
     }
 }
