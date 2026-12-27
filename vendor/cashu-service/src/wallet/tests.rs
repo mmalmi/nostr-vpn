@@ -755,6 +755,8 @@ mod flaky_mint;
 mod lost_answers;
 #[cfg(feature = "simulation")]
 mod topups;
+#[cfg(feature = "simulation")]
+mod swapped_sends;
 mod reservations;
 #[path = "tests_send_fees.rs"]
 mod tests_send_fees;

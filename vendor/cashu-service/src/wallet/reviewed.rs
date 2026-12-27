@@ -595,6 +595,7 @@ impl CashuWalletService {
                 });
             }
         }
+        super::open_sends::tie_to_their_tokens(wallet).await?;
         let recovery = wallet.recover_incomplete_sagas().await?;
         Ok(cdk::wallet::RecoveryReport {
             recovered: settled.recovered + recovery.recovered,
