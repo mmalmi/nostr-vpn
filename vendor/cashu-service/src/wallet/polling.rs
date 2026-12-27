@@ -1,5 +1,4 @@
 use super::*;
-use cdk::amount::SplitTarget;
 use cdk::wallet::Wallet;
 use std::sync::atomic::Ordering;
 
@@ -93,7 +92,7 @@ impl CashuWalletService {
                 // check instead of swallowing it and continuing through all quotes.
                 let refreshed = wallet.check_mint_quote_status(&quote.id).await?;
                 if refreshed.amount_mintable() > Amount::ZERO {
-                    let proofs = wallet.mint(&quote.id, SplitTarget::default(), None).await?;
+                    let proofs = self.issue(wallet, &quote.id).await?;
                     report.minted_amount = proofs.iter().map(|proof| proof.amount.to_u64()).sum();
                 }
                 let delay = if refreshed.expiry > 0 && refreshed.expiry <= now {

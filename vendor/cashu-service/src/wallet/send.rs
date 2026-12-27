@@ -83,10 +83,27 @@ impl CashuWalletService {
             MintUrl::from_str(&normalized_mint).context("Failed to parse normalized mint URL")?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
 
-        self.recover_wallet_sagas(&wallet)
+        let send = || self.make_payment_token(&wallet, &normalized_mint, amount_sat, required_keyset_id);
+        match Box::pin(send()).await {
+            Err(error) if error.downcast_ref().is_some_and(super::counting::signed_before) => {
+                self.count_on(&wallet, super::counting::From::Start).await?;
+                Box::pin(send()).await
+            }
+            sent => sent,
+        }
+    }
+
+    async fn make_payment_token(
+        &self,
+        wallet: &cdk::Wallet,
+        mint_url: &str,
+        amount_sat: u64,
+        required_keyset_id: Option<Id>,
+    ) -> Result<CashuSentPayment> {
+        self.recover_wallet_sagas(wallet)
             .await
             .context("Failed to recover Cashu wallet state before sending payment")?;
-        hold_legacy_refunds(&wallet).await?;
+        hold_legacy_refunds(wallet).await?;
 
         let available_sat = wallet.total_balance().await?.to_u64();
         if available_sat < amount_sat {
@@ -102,7 +119,7 @@ impl CashuWalletService {
             // before this call. Refresh the wallet metadata too: a cached active
             // keyset can legitimately predate a mint rotation and must not block
             // consolidation of old proofs into the selected current keyset.
-            let active_keyset_id = refresh_active_keyset_id(&wallet)
+            let active_keyset_id = refresh_active_keyset_id(wallet)
                 .await
                 .context("Failed to refresh the active Cashu keyset")?;
             if active_keyset_id != required_keyset_id {
@@ -132,7 +149,7 @@ impl CashuWalletService {
 
         let available_sat = wallet.total_balance().await?.to_u64();
         let (prepared, send_fee_sat) =
-            prepare_payment_token(&wallet, amount_sat, available_sat).await?;
+            prepare_payment_token(wallet, amount_sat, available_sat).await?;
         if let Some(required_keyset_id) = required_keyset_id {
             if proofs_require_keyset_consolidation(&prepared.proofs(), required_keyset_id) {
                 prepared
@@ -149,7 +166,7 @@ impl CashuWalletService {
             .context("Failed to create Cashu payment token")?;
 
         let payment = CashuSentPayment {
-            mint_url: normalized_mint,
+            mint_url: mint_url.to_owned(),
             unit: CurrencyUnit::Sat.to_string(),
             amount_sat,
             send_fee_sat,

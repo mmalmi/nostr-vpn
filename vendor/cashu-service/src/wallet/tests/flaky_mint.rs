@@ -108,7 +108,7 @@ async fn answer(faults: Arc<Mutex<Faults>>, request: Request, next: Next) -> Res
         None => next.run(request).await,
         Some(Fault::Unreachable | Fault::Held) => gone(),
         Some(Fault::Unknown) => StatusCode::NOT_FOUND.into_response(),
-        Some(Fault::Refused) => mint_error(11002, "Transaction unbalanced"),
+        Some(Fault::Refused) => mint_error(11005, "Transaction unbalanced"),
         Some(Fault::Silent) => std::future::pending().await,
         Some(Fault::Slow(millis)) => {
             tokio::time::sleep(std::time::Duration::from_millis(millis)).await;

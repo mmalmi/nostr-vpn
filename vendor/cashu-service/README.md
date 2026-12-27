@@ -103,7 +103,10 @@ owner-bound, authenticated password-hardened format and never log them.
 `restore_wallet_database` only installs into an absent wallet with its matching
 seed already secured by the application. Existing funds are never overwritten.
 A restored wallet requires an explicit successful `review_restored_wallet` before
-spending or reclaiming. Stop using the original device copy before restoring.
+spending or reclaiming. It goes on after the last coin the mint has signed, so new
+coins never repeat an old one. Stop using the original device copy before restoring.
+A wallet made from its seed alone knows no mints: `recover_from_mint` finds its
+money at one mint, and the application names the mints.
 
 The ignored `reviewed_wallet_local` acceptance test requires an explicitly started,
 owned loopback CDK FakeWallet mint via `CASHU_OWNED_TEST_MINT`. It rejects public

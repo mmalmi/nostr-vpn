@@ -111,6 +111,9 @@ pub(super) async fn keep_unused(
     coins: Vec<ProofInfo>,
     paid_with: Vec<PublicKey>,
 ) -> Result<u64> {
+    if coins.is_empty() {
+        return Ok(0);
+    }
     let ys: Vec<_> = coins.iter().map(|coin| coin.y).collect();
     let known = wallet.localstore.get_proofs_by_ys(ys).await?;
     let known: HashSet<_> = known.into_iter().map(|coin| coin.y).collect();

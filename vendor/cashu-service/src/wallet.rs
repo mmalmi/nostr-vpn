@@ -40,6 +40,7 @@ pub use reviewed_lightning::{CashuLightningResult, CashuLightningReview};
 mod reviewed;
 pub use reviewed::CashuSendReview;
 
+mod counting;
 mod mint_details;
 mod open_sends;
 mod seed_coins;
@@ -660,7 +661,7 @@ impl CashuWalletService {
             .is_some();
         // Saved before the mint is asked: money that comes after a restart needs its wallet.
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
-        let receive = async {
+        let receive = async || {
             self.recover_wallet_sagas(&wallet)
                 .await
                 .context("Failed to recover Cashu wallet state before receiving payment")?;
@@ -870,7 +871,7 @@ impl CashuWalletService {
         let operation_id = normalized_operation_id
             .parse()
             .context("Invalid Cashu send operation id")?;
-        let take_back = async {
+        let take_back = async || {
             self.recover_wallet_sagas(&wallet)
                 .await
                 .context("Failed to recover Cashu wallet state before revoking payment")?;

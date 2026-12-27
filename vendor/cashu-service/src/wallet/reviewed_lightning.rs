@@ -302,8 +302,18 @@ impl CashuWalletService {
             };
             let finalized = tokio::time::timeout(std::time::Duration::from_secs(30), future)
                 .await
-                .context("Lightning payment is pending; refresh before retrying")?
-                .inspect_err(|_| self.details.forget(&wallet))?;
+                .context("Lightning payment is pending; refresh before retrying")?;
+            let finalized = match finalized {
+                Ok(finalized) => finalized,
+                Err(error) => {
+                    self.details.forget(&wallet);
+                    if super::counting::signed_before(&error) {
+                        // This invoice needs another look, and then its change gets new numbers.
+                        self.count_on(&wallet, super::counting::From::Start).await?;
+                    }
+                    return Err(error.into());
+                }
+            };
             (
                 finalized.state() == MeltQuoteState::Paid,
                 Some(

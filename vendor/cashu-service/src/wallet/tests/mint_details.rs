@@ -1,6 +1,5 @@
 //! One payment asks for the mint's details once.
 use super::flaky_mint::{balance, one_coin, open, Fault, FlakyMint};
-use super::*;
 
 fn details(mint: &FlakyMint) -> Vec<String> {
     let mut requests = mint.requests();

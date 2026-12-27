@@ -161,6 +161,7 @@ impl CashuWalletService {
             return Ok(());
         }
         for wallet in self.repository().get_wallets().await {
+            self.count_on(&wallet, super::counting::From::Here).await?;
             let proofs = wallet
                 .get_proofs_with(Some(vec![State::Unspent]), None)
                 .await?;

@@ -1,6 +1,7 @@
 //! What became of a request whose answer got lost. The mint may have made the new coins all the same, and what they
 //! were paid with looks used by then. So each request is noted, the mint is asked for the coins it was about, and the
 //! payment is finished and reported, also when that happens after a restart.
+use super::counting::{signed_before, From};
 use super::seed_coins::{coins, keep_unused, made_from_seed, mint_states, signatures};
 use super::*;
 use cdk::nuts::{BlindedMessage, PublicKey, RestoreResponse, SwapRequest};
@@ -87,6 +88,8 @@ enum Outcome {
     Elsewhere,
     /// The coins are used, and this mint cannot tell what for.
     Unknown,
+    /// The mint had signed these numbers for something else, so it refused this request.
+    SignedBefore,
 }
 
 pub(super) fn coins_of(token: &Token) -> Result<Vec<PublicKey>> {
@@ -258,7 +261,9 @@ impl CashuWalletService {
         match (outcome, request.purpose) {
             (Outcome::Came, Purpose::TakeBack(send)) => end_send(wallet, send).await?,
             (Outcome::Came, _) => {}
-            (Outcome::NotMade, Purpose::Other) => store.release_proofs(&request.operation).await?,
+            (Outcome::NotMade | Outcome::SignedBefore, Purpose::Other) => {
+                store.release_proofs(&request.operation).await?
+            }
             (_, Purpose::Receive) if saga.is_some() => store.update_proofs(vec![], used).await?,
             (_, Purpose::Other) => store.update_proofs(vec![], used).await?,
             // The send itself is still there, and recovery sees whether somebody took it.
@@ -279,6 +284,9 @@ impl CashuWalletService {
                     .await?;
             }
         }
+        if outcome == Outcome::SignedBefore {
+            self.count_on(wallet, From::Start).await?;
+        }
         Ok(outcome)
     }
     async fn outcome(&self, wallet: &cdk::Wallet, request: &Request) -> Result<Outcome> {
@@ -294,12 +302,29 @@ impl CashuWalletService {
         };
         let made = made_from_seed(self, keyset, request.numbers.clone())?;
         let coins = coins(wallet, &made, answer).await?;
+        let states = mint_states(wallet, &request.paid_with).await?;
+        let any = |state: State| states.values().any(|other| *other == state);
         if !coins.is_empty() {
-            let came = coins.iter().map(|coin| coin.proof.amount.to_u64()).sum();
             let (sends, mut used) = match request.paid_with.is_empty() {
                 true => sends_that_paid(wallet).await?,
                 false => Default::default(),
             };
+            // An earlier payment can have used the same numbers. Then this request was refused, and those coins are
+            // no answer to it.
+            let paid = any(State::Spent) || !used.is_empty();
+            let ours: HashSet<_> = (made.iter())
+                .map(|made| made.blinded_message.blinded_secret)
+                .collect();
+            let mut asked = request.outputs.clone();
+            asked.retain(|output| ours.contains(&output.blinded_secret));
+            let mut asked: Vec<_> = asked.iter().map(|output| output.amount).collect();
+            let mut signed: Vec<_> = coins.iter().map(|coin| coin.proof.amount).collect();
+            asked.sort();
+            signed.sort();
+            if !paid || signed != asked {
+                return Ok(Outcome::SignedBefore);
+            }
+            let came = signed.iter().map(|amount| amount.to_u64()).sum();
             used.extend(&request.paid_with);
             keep_unused(wallet, coins, used).await?;
             for send in sends {
@@ -308,8 +333,6 @@ impl CashuWalletService {
             self.write_down(request, came).await?;
             return Ok(Outcome::Came);
         }
-        let states = mint_states(wallet, &request.paid_with).await?;
-        let any = |state: State| states.values().any(|other| *other == state);
         anyhow::ensure!(!any(State::Pending), "The mint is still working on it");
         Ok(match any(State::Spent) {
             true if can_tell => Outcome::Elsewhere,
@@ -391,26 +414,35 @@ impl CashuWalletService {
         &self,
         wallet: &cdk::Wallet,
         look: Look<'_>,
-        work: impl std::future::Future<Output = Result<u64>>,
+        work: impl AsyncFn() -> Result<u64>,
     ) -> Result<Settled> {
         let earlier = self.came(wallet, look).await;
         if let Some(amount) = earlier.context(CashuPaymentUnsettled)? {
             return Ok(Settled::Earlier(amount));
         }
         let tries = self.operations(look).await?;
-        let error = match work.await {
-            Ok(amount) => {
-                self.forget_requests(look).await?;
-                return Ok(Settled::Now(amount));
+        let mut again = true;
+        loop {
+            let error = match work().await {
+                Ok(amount) => {
+                    self.forget_requests(look).await?;
+                    return Ok(Settled::Now(amount));
+                }
+                Err(error) => error,
+            };
+            self.note_requests(wallet, look).await?;
+            match self.came(wallet, look).await {
+                Ok(Some(amount)) => return Ok(Settled::Earlier(amount)),
+                Ok(None) if self.operations(look).await?.is_subset(&tries) => {
+                    let reason = error.downcast_ref::<cdk::Error>();
+                    if !(std::mem::take(&mut again) && reason.is_some_and(signed_before)) {
+                        // The mint answered, and this try is over.
+                        return Err(error);
+                    }
+                    self.count_on(wallet, From::Start).await?;
+                }
+                _ => return Err(error.context(CashuPaymentUnsettled)),
             }
-            Err(error) => error,
-        };
-        self.note_requests(wallet, look).await?;
-        match self.came(wallet, look).await {
-            Ok(Some(amount)) => Ok(Settled::Earlier(amount)),
-            // The mint answered, and this try is over.
-            Ok(None) if self.operations(look).await?.is_subset(&tries) => Err(error),
-            _ => Err(error.context(CashuPaymentUnsettled)),
         }
     }
     pub(super) async fn has_unsettled_requests(&self, wallet: &cdk::Wallet) -> Result<bool> {

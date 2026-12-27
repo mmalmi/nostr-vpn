@@ -296,8 +296,8 @@ impl CashuWalletService {
                             .context("Saved payment needs a fee review")?,
                     )
                     .await?;
-                    wallet
-                        .confirm_send(
+                    let confirm = || {
+                        wallet.confirm_send(
                             plan.operation_id,
                             amount.into(),
                             SendOptions {
@@ -310,9 +310,18 @@ impl CashuWalletService {
                             plan.send_fee,
                             None,
                         )
-                        .await
-                        .inspect_err(|_| self.details.forget(&wallet))?
-                        .to_string()
+                    };
+                    match confirm().await {
+                        Err(error) if super::counting::signed_before(&error) => {
+                            let look = super::settling::Look::Due;
+                            self.settle_requests(&wallet, look).await?;
+                            self.count_on(&wallet, super::counting::From::Start).await?;
+                            confirm().await
+                        }
+                        token => token,
+                    }
+                    .inspect_err(|_| self.details.forget(&wallet))?
+                    .to_string()
                 }
                 WalletSagaState::Send(SendSagaState::TokenCreated) => match saga.data {
                     OperationData::Send(data) => data
@@ -598,6 +607,7 @@ impl CashuWalletService {
                 });
             }
         }
+        self.free_stuck_invoices(wallet).await?;
         super::open_sends::tie_to_their_tokens(wallet).await?;
         let recovery = wallet.recover_incomplete_sagas().await?;
         Ok(cdk::wallet::RecoveryReport {
