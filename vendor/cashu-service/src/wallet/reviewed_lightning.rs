@@ -184,7 +184,7 @@ impl CashuWalletService {
                 record.review.expiry_unix > wallet_activity_now_unix(),
                 "This Lightning quote expired; review the invoice again"
             );
-            super::send::refresh_active_keyset_id(&wallet).await?;
+            self.details.load(&wallet).await?;
             let prepared = wallet.prepare_melt(quote_id, HashMap::new()).await?;
             let fee = prepared
                 .quote()
@@ -260,6 +260,7 @@ impl CashuWalletService {
                 let mut proofs = intent.proofs.clone();
                 proofs.extend(intent.proofs_to_swap.clone());
                 super::reviewed::validate_fee_schedule(
+                    self,
                     &wallet,
                     &proofs,
                     intent
@@ -301,7 +302,8 @@ impl CashuWalletService {
             };
             let finalized = tokio::time::timeout(std::time::Duration::from_secs(30), future)
                 .await
-                .context("Lightning payment is pending; refresh before retrying")??;
+                .context("Lightning payment is pending; refresh before retrying")?
+                .inspect_err(|_| self.details.forget(&wallet))?;
             (
                 finalized.state() == MeltQuoteState::Paid,
                 Some(

@@ -31,6 +31,8 @@ pub(super) enum Fault {
     Silent,
     /// The mint has no such path.
     Unknown,
+    /// The mint looks at it and says no.
+    Refused,
     /// The connection stays open for so many milliseconds, then the mint works as usual.
     Slow(u64),
 }
@@ -90,7 +92,9 @@ async fn answer(faults: Arc<Mutex<Faults>>, request: Request, next: Next) -> Res
         }
         let reaches = !matches!(
             fault,
-            Some(Fault::Unreachable | Fault::Held | Fault::Silent | Fault::Unknown)
+            Some(
+                Fault::Unreachable | Fault::Held | Fault::Silent | Fault::Unknown | Fault::Refused
+            )
         );
         let repeated = path == "/v1/swap" && reaches && !faults.swaps.insert(body.clone());
         (fault, repeated && faults.forgets)
@@ -104,6 +108,7 @@ async fn answer(faults: Arc<Mutex<Faults>>, request: Request, next: Next) -> Res
         None => next.run(request).await,
         Some(Fault::Unreachable | Fault::Held) => gone(),
         Some(Fault::Unknown) => StatusCode::NOT_FOUND.into_response(),
+        Some(Fault::Refused) => mint_error(11002, "Transaction unbalanced"),
         Some(Fault::Silent) => std::future::pending().await,
         Some(Fault::Slow(millis)) => {
             tokio::time::sleep(std::time::Duration::from_millis(millis)).await;

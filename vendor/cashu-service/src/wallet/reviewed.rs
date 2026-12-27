@@ -94,11 +94,12 @@ pub(super) async fn fee_schedule(wallet: &cdk::Wallet, proofs: &[Proof]) -> Resu
     Ok(FeeSchedule { active, fees })
 }
 pub(super) async fn validate_fee_schedule(
+    service: &CashuWalletService,
     wallet: &cdk::Wallet,
     proofs: &[Proof],
     approved: &FeeSchedule,
 ) -> Result<()> {
-    super::send::refresh_active_keyset_id(wallet).await?;
+    service.details.load(wallet).await?;
     check_fee_schedule(approved, &fee_schedule(wallet, proofs).await?)
 }
 fn check_fee_schedule(approved: &FeeSchedule, current: &FeeSchedule) -> Result<()> {
@@ -167,7 +168,7 @@ impl CashuWalletService {
         }
         anyhow::ensure!(journal.len() < MAX_REQUESTS, "Payment history is full");
         let wallet = ensure_sat_wallet(self.repository(), &MintUrl::from_str(&mint)?).await?;
-        super::send::refresh_active_keyset_id(&wallet).await?;
+        self.details.load(&wallet).await?;
         let prepared = wallet
             .prepare_send(
                 amount.into(),
@@ -207,7 +208,7 @@ impl CashuWalletService {
             plan.matches(&mint, amount)?;
         } else {
             anyhow::ensure!(journal.len() < MAX_REQUESTS, "Payment history is full");
-            super::send::refresh_active_keyset_id(&wallet).await?;
+            self.details.load(&wallet).await?;
             let prepared = wallet
                 .prepare_send(
                     amount.into(),
@@ -287,6 +288,7 @@ impl CashuWalletService {
                     let mut proofs = plan.proofs_to_swap.clone();
                     proofs.extend(plan.proofs_to_send.clone());
                     validate_fee_schedule(
+                        self,
                         &wallet,
                         &proofs,
                         plan.fee_schedule
@@ -308,7 +310,8 @@ impl CashuWalletService {
                             plan.send_fee,
                             None,
                         )
-                        .await?
+                        .await
+                        .inspect_err(|_| self.details.forget(&wallet))?
                         .to_string()
                 }
                 WalletSagaState::Send(SendSagaState::TokenCreated) => match saga.data {

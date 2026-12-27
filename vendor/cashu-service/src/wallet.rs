@@ -40,6 +40,7 @@ pub use reviewed_lightning::{CashuLightningResult, CashuLightningReview};
 mod reviewed;
 pub use reviewed::CashuSendReview;
 
+mod mint_details;
 mod open_sends;
 mod seed_coins;
 mod settling;

@@ -29,6 +29,7 @@ pub struct CashuWalletService {
     operation_lock: Mutex<()>,
     /// Held for as long as one saved note is read and written back.
     pub(super) notes: Mutex<()>,
+    pub(super) details: super::mint_details::MintDetails,
     pub(super) poll_interval_secs: AtomicU64,
     _writer_lock: File,
 }
@@ -145,6 +146,7 @@ impl CashuWalletService {
             localstore,
             operation_lock: Mutex::new(()),
             notes: Mutex::new(()),
+            details: Default::default(),
             poll_interval_secs: AtomicU64::new(super::polling::POLL_INTERVAL_SECS),
             _writer_lock: writer_lock,
         })

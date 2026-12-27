@@ -2,10 +2,10 @@
 
 use std::sync::{Arc, Mutex};
 
+use cashu_service::sqlite::WalletSqliteDatabase;
 use cashu_service::CashuWalletService;
 use cdk::cdk_database::WalletDatabase;
 use cdk::nuts::{CurrencyUnit, PaymentMethod};
-use cashu_service::sqlite::WalletSqliteDatabase;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 struct Mint {
@@ -40,7 +40,11 @@ impl Mint {
                 }
                 let headers = String::from_utf8(request).unwrap();
                 let path = headers.split_whitespace().nth(1).unwrap().to_owned();
-                seen.lock().unwrap().push(path.clone());
+                let number = {
+                    let mut seen = seen.lock().unwrap();
+                    seen.push(path.clone());
+                    seen.len()
+                };
                 let length = headers
                     .lines()
                     .find_map(|line| {
@@ -93,7 +97,11 @@ impl Mint {
                         .collect();
                     serde_json::json!({"signatures": signatures}).to_string()
                 } else {
-                    serde_json::json!({"quote": path.rsplit('/').next().unwrap(), "request": "lnbc-test", "state": if paid { "PAID" } else { "UNPAID" }, "expiry": if path.ends_with("/live") { 4_000_000_000_u64 } else { 1 }}).to_string()
+                    let quote = match path.rsplit('/').next().unwrap() {
+                        "bolt11" => format!("new-{number}"),
+                        asked => asked.to_owned(),
+                    };
+                    serde_json::json!({"quote": quote, "request": "lnbc-test", "state": if paid { "PAID" } else { "UNPAID" }, "expiry": if path.ends_with("/live") { 4_000_000_000_u64 } else { 1 }}).to_string()
                 };
                 socket.write_all(format!("HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             }
@@ -110,11 +118,7 @@ impl Mint {
         self.seed_quotes(directory, quotes).await;
     }
 
-    async fn seed_quotes(
-        &self,
-        directory: &std::path::Path,
-        quotes: impl Iterator<Item = String>,
-    ) {
+    async fn seed_quotes(&self, directory: &std::path::Path, quotes: impl Iterator<Item = String>) {
         // Open once to create the seed and database, then seed only local state.
         drop(
             CashuWalletService::open_file_backed(directory)
@@ -184,9 +188,9 @@ async fn a_larger_budget_lets_a_payment_go_on_without_waiting() {
     service.set_request_budget(20.try_into().unwrap(), 15.try_into().unwrap());
     let started = std::time::Instant::now();
     service.load_wallet_overview(true).await.unwrap();
-    for request in ["one", "two", "three", "four"] {
+    for amount in 1..=8 {
         service
-            .preview_payment_token_reviewed(&mint.url.to_string(), 2, request)
+            .create_topup_quote(&mint.url.to_string(), amount)
             .await
             .unwrap();
     }
