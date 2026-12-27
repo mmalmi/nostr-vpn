@@ -47,6 +47,7 @@ function Stop-IsolatedProcesses {
 function Find-Control {
   param([string]$AutomationId)
   $Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $LastDiag = "no-window"
   while ((Get-Date) -lt $Deadline) {
     $script:Process.Refresh()
     if ($script:Process.HasExited) {
@@ -64,9 +65,20 @@ function Find-Control {
         [System.Windows.Automation.TreeScope]::Descendants,
         $Condition
       )
+      $DiagParts = @("matches=$($Matches.Count)")
       foreach ($Element in $Matches) {
         if (!$Element.Current.IsOffscreen) {
           return $Element
+        }
+        $DiagParts += ("off=$($Element.Current.IsOffscreen),en=$($Element.Current.IsEnabled),rect=$($Element.Current.BoundingRectangle)")
+        try {
+          $Element.SetFocus()
+          Start-Sleep -Milliseconds 150
+          if (!$Element.Current.IsOffscreen) {
+            return $Element
+          }
+        }
+        catch {
         }
         try {
           $ScrollItem = $Element.GetCurrentPattern(
@@ -93,12 +105,14 @@ function Find-Control {
             $ScrollPat = $Scroller.GetCurrentPattern(
               [System.Windows.Automation.ScrollPattern]::Pattern
             )
+            $DiagParts += ("vscroll=$($ScrollPat.Current.VerticallyScrollable),vpct=$($ScrollPat.Current.VerticalScrollPercent)")
             if ($ScrollPat.Current.VerticallyScrollable) {
-              $TargetPercent = if ($Element.Current.BoundingRectangle.Top -lt $Scroller.Current.BoundingRectangle.Top) { 0.0 } else { 100.0 }
-              $ScrollPat.SetScrollPercent(
-                [System.Windows.Automation.ScrollPattern]::NoScroll,
-                $TargetPercent
-              )
+              $Dir = if ($Element.Current.BoundingRectangle.Top -lt $Scroller.Current.BoundingRectangle.Top) {
+                [System.Windows.Automation.ScrollAmount]::LargeDecrement
+              } else {
+                [System.Windows.Automation.ScrollAmount]::LargeIncrement
+              }
+              $ScrollPat.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount, $Dir)
               Start-Sleep -Milliseconds 150
               if (!$Element.Current.IsOffscreen) {
                 return $Element
@@ -107,13 +121,15 @@ function Find-Control {
           }
         }
         catch {
+          $DiagParts += ("scrollErr=$($_.Exception.Message)")
           continue
         }
       }
+      $LastDiag = $DiagParts -join "; "
     }
     Start-Sleep -Milliseconds 100
   }
-  throw "visible Windows UI Automation control did not appear: $AutomationId"
+  throw "visible Windows UI Automation control did not appear: $AutomationId ($LastDiag)"
 }
 
 function Invoke-Control {
