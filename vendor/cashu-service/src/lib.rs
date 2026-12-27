@@ -29,7 +29,7 @@ pub mod spilman;
 #[cfg(feature = "spilman")]
 pub use spilman::*;
 
-#[cfg(feature = "spilman")]
+#[cfg(any(feature = "spilman", feature = "wallet"))]
 mod private_file;
 
 #[cfg(feature = "spilman")]

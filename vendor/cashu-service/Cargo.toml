@@ -84,7 +84,8 @@ spilman-wallet-http = [
 ]
 wallet = [
     "dep:rusqlite",
-    "dep:sha2",    "dep:cdk",
+    "dep:sha2",
+    "dep:cdk",
     "cdk-sql-common/wallet",
     "cdk-common/wallet",
     "dep:tracing",
@@ -92,6 +93,8 @@ wallet = [
     "dep:rand",
     "dep:url",
     "dep:hex",
+    "dep:libc",
+    "dep:tempfile",
     "dep:uuid",
 ]
 wallet-proxy = ["wallet", "dep:cdk-http-client"]

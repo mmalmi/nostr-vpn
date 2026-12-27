@@ -55,6 +55,7 @@ impl CashuWalletService {
             .await
     }
 
+    #[cfg(feature = "spilman-wallet-http")]
     pub(crate) async fn send_payment_token_for_keyset(
         &self,
         mint_url: &str,

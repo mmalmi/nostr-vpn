@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Write},
     path::Path,
 };
 
@@ -68,7 +68,10 @@ pub(crate) fn tighten_private_sqlite_sidecars(path: &Path) {
     let _ = path;
 }
 
+#[cfg(any(feature = "spilman", test))]
 pub(crate) fn read_private_regular_to_string(path: &Path) -> io::Result<String> {
+    use std::io::Read as _;
+
     let mut file = open_regular_nofollow(path)?;
     #[cfg(unix)]
     {
@@ -175,7 +178,7 @@ fn preferred_open_file_owner(
     Ok((parent_metadata.uid() != 0).then_some((parent_metadata.uid(), parent_metadata.gid())))
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, any(feature = "spilman", test)))]
 fn preferred_file_or_parent_owner(file: &File, parent: &Path) -> io::Result<Option<(u32, u32)>> {
     use std::os::unix::fs::MetadataExt as _;
 

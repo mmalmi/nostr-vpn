@@ -113,6 +113,8 @@ jobs:
           node scripts/sync-versions.mjs --check
           cargo fmt --check -p nvpn -p nostr-vpn-app-core -p nostr-vpn-core -p nostr-vpn-sim -p nostr-vpn-web -p nostr-vpn-wintun -p nostr-vpn-uniffi-bindgen
           cargo clippy --locked --workspace --exclude nvpn-cashu-service --exclude nvpn-cdk-spilman --all-targets --no-deps -- -D warnings
+          # Workspace builds always add the channel features; other apps use the wallet alone.
+          cargo check --locked -p nvpn-cashu-service --features wallet
 
       - name: Run workspace tests once
         run: |
