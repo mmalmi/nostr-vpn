@@ -68,6 +68,19 @@ function Find-Control {
         if (!$Element.Current.IsOffscreen) {
           return $Element
         }
+        try {
+          $ScrollItem = $Element.GetCurrentPattern(
+            [System.Windows.Automation.ScrollItemPattern]::Pattern
+          )
+          $ScrollItem.ScrollIntoView()
+          Start-Sleep -Milliseconds 150
+          if (!$Element.Current.IsOffscreen) {
+            return $Element
+          }
+        }
+        catch {
+          continue
+        }
       }
     }
     Start-Sleep -Milliseconds 100
