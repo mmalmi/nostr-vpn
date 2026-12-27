@@ -948,6 +948,8 @@ pub(crate) struct FipsPrivateTunnelRuntime {
     #[cfg(target_os = "macos")]
     endpoint_bypass_underlay: Option<crate::MacosRouteSpec>,
     #[cfg(target_os = "macos")]
+    interface_route_targets: Vec<String>,
+    #[cfg(target_os = "macos")]
     macos_underlay_refresh_pending: bool,
     #[cfg(target_os = "macos")]
     macos_endpoint_bypass_verified_at: Option<Instant>,

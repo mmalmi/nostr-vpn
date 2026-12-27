@@ -211,17 +211,23 @@ impl FipsPrivateTunnelRuntime {
             }));
         }
         // The runtime may have installed these routes before a later config
-        // step failed and before self.config was committed. Recording both
-        // exact routes on this owned utun is safe even when they are absent.
-        managed_routes.extend(
-            crate::macos_network::macos_tunnel_default_route_targets()
+        // step failed and before self.config was committed. Recording the
+        // tracked interface routes and legacy split defaults on this owned
+        // utun is safe even when they are absent.
+        let interface_targets = crate::macos_interface_route_ownership_targets(
+            &self.interface_route_targets,
+            &crate::macos_network::macos_tunnel_default_route_targets()
                 .iter()
-                .map(|target| crate::MacosManagedRoute {
-                    target: (*target).to_string(),
-                    gateway: None,
-                    interface: Some(self.iface.clone()),
-                }),
+                .map(|target| (*target).to_string())
+                .collect::<Vec<_>>(),
         );
+        managed_routes.extend(interface_targets.into_iter().map(|target| {
+            crate::MacosManagedRoute {
+                target,
+                gateway: None,
+                interface: Some(self.iface.clone()),
+            }
+        }));
         if let Some(wg_upstream) = self.wg_upstream.as_ref() {
             managed_routes.extend(wg_upstream.macos_managed_routes());
         }
