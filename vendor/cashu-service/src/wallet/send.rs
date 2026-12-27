@@ -77,15 +77,20 @@ impl CashuWalletService {
         }
 
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
         let normalized_mint = normalize_mint_url(mint_url)?;
+        self.require_restored_review(&normalized_mint)?;
         let mint_url =
             MintUrl::from_str(&normalized_mint).context("Failed to parse normalized mint URL")?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
 
-        let send = || self.make_payment_token(&wallet, &normalized_mint, amount_sat, required_keyset_id);
+        let send =
+            || self.make_payment_token(&wallet, &normalized_mint, amount_sat, required_keyset_id);
         match Box::pin(send()).await {
-            Err(error) if error.downcast_ref().is_some_and(super::counting::signed_before) => {
+            Err(error)
+                if error
+                    .downcast_ref()
+                    .is_some_and(super::counting::signed_before) =>
+            {
                 self.count_on(&wallet, super::counting::From::Start).await?;
                 Box::pin(send()).await
             }
@@ -100,6 +105,58 @@ impl CashuWalletService {
         amount_sat: u64,
         required_keyset_id: Option<Id>,
     ) -> Result<CashuSentPayment> {
+        let prepare = self.prepare_token(wallet, amount_sat, required_keyset_id);
+        let (prepared, send_fee_sat) = self.in_time(wallet, prepare).await?;
+        let operation = prepared.operation_id();
+        let operation_id = operation.to_string();
+        let token = match self.in_time(wallet, prepared.confirm(None)).await {
+            // It can be ready all the same, and then it is in the saved operation.
+            Err(cdk::Error::Timeout) => made_token(wallet, operation).await?,
+            token => token
+                .context("Failed to create Cashu payment token")?
+                .to_string(),
+        };
+
+        let payment = CashuSentPayment {
+            mint_url: mint_url.to_owned(),
+            unit: CurrencyUnit::Sat.to_string(),
+            amount_sat,
+            send_fee_sat,
+            operation_id,
+            token,
+        };
+
+        append_wallet_activity_entry(
+            self.localstore().as_ref(),
+            CashuWalletActivityEntry {
+                id: wallet_activity_id(),
+                kind: CashuWalletActivityKind::TokenSend,
+                status: CashuWalletActivityStatus::Pending,
+                mint_url: payment.mint_url.clone(),
+                unit: payment.unit.clone(),
+                amount_sat: payment.amount_sat,
+                fee_sat: Some(payment.send_fee_sat),
+                created_at_unix: wallet_activity_now_unix(),
+                expires_at_unix: None,
+                quote_id: None,
+                operation_id: Some(payment.operation_id.clone()),
+                payment_request: None,
+                token: Some(payment.token.clone()),
+            },
+        )
+        .await
+        .context("Failed to record Cashu token activity")?;
+
+        Ok(payment)
+    }
+
+    /// Sets the coins for a payment aside.
+    async fn prepare_token<'a>(
+        &self,
+        wallet: &'a cdk::Wallet,
+        amount_sat: u64,
+        required_keyset_id: Option<Id>,
+    ) -> Result<(cdk::wallet::PreparedSend<'a>, u64)> {
         self.recover_wallet_sagas(wallet)
             .await
             .context("Failed to recover Cashu wallet state before sending payment")?;
@@ -159,44 +216,19 @@ impl CashuWalletService {
                 bail!("Cashu payment proofs are not all from keyset {required_keyset_id}");
             }
         }
-        let operation_id = prepared.operation_id().to_string();
-        let token = prepared
-            .confirm(None)
-            .await
-            .context("Failed to create Cashu payment token")?;
-
-        let payment = CashuSentPayment {
-            mint_url: mint_url.to_owned(),
-            unit: CurrencyUnit::Sat.to_string(),
-            amount_sat,
-            send_fee_sat,
-            operation_id,
-            token: token.to_string(),
-        };
-
-        append_wallet_activity_entry(
-            self.localstore().as_ref(),
-            CashuWalletActivityEntry {
-                id: wallet_activity_id(),
-                kind: CashuWalletActivityKind::TokenSend,
-                status: CashuWalletActivityStatus::Pending,
-                mint_url: payment.mint_url.clone(),
-                unit: payment.unit.clone(),
-                amount_sat: payment.amount_sat,
-                fee_sat: Some(payment.send_fee_sat),
-                created_at_unix: wallet_activity_now_unix(),
-                expires_at_unix: None,
-                quote_id: None,
-                operation_id: Some(payment.operation_id.clone()),
-                payment_request: None,
-                token: Some(payment.token.clone()),
-            },
-        )
-        .await
-        .context("Failed to record Cashu token activity")?;
-
-        Ok(payment)
+        Ok((prepared, send_fee_sat))
     }
+}
+
+async fn made_token(wallet: &cdk::Wallet, operation: uuid::Uuid) -> Result<String> {
+    use cdk::wallet::types::OperationData;
+    let saga = wallet.localstore.get_saga(&operation).await?;
+    match saga.map(|saga| saga.data) {
+        Some(OperationData::Send(send)) => send.token,
+        _ => None,
+    }
+    .ok_or(cdk::Error::Timeout)
+    .context("Failed to create Cashu payment token")
 }
 
 pub(super) async fn refresh_active_keyset_id(wallet: &cdk::Wallet) -> Result<Id> {

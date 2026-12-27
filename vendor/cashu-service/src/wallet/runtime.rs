@@ -29,7 +29,10 @@ pub struct CashuWalletService {
     operation_lock: Mutex<()>,
     /// Held for as long as one saved note is read and written back.
     pub(super) notes: Mutex<()>,
+    /// The same for the history and the results of payments.
+    pub(super) history: Mutex<()>,
     pub(super) details: super::mint_details::MintDetails,
+    pub(super) patience: super::patience::Patience,
     pub(super) poll_interval_secs: AtomicU64,
     _writer_lock: File,
 }
@@ -146,7 +149,9 @@ impl CashuWalletService {
             localstore,
             operation_lock: Mutex::new(()),
             notes: Mutex::new(()),
+            history: Mutex::new(()),
             details: Default::default(),
+            patience: Default::default(),
             poll_interval_secs: AtomicU64::new(super::polling::POLL_INTERVAL_SECS),
             _writer_lock: writer_lock,
         })
@@ -162,8 +167,8 @@ impl CashuWalletService {
             ..CashuWalletStartupRecoveryReport::default()
         };
 
-        for wallet in wallets {
-            match self.refresh_pending_wallet(&wallet).await {
+        for recovery in self.refresh_all(&wallets).await {
+            match recovery {
                 Ok(recovery) => {
                     report.finalized_melts += recovery.finalized_melts;
                     report.recovered_sagas += recovery.recovered_sagas;

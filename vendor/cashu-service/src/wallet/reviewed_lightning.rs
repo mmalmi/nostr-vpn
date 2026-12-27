@@ -93,8 +93,8 @@ impl CashuWalletService {
             "Enter a mainnet Lightning invoice"
         );
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
         let mint = normalize_mint_url(mint)?;
+        self.require_restored_review(&mint)?;
         let wallet = ensure_sat_wallet(self.repository(), &MintUrl::from_str(&mint)?).await?;
         let mut journal = load(self).await?;
         if let Some(saved) = journal.values().find(|entry| {
@@ -111,9 +111,8 @@ impl CashuWalletService {
             return Ok(review);
         }
         anyhow::ensure!(journal.len() < LIMIT, "Lightning history is full");
-        let quote = wallet
-            .melt_quote(PaymentMethod::BOLT11, invoice, None, None)
-            .await?;
+        let quote = wallet.melt_quote(PaymentMethod::BOLT11, invoice, None, None);
+        let quote = self.in_time(&wallet, quote).await?;
         anyhow::ensure!(
             quote.unit == CurrencyUnit::Sat
                 && quote.request.eq_ignore_ascii_case(invoice)
@@ -162,8 +161,8 @@ impl CashuWalletService {
         max_fee: u64,
     ) -> Result<CashuLightningResult> {
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
         let mint = normalize_mint_url(mint)?;
+        self.require_restored_review(&mint)?;
         let wallet = ensure_sat_wallet(self.repository(), &MintUrl::from_str(&mint)?).await?;
         let mut journal = load(self).await?;
         let mut record = journal
@@ -184,7 +183,7 @@ impl CashuWalletService {
                 record.review.expiry_unix > wallet_activity_now_unix(),
                 "This Lightning quote expired; review the invoice again"
             );
-            self.details.load(&wallet).await?;
+            self.mint_details(&wallet).await?;
             let prepared = wallet.prepare_melt(quote_id, HashMap::new()).await?;
             let fee = prepared
                 .quote()
@@ -300,9 +299,11 @@ impl CashuWalletService {
                     )),
                 }
             };
-            let finalized = tokio::time::timeout(std::time::Duration::from_secs(30), future)
-                .await
-                .context("Lightning payment is pending; refresh before retrying")?;
+            let limit = std::time::Duration::from_secs(30);
+            let Ok(finalized) = tokio::time::timeout(limit, future).await else {
+                self.connect_again(&wallet).await;
+                anyhow::bail!("Lightning payment is pending; refresh before retrying");
+            };
             let finalized = match finalized {
                 Ok(finalized) => finalized,
                 Err(error) => {
@@ -465,6 +466,7 @@ pub(super) async fn finish_paid(
     wallet: &cdk::Wallet,
     ended: &[cdk_common::common::FinalizedMelt],
 ) -> Result<()> {
+    let _history = service.history.lock().await;
     let (mint, mut journal) = (wallet.mint_url.to_string(), load(service).await?);
     let mut results = Vec::new();
     for (quote_id, record) in &mut journal {

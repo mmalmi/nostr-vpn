@@ -35,7 +35,10 @@ impl CashuWalletService {
         self.count_on(&wallet, From::Start).await
     }
     pub(super) async fn count_on(&self, wallet: &cdk::Wallet, from: From) -> Result<u64> {
-        self.details.load(wallet).await?;
+        Box::pin(self.in_time(wallet, self.look_for_coins(wallet, from))).await
+    }
+    async fn look_for_coins(&self, wallet: &cdk::Wallet, from: From) -> Result<u64> {
+        self.mint_details(wallet).await?;
         let mut found = 0;
         for keyset in wallet.keysets(KeysetLoadPolicy::CacheOnly).await? {
             let count = |more| wallet.localstore.increment_keyset_counter(&keyset.id, more);
@@ -51,6 +54,7 @@ impl CashuWalletService {
                     .context("Invalid wallet counter")?;
                 let made = made_from_seed(self, keyset.id, next..end)?;
                 let answer = signatures(wallet, made.blinded_messages()).await?;
+                self.patience.heard(wallet);
                 let signed = coins(wallet, &made, answer).await?;
                 next = end;
                 match signed.iter().filter_map(|coin| coin.derivation_index).max() {

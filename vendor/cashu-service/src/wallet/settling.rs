@@ -302,7 +302,9 @@ impl CashuWalletService {
     async fn outcome(&self, wallet: &cdk::Wallet, request: &Request) -> Result<Outcome> {
         let keyset = request.outputs[0].keyset_id;
         let mut can_tell = true;
-        let answer = match signatures(wallet, request.outputs.clone()).await {
+        let answer = signatures(wallet, request.outputs.clone()).await;
+        self.patience.heard(wallet);
+        let answer = match answer {
             // This mint cannot be asked. Some give the same answer to the same request again.
             Err(cdk::Error::HttpError(Some(404 | 405 | 501), _)) => {
                 can_tell = false;
@@ -375,6 +377,7 @@ impl CashuWalletService {
     /// The coins are here. Doing this twice changes nothing.
     async fn write_down(&self, request: &Request, came: u64) -> Result<()> {
         let store = self.localstore().as_ref();
+        let _history = self.history.lock().await;
         match request.purpose {
             Purpose::TakeBack(send) => {
                 mark_wallet_activity_reclaimed(store, &send.to_string()).await?;
@@ -426,22 +429,23 @@ impl CashuWalletService {
         look: Look<'_>,
         work: impl AsyncFn() -> Result<u64>,
     ) -> Result<Settled> {
-        let earlier = self.came(wallet, look).await;
+        let earlier = self.in_time(wallet, self.came(wallet, look)).await;
         if let Some(amount) = earlier.context(CashuPaymentUnsettled)? {
             return Ok(Settled::Earlier(amount));
         }
         let tries = self.operations(look).await?;
         let mut again = true;
         loop {
-            let error = match work().await {
+            let error = match self.in_time(wallet, work()).await {
                 Ok(amount) => {
                     self.forget_requests(look).await?;
                     return Ok(Settled::Now(amount));
                 }
                 Err(error) => error,
             };
+            let wallet = &self.connected(wallet).await;
             self.note_requests(wallet, look).await?;
-            match self.came(wallet, look).await {
+            match self.in_time(wallet, self.came(wallet, look)).await {
                 Ok(Some(amount)) => return Ok(Settled::Earlier(amount)),
                 Ok(None) if self.operations(look).await?.is_subset(&tries) => {
                     let reason = error.downcast_ref::<cdk::Error>();

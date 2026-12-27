@@ -130,72 +130,146 @@ pub(super) fn restore_pending(data_dir: &Path) -> bool {
 }
 
 const REVIEW_REQUIRED: &str = "restored-review-required";
+const REVIEW_FIRST: &str = "refresh-before-spending";
 fn require_review_flag(data_dir: &Path) -> Result<()> {
     let path = cashu_wallet_dir(data_dir).join(REVIEW_REQUIRED);
     if !path.exists() {
         let mut file = private_file(&path)?;
-        file.write_all(b"refresh-before-spending")?;
+        file.write_all(REVIEW_FIRST.as_bytes())?;
         file.sync_all()?;
     }
     Ok(())
 }
+
+/// One mint of a restored wallet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CashuRestoredMint {
+    pub mint_url: String,
+    pub unit: String,
+    /// What the backup held here, and what is here now.
+    pub backup_balance: u64,
+    pub balance: u64,
+    /// Why this mint could not be checked. Its money can't be spent until another review succeeds.
+    pub problem: Option<String>,
+}
+/// Some mints of a restored wallet could not be checked. The others can be used.
+#[derive(Debug)]
+pub struct CashuRestoreUnfinished {
+    pub mints: Vec<CashuRestoredMint>,
+}
+impl std::fmt::Display for CashuRestoreUnfinished {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "The restored wallet is not checked everywhere yet")?;
+        for mint in &self.mints {
+            if let Some(problem) = &mint.problem {
+                write!(f, "; {}: {problem}", mint.mint_url)?;
+            }
+        }
+        Ok(())
+    }
+}
+impl std::error::Error for CashuRestoreUnfinished {}
+
 impl CashuWalletService {
-    pub(super) fn require_restored_review(&self) -> Result<()> {
+    fn review_flag(&self) -> PathBuf {
+        cashu_wallet_dir(self.data_dir()).join(REVIEW_REQUIRED)
+    }
+    /// The mints that are done, a line for each. `None` when no review is needed.
+    fn reviewed_mints(&self) -> Result<Option<Vec<String>>> {
+        match fs::read_to_string(self.review_flag()) {
+            Ok(text) => Ok(Some(text.lines().skip(1).map(str::to_owned).collect())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error).context("Could not read the state of the restored wallet"),
+        }
+    }
+    pub(super) fn require_restored_review(&self, mint_url: &str) -> Result<()> {
+        let sat = format!("{mint_url} {}", CurrencyUnit::Sat);
         anyhow::ensure!(
-            !cashu_wallet_dir(self.data_dir())
-                .join(REVIEW_REQUIRED)
-                .exists(),
+            (self.reviewed_mints()?).is_none_or(|mints| mints.contains(&sat)),
             "Refresh the restored wallet before spending; stop using the original copy"
         );
         Ok(())
     }
+    /// True until every mint of a restored wallet has been checked.
     pub fn restored_review_required(&self) -> bool {
-        cashu_wallet_dir(self.data_dir())
-            .join(REVIEW_REQUIRED)
-            .exists()
+        self.review_flag().exists()
     }
-    pub async fn review_restored_wallet(&self) -> Result<()> {
-        use cdk::nuts::ProofsMethods;
+    /// Checks each mint of a restored wallet, all at the same time, and returns the ones this call checked. A mint
+    /// that was checked can be used at once. When some could not be, the error is [`CashuRestoreUnfinished`], and
+    /// calling this again tries only those.
+    pub async fn review_restored_wallet(&self) -> Result<Vec<CashuRestoredMint>> {
         let _guard = self.lock_operation().await;
-        if !self.restored_review_required() {
-            return Ok(());
+        let Some(mut done) = self.reviewed_mints()? else {
+            return Ok(Vec::new());
+        };
+        let name = |wallet: &cdk::Wallet| format!("{} {}", wallet.mint_url, wallet.unit);
+        let mut wallets = self.repository().get_wallets().await;
+        wallets.retain(|wallet| !done.contains(&name(wallet)));
+        let review = |wallet| Box::pin(self.review_mint(wallet));
+        let mints = futures::future::join_all(wallets.iter().map(review)).await;
+        let mints = mints.into_iter().collect::<Result<Vec<_>>>()?;
+        if mints.iter().all(|mint| mint.problem.is_none()) {
+            fs::remove_file(self.review_flag())?;
+            return Ok(mints);
         }
-        for wallet in self.repository().get_wallets().await {
-            self.count_on(&wallet, super::counting::From::Here).await?;
-            self.end_sends_made_since(&wallet).await?;
-            // Whatever was open in the backup, also when the original had to wait before it asked again.
-            let (mut report, mut checks) = Default::default();
-            let now = wallet_activity_now_unix();
-            if let Err(error) =
-                Box::pin(self.finish_open_work(&wallet, &mut report, &mut checks, now)).await
-            {
-                // It stays open, and the next refresh reports it. The coins are checked all the same.
-                tracing::warn!("A restored wallet has open payments: {error:#}");
-            }
-            let proofs = wallet
-                .get_proofs_with(Some(vec![State::Unspent]), None)
+        let checked = wallets.iter().zip(&mints);
+        done.extend(
+            checked
+                .filter(|(_, mint)| mint.problem.is_none())
+                .map(|(wallet, _)| name(wallet)),
+        );
+        let text = format!("{REVIEW_FIRST}\n{}\n", done.join("\n"));
+        crate::private_file::write_atomic_private(&self.review_flag(), text.as_bytes())?;
+        Err(CashuRestoreUnfinished { mints }.into())
+    }
+    async fn review_mint(&self, wallet: &cdk::Wallet) -> Result<CashuRestoredMint> {
+        let backup_balance = wallet.total_balance().await?.to_u64();
+        let problem = Box::pin(self.check_restored_coins(wallet)).await.err();
+        Ok(CashuRestoredMint {
+            mint_url: wallet.mint_url.to_string(),
+            unit: wallet.unit.to_string(),
+            backup_balance,
+            balance: wallet.total_balance().await?.to_u64(),
+            problem: problem.map(|error| format!("{error:#}")),
+        })
+    }
+    async fn check_restored_coins(&self, wallet: &cdk::Wallet) -> Result<()> {
+        use cdk::nuts::ProofsMethods;
+        self.count_on(wallet, super::counting::From::Here).await?;
+        self.in_time(wallet, self.end_sends_made_since(wallet))
+            .await?;
+        // Whatever was open in the backup, also when the original had to wait before it asked again.
+        let (mut report, mut checks) = Default::default();
+        let now = wallet_activity_now_unix();
+        let open = self.finish_open_work(wallet, &mut report, &mut checks, now);
+        if let Err(error) = Box::pin(self.in_time(wallet, open)).await {
+            // It stays open, and the next refresh reports it. The coins are checked all the same.
+            tracing::warn!("A restored wallet has open payments: {error:#}");
+        }
+        let wallet = &self.connected(wallet).await;
+        let proofs = wallet
+            .get_proofs_with(Some(vec![State::Unspent]), None)
+            .await?;
+        anyhow::ensure!(
+            proofs.len() <= 8192,
+            "Restored wallet has too many proofs for one review"
+        );
+        for chunk in proofs.chunks(256) {
+            let requested = chunk.to_vec();
+            let expected: std::collections::HashSet<_> = requested.ys()?.into_iter().collect();
+            let states = self
+                .in_time(wallet, wallet.check_proofs_spent(requested))
                 .await?;
+            let actual: std::collections::HashSet<_> = states.iter().map(|state| state.y).collect();
             anyhow::ensure!(
-                proofs.len() <= 8192,
-                "Restored wallet has too many proofs for one review"
+                states.len() == chunk.len()
+                    && expected == actual
+                    && states
+                        .iter()
+                        .all(|state| matches!(state.state, State::Unspent | State::Spent)),
+                "The mint did not return a complete restored-proof review"
             );
-            for chunk in proofs.chunks(256) {
-                let requested = chunk.to_vec();
-                let expected: std::collections::HashSet<_> = requested.ys()?.into_iter().collect();
-                let states = wallet.check_proofs_spent(requested).await?;
-                let actual: std::collections::HashSet<_> =
-                    states.iter().map(|state| state.y).collect();
-                anyhow::ensure!(
-                    states.len() == chunk.len()
-                        && expected == actual
-                        && states
-                            .iter()
-                            .all(|state| matches!(state.state, State::Unspent | State::Spent)),
-                    "The mint did not return a complete restored-proof review"
-                );
-            }
         }
-        fs::remove_file(cashu_wallet_dir(self.data_dir()).join(REVIEW_REQUIRED))?;
         Ok(())
     }
 }
@@ -230,7 +304,8 @@ mod tests {
             .await
             .unwrap();
         assert!(restored.restored_review_required());
-        assert!(restored.require_restored_review().is_err());
+        let mint = "https://mint.example";
+        assert!(restored.require_restored_review(mint).is_err());
         assert_eq!(
             restored
                 .localstore()
@@ -242,6 +317,7 @@ mod tests {
         );
         restored.review_restored_wallet().await.unwrap();
         assert!(!restored.restored_review_required());
+        assert!(restored.require_restored_review(mint).is_ok());
         assert!(restore_wallet_database(source.path(), &snapshot).is_err());
     }
     #[test]

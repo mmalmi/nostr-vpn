@@ -119,8 +119,9 @@ impl CashuWalletService {
         allow_new: bool,
     ) -> Result<CashuCrossMintTransfer> {
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
         let request = normalize_cross_mint_transfer_request(request)?;
+        self.require_restored_review(&request.source_mint_url)?;
+        self.require_restored_review(&request.destination_mint_url)?;
         let source_mint = MintUrl::from_str(&request.source_mint_url)
             .context("Failed to parse normalized source mint URL")?;
         let destination_mint = MintUrl::from_str(&request.destination_mint_url)

@@ -1,10 +1,10 @@
+use crate::sqlite::WalletSqliteDatabase;
 use anyhow::{bail, Context, Result};
 use cdk::cdk_database::WalletDatabase;
 use cdk::mint_url::MintUrl;
 use cdk::nuts::{CurrencyUnit, MeltQuoteState, MintQuoteState, PaymentMethod, Proof, State, Token};
 use cdk::wallet::{types::ProofInfo, ReceiveOptions, WalletRepository};
 use cdk::Amount;
-use crate::sqlite::WalletSqliteDatabase;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -32,7 +32,7 @@ mod runtime;
 pub use runtime::*;
 
 mod database_backup;
-pub use database_backup::restore_wallet_database;
+pub use database_backup::{restore_wallet_database, CashuRestoreUnfinished, CashuRestoredMint};
 
 mod reviewed_lightning;
 pub use reviewed_lightning::{CashuLightningResult, CashuLightningReview};
@@ -43,6 +43,7 @@ pub use reviewed::CashuSendReview;
 mod counting;
 mod mint_details;
 mod open_sends;
+mod patience;
 mod seed_coins;
 mod settling;
 pub use settling::CashuPaymentUnsettled;
@@ -412,15 +413,18 @@ impl CashuWalletService {
         let repository = self.repository();
         let mut warnings = Vec::new();
 
-        for wallet in repository.get_wallets().await {
-            if refresh_quotes {
-                match self.refresh_pending_wallet(&wallet).await {
+        let wallets = repository.get_wallets().await;
+        if refresh_quotes {
+            for report in self.refresh_all(&wallets).await {
+                match report {
                     Ok(report) => warnings.extend(report.warnings),
                     Err(error) => {
                         warnings.push(format!("Failed to refresh Cashu wallet: {error:#}"))
                     }
                 }
             }
+        }
+        for wallet in wallets {
             let held = hold_legacy_refunds(&wallet).await?;
             if held > 0 {
                 warnings.push(format!(
@@ -491,13 +495,10 @@ impl CashuWalletService {
             MintUrl::from_str(&normalized_mint).context("Failed to parse normalized mint URL")?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
 
-        let quote = wallet
-            .mint_quote(
-                PaymentMethod::BOLT11,
-                Some(Amount::from(amount_sat)),
-                None,
-                None,
-            )
+        let amount = Some(Amount::from(amount_sat));
+        let quote = wallet.mint_quote(PaymentMethod::BOLT11, amount, None, None);
+        let quote = self
+            .in_time(&wallet, quote)
             .await
             .context("Failed to create Cashu mint quote")?;
 
@@ -592,7 +593,7 @@ impl CashuWalletService {
         let mint_url =
             MintUrl::from_str(&normalized_mint).context("Failed to parse normalized mint URL")?;
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
+        self.require_restored_review(&normalized_mint)?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
 
         anyhow::ensure!(
@@ -864,7 +865,7 @@ impl CashuWalletService {
         let mint_url =
             MintUrl::from_str(&normalized_mint).context("Failed to parse normalized mint URL")?;
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
+        self.require_restored_review(&normalized_mint)?;
         reviewed::begin_reclaim(self, &normalized_mint, operation_id).await?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
         let normalized_operation_id = operation_id.to_string();

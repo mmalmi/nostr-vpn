@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 pub(super) const POLL_INTERVAL_SECS: u64 = 15;
 const EXPIRED_QUOTE_INTERVAL_SECS: u64 = 24 * 3600;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct MintPoll {
     next_poll_unix: u64,
     failures: u32,
@@ -19,38 +19,30 @@ impl CashuWalletService {
         &self,
         wallet: &Wallet,
     ) -> Result<CashuWalletStartupRecoveryReport> {
-        let mut polls: HashMap<String, MintPoll> = self
-            .localstore()
-            .kv_read("nvpn_wallet", "", "mint_polls")
-            .await?
-            .map(|bytes| serde_json::from_slice(&bytes))
-            .transpose()?
-            .unwrap_or_default();
         let key = format!("{} {}", wallet.mint_url, wallet.unit);
-        let poll = polls.entry(key.clone()).or_default();
         let now = wallet_activity_now_unix();
         let mut report = CashuWalletStartupRecoveryReport::default();
         // Saved times keep the default interval, so every client can read them.
         let sooner = POLL_INTERVAL_SECS - self.poll_interval_secs.load(Ordering::Relaxed);
-        let due = now.saturating_add(if poll.failures == 0 { sooner } else { 0 });
-        if due < poll.next_poll_unix {
+        let (mut poll, mut due) = (MintPoll::default(), now);
+        let mut admitted = false;
+        self.change_polls(|polls| {
+            let saved = polls.entry(key.clone()).or_default();
+            due = now.saturating_add(if saved.failures == 0 { sooner } else { 0 });
+            admitted = due >= saved.next_poll_unix;
+            if admitted {
+                saved.next_poll_unix = now.saturating_add(POLL_INTERVAL_SECS + 1);
+            }
+            poll = saved.clone();
+        })
+        .await?;
+        if !admitted {
             return Ok(report);
         }
-        poll.next_poll_unix = now.saturating_add(POLL_INTERVAL_SECS + 1);
-        self.localstore()
-            .kv_write(
-                "nvpn_wallet",
-                "",
-                "mint_polls",
-                &serde_json::to_vec(&polls)?,
-            )
-            .await?;
 
-        let poll = polls.get_mut(&key).expect("poll was inserted");
         let checks = &mut poll.quote_checks;
-        let result = self
-            .finish_open_work(wallet, &mut report, checks, due)
-            .await;
+        let work = self.finish_open_work(wallet, &mut report, checks, due);
+        let result = Box::pin(self.in_time(wallet, work)).await;
 
         let completed = wallet_activity_now_unix();
         if let Err(error) = result {
@@ -71,15 +63,37 @@ impl CashuWalletService {
             poll.failures = 0;
             poll.next_poll_unix = completed.saturating_add(POLL_INTERVAL_SECS + 1);
         }
-        self.localstore()
-            .kv_write(
-                "nvpn_wallet",
-                "",
-                "mint_polls",
-                &serde_json::to_vec(&polls)?,
-            )
-            .await?;
+        self.change_polls(|polls| {
+            polls.insert(key, poll);
+        })
+        .await?;
         Ok(report)
+    }
+
+    /// All mints at the same time: one that does not answer keeps nobody waiting but itself.
+    pub(super) async fn refresh_all(
+        &self,
+        wallets: &[Wallet],
+    ) -> Vec<Result<CashuWalletStartupRecoveryReport>> {
+        let refresh = |wallet| Box::pin(self.refresh_pending_wallet(wallet));
+        futures::future::join_all(wallets.iter().map(refresh)).await
+    }
+
+    async fn change_polls(
+        &self,
+        change: impl FnOnce(&mut HashMap<String, MintPoll>),
+    ) -> Result<()> {
+        let _notes = self.notes.lock().await;
+        let (primary, secondary, key) = ("nvpn_wallet", "", "mint_polls");
+        let store = self.localstore();
+        let polls = store.kv_read(primary, secondary, key).await?;
+        let polls = polls
+            .map(|bytes| serde_json::from_slice(&bytes))
+            .transpose();
+        let mut polls = polls?.unwrap_or_default();
+        change(&mut polls);
+        let bytes = serde_json::to_vec(&polls)?;
+        Ok(store.kv_write(primary, secondary, key, &bytes).await?)
     }
 
     /// Finishes what is still open at this mint, and collects one paid invoice.

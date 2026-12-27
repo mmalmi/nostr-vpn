@@ -103,10 +103,17 @@ owner-bound, authenticated password-hardened format and never log them.
 `restore_wallet_database` only installs into an absent wallet with its matching
 seed already secured by the application. Existing funds are never overwritten.
 A restored wallet requires an explicit successful `review_restored_wallet` before
-spending or reclaiming. It goes on after the last coin the mint has signed, so new
-coins never repeat an old one. Stop using the original device copy before restoring.
-A wallet made from its seed alone knows no mints: `recover_from_mint` finds its
-money at one mint, and the application names the mints.
+spending or reclaiming. Mints are checked separately: one that was checked can be
+used at once, and `CashuRestoreUnfinished` names the others with the reason.
+Calling it again tries only those. The wallet goes on after the last coin the mint
+has signed, so new coins never repeat an old one. Stop using the original device
+copy before restoring. A wallet made from its seed alone knows no mints:
+`recover_from_mint` finds its money at one mint, and the application names the mints.
+
+When the answer to a receive or a take-back got lost, the error contains
+`CashuPaymentUnsettled`: the money may have come. The next refresh or the next try
+asks the mint what happened and finishes it. A mint that stays silent for 30
+seconds is given up for that try and never keeps the other mints waiting.
 
 The ignored `reviewed_wallet_local` acceptance test requires an explicitly started,
 owned loopback CDK FakeWallet mint via `CASHU_OWNED_TEST_MINT`. It rejects public

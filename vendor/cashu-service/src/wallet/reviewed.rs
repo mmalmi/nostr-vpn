@@ -99,7 +99,7 @@ pub(super) async fn validate_fee_schedule(
     proofs: &[Proof],
     approved: &FeeSchedule,
 ) -> Result<()> {
-    service.details.load(wallet).await?;
+    service.mint_details(wallet).await?;
     check_fee_schedule(approved, &fee_schedule(wallet, proofs).await?)
 }
 fn check_fee_schedule(approved: &FeeSchedule, current: &FeeSchedule) -> Result<()> {
@@ -155,8 +155,8 @@ impl CashuWalletService {
     ) -> Result<CashuSendReview> {
         validate_request(request_id, amount)?;
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
         let mint = normalize_mint_url(mint)?;
+        self.require_restored_review(&mint)?;
         let journal = load(self).await?;
         if let Some(plan) = journal.get(request_id) {
             plan.matches(&mint, amount)?;
@@ -168,7 +168,7 @@ impl CashuWalletService {
         }
         anyhow::ensure!(journal.len() < MAX_REQUESTS, "Payment history is full");
         let wallet = ensure_sat_wallet(self.repository(), &MintUrl::from_str(&mint)?).await?;
-        self.details.load(&wallet).await?;
+        self.mint_details(&wallet).await?;
         let prepared = wallet
             .prepare_send(
                 amount.into(),
@@ -200,15 +200,15 @@ impl CashuWalletService {
     ) -> Result<crate::helper::CashuSentPayment> {
         validate_request(request_id, amount)?;
         let _guard = self.lock_operation().await;
-        self.require_restored_review()?;
         let mint = normalize_mint_url(mint)?;
+        self.require_restored_review(&mint)?;
         let wallet = ensure_sat_wallet(self.repository(), &MintUrl::from_str(&mint)?).await?;
         let mut journal = load(self).await?;
         if let Some(plan) = journal.get(request_id) {
             plan.matches(&mint, amount)?;
         } else {
             anyhow::ensure!(journal.len() < MAX_REQUESTS, "Payment history is full");
-            self.details.load(&wallet).await?;
+            self.mint_details(&wallet).await?;
             let prepared = wallet
                 .prepare_send(
                     amount.into(),
@@ -311,12 +311,13 @@ impl CashuWalletService {
                             None,
                         )
                     };
-                    match confirm().await {
+                    match self.in_time(&wallet, confirm()).await {
                         Err(error) if super::counting::signed_before(&error) => {
                             let look = super::settling::Look::Due;
-                            self.settle_requests(&wallet, look).await?;
+                            let settling = self.settle_requests(&wallet, look);
+                            self.in_time(&wallet, settling).await?;
                             self.count_on(&wallet, super::counting::From::Start).await?;
-                            confirm().await
+                            self.in_time(&wallet, confirm()).await
                         }
                         token => token,
                     }

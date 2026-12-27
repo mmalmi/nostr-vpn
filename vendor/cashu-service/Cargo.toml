@@ -92,6 +92,7 @@ wallet = [
     "dep:fs2",
     "dep:rand",
     "dep:url",
+    "dep:futures",
     "dep:hex",
     "dep:libc",
     "dep:tempfile",
