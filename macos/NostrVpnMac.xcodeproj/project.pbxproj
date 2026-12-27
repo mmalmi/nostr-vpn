@@ -27,8 +27,8 @@
 		6ADAF17D2A1AFFF173D92686 /* RootViewWalletFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 410B4EED6AFCA5FF64CF152C /* RootViewWalletFlow.swift */; };
 		703B3FB6AD815B06CB5F6804 /* RootViewPaidMarket.swift in Sources */ = {isa = PBXBuildFile; fileRef = AABBE014E9003A7A9F1F86AF /* RootViewPaidMarket.swift */; };
 		7069DCC8153F231D6CCEA556 /* RootViewSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6130D91DC91E5C3A2E4CB1D /* RootViewSettings.swift */; };
-		71A2B3C4D5E6F708192A3B4C /* RootViewNetworkControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B2C3D4E5F60718293A4B5C /* RootViewNetworkControls.swift */; };
 		781779343E101727212353FD /* AppLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1501E9AC6FA4FD40D3382268 /* AppLifecycle.swift */; };
+		7BE1ADC9267A29E6E018A65D /* RootViewNetworkControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A890ED63205464E6D0B4BE0 /* RootViewNetworkControls.swift */; };
 		7FCA3C62DAB322C0AFFB369E /* AppManagerUpdateSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9F13C4142EE24AF3AC701CD /* AppManagerUpdateSupport.swift */; };
 		8B424DEC54A877B52D2B1254 /* FileTransferPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F3448D1FC20971F58E2B70 /* FileTransferPresentation.swift */; };
 		95AC73501B257AACDA9571B6 /* FileTransferPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8F3448D1FC20971F58E2B70 /* FileTransferPresentation.swift */; };
@@ -37,6 +37,7 @@
 		ABBB67CEF67E3EE03399366F /* MacShareStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E30559BC947B43034A6216A /* MacShareStorage.swift */; };
 		B2EA038ED3CB498EF6955692 /* RootViewWalletHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B4124DA5CF471A61E7A6EAF /* RootViewWalletHistory.swift */; };
 		B31E54968F3ED879B3B0C18C /* FileShareSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = A352F0CFCABC9CCA4F514343 /* FileShareSuggestions.swift */; };
+		B38E814AD929D2F36F027727 /* nvpn in Resources */ = {isa = PBXBuildFile; fileRef = A17940199A911308E9E99BAB /* nvpn */; };
 		B46600DB430834AD076C6530 /* SharedFileRequests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8DB8D1B04DE6E0EDEEF05F54 /* SharedFileRequests.swift */; };
 		BB8824C1B11E41396D5245D7 /* NostrVpnMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D52F97412C0CE07E04C2D8E1 /* NostrVpnMacApp.swift */; };
 		BFB6F13D5CD6038E015EE882 /* PrivilegedCommandRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B65CF013122BCA745902824 /* PrivilegedCommandRunner.swift */; };
@@ -99,11 +100,12 @@
 		623962F3C7284CF3BFE3DF43 /* InternetExitIndicator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InternetExitIndicator.swift; sourceTree = "<group>"; };
 		70F9EAC8173DD49E1B488249 /* QRCodeScannerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRCodeScannerView.swift; sourceTree = "<group>"; };
 		84816A1BA75599C5E1AC796B /* RootViewPaidSeller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewPaidSeller.swift; sourceTree = "<group>"; };
-		81B2C3D4E5F60718293A4B5C /* RootViewNetworkControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewNetworkControls.swift; sourceTree = "<group>"; };
 		8DB8D1B04DE6E0EDEEF05F54 /* SharedFileRequests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedFileRequests.swift; sourceTree = "<group>"; };
 		8E30559BC947B43034A6216A /* MacShareStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacShareStorage.swift; sourceTree = "<group>"; };
 		93B8ACCA4B0D1E131227B6DB /* AppManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppManager.swift; sourceTree = "<group>"; };
 		94F946C44A8C6F0605A6CED0 /* ShareFiles.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = ShareFiles.entitlements; sourceTree = "<group>"; };
+		9A890ED63205464E6D0B4BE0 /* RootViewNetworkControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewNetworkControls.swift; sourceTree = "<group>"; };
+		A17940199A911308E9E99BAB /* nvpn */ = {isa = PBXFileReference; path = nvpn; sourceTree = "<group>"; };
 		A352F0CFCABC9CCA4F514343 /* FileShareSuggestions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileShareSuggestions.swift; sourceTree = "<group>"; };
 		A4DF3348C5364BEE0DB53D00 /* NostrVpnMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NostrVpnMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AABBE014E9003A7A9F1F86AF /* RootViewPaidMarket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootViewPaidMarket.swift; sourceTree = "<group>"; };
@@ -155,6 +157,7 @@
 			children = (
 				3F1160699FA7E0B240102124 /* .gitkeep */,
 				BA47FE871505F802D17559E0 /* Assets.xcassets */,
+				7146197DC6C512E001F65D5C /* binaries */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -189,7 +192,7 @@
 				CB5956B2DC39CF6AF9008CA2 /* RootView.swift */,
 				491D74DB56359B486F076A4E /* RootViewDevices.swift */,
 				D7B7F3AA932CCD30A5382B64 /* RootViewInternet.swift */,
-				81B2C3D4E5F60718293A4B5C /* RootViewNetworkControls.swift */,
+				9A890ED63205464E6D0B4BE0 /* RootViewNetworkControls.swift */,
 				AABBE014E9003A7A9F1F86AF /* RootViewPaidMarket.swift */,
 				84816A1BA75599C5E1AC796B /* RootViewPaidSeller.swift */,
 				F2424A65BBB219CB4A0CC31A /* RootViewPaidUsage.swift */,
@@ -211,6 +214,14 @@
 			);
 			name = "nostr-vpn";
 			path = ..;
+			sourceTree = "<group>";
+		};
+		7146197DC6C512E001F65D5C /* binaries */ = {
+			isa = PBXGroup;
+			children = (
+				A17940199A911308E9E99BAB /* nvpn */,
+			);
+			path = binaries;
 			sourceTree = "<group>";
 		};
 		78838DE0AFD686052B53E6E8 /* Bindings */ = {
@@ -319,7 +330,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 1430;
+				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					62AB5E75B91A74DC059CABC2 = {
 						ProvisioningStyle = Automatic;
@@ -356,6 +367,7 @@
 			files = (
 				D8298A41C095805F2410F1E2 /* .gitkeep in Resources */,
 				624F086A52A779B1A0A0FEC0 /* Assets.xcassets in Resources */,
+				B38E814AD929D2F36F027727 /* nvpn in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -389,7 +401,7 @@
 				A6FE74EA26F6B11DB0807665 /* RootView.swift in Sources */,
 				E4C95A432A0BA971C1DEE23B /* RootViewDevices.swift in Sources */,
 				1980FDDACB1543C7FE5629A9 /* RootViewInternet.swift in Sources */,
-				71A2B3C4D5E6F708192A3B4C /* RootViewNetworkControls.swift in Sources */,
+				7BE1ADC9267A29E6E018A65D /* RootViewNetworkControls.swift in Sources */,
 				703B3FB6AD815B06CB5F6804 /* RootViewPaidMarket.swift in Sources */,
 				2B872AF5953978062DBB9BCF /* RootViewPaidSeller.swift in Sources */,
 				E8BD91360A4C272C64FDB91B /* RootViewPaidUsage.swift in Sources */,
