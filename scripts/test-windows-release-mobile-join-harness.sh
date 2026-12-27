@@ -95,7 +95,7 @@ def method_body(name: str, next_name: str) -> str:
     )[0]
 
 for body in (
-    method_body("AddParticipantAsync()", "AddNetworkAsync()"),
+    method_body("AddParticipantAsync()", "ManualAddNetworkAsync()"),
     method_body("ManualAddNetworkAsync()", "CreateNetworkAsync()"),
 ):
     if body.count("BeginJoinCoordinationRefresh();") != 1:

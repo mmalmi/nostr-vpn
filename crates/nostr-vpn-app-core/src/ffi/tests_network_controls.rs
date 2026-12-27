@@ -241,6 +241,6 @@ services = ["tcp:443", "udp:53"]
     assert_eq!(policy.groups["admins"], vec![own_pubkey]);
     assert_eq!(policy.grants.len(), 1);
     assert_eq!(policy.grants[0].dst, "*");
-    assert!(runtime.state().networks[0].policy_example_toml.is_empty());
+    assert_eq!(runtime.state().networks[0].policy_example_toml, "");
     let _ = fs::remove_dir_all(&dir);
 }
