@@ -92,6 +92,12 @@ nvpn join-requests approve --config "$NVPN_CONFIG" \
   --request-file "$REQUEST_FILE" --json
 ```
 
+Pass `--request-file -` to read a link from stdin, and pass repeatable
+`--group <name>` flags when the active network already has a default-deny access
+policy (`nvpn policy set`) to place the device into policy groups in the same
+signed roster update. `--group` fails safely if no policy is configured so it
+does not enable default-deny unexpectedly.
+
 Approval requires the local identity to be an administrator. It signs the updated
 roster and queues it for the existing daemon's FIPS delivery path. A running,
 paused admin daemon resumes to deliver it. `"delivery": "queued"` means the
@@ -128,8 +134,34 @@ On the admin host, verify the ID and the active network before adding it.
 nvpn add-device --config "$NVPN_CONFIG" --device "$JOINING_DEVICE_ID" --json
 ```
 
+`add-device` also accepts repeatable `--group <name>` flags when an access
+policy is already configured on the active network.
+
 Keep both daemons connected. The admin's roster change alone does not confirm
 that the joining device received it.
+
+## Manage DNS, routes, policies, and SSH fleet migrations
+
+Admins can configure v2 roster features directly from the CLI (`--json` is
+supported on each command):
+
+```sh
+nvpn alias --config "$NVPN_CONFIG" "$DEVICE_ID" web-1 --json
+nvpn set --config "$NVPN_CONFIG" --member-ip "$DEVICE_ID=10.44.10.1" --json
+nvpn dns set --config "$NVPN_CONFIG" --node "$DNS_DEVICE_ID" --override true --json
+nvpn dns split-add --config "$NVPN_CONFIG" internal.example "$DNS_DEVICE_ID" --json
+nvpn route approve --config "$NVPN_CONFIG" "$ROUTER_DEVICE_ID" 192.168.10.0/24 --json
+nvpn policy check --config "$NVPN_CONFIG" policy.toml
+nvpn policy set --config "$NVPN_CONFIG" policy.toml --json
+nvpn policy explain --config "$NVPN_CONFIG" --src self --dst web-1 --service tcp:22 --json
+```
+
+For an agent migrating servers from Tailscale over SSH from an admin host, keep
+Tailscale running as fallback while onboarding each host, pipe each host's
+`nvpn join-request --json` link directly into `nvpn join-requests approve --request-file -`
+(with `--group` if using a policy), apply aliases/DNS/routes/policies, and
+verify `nvpn status --json`, `nvpn ping`, and live services before turning
+Tailscale off.
 
 ## Verify a useful connection
 

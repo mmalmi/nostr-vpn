@@ -731,16 +731,17 @@ async fn run_command(command: Command) -> Result<()> {
             }
         }
         Command::AddDevice(args) => {
-            update_active_network_roster(args, RosterEditAction::AddDevice).await?;
+            update_active_network_roster(args.roster, RosterEditAction::AddDevice, args.groups)
+                .await?;
         }
         Command::RemoveDevice(args) => {
-            update_active_network_roster(args, RosterEditAction::RemoveDevice).await?;
+            update_active_network_roster(args, RosterEditAction::RemoveDevice, Vec::new()).await?;
         }
         Command::AddAdmin(args) => {
-            update_active_network_roster(args, RosterEditAction::AddAdmin).await?;
+            update_active_network_roster(args, RosterEditAction::AddAdmin, Vec::new()).await?;
         }
         Command::RemoveAdmin(args) => {
-            update_active_network_roster(args, RosterEditAction::RemoveAdmin).await?;
+            update_active_network_roster(args, RosterEditAction::RemoveAdmin, Vec::new()).await?;
         }
         Command::Alias(args) => run_alias_command(args)?,
         Command::Dns(args) => run_dns_command(args)?,

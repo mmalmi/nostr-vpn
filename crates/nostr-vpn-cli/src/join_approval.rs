@@ -8,7 +8,9 @@ use nostr_vpn_core::identity_bridge::{
     NostrIdentityDeviceApprovalBootstrap, parse_nostr_identity_device_approval_bootstrap,
 };
 use nostr_vpn_core::join_delivery::queue_join_roster;
-use nostr_vpn_core::join_requests::{prepare_join_approval, prepare_manual_join_delivery};
+use nostr_vpn_core::join_requests::{
+    prepare_join_approval_with_groups, prepare_manual_join_delivery,
+};
 use serde_json::{Value, json};
 
 use crate::network_signaling::{reload_running_daemon_after_save, resume_running_daemon_for_join};
@@ -43,6 +45,9 @@ enum JoinRequestsCommand {
         /// Device ID of a pending request shown by list (npub or hex).
         #[arg(long, required_unless_present = "request_file")]
         device: Option<String>,
+        /// Add the approved device to one or more access-policy groups (requires an active policy). Repeatable.
+        #[arg(long = "group")]
+        groups: Vec<String>,
     },
 }
 
@@ -73,22 +78,31 @@ pub(crate) fn run(args: JoinRequestsArgs) -> Result<()> {
                 JoinRequestsCommand::Approve {
                     request_file,
                     device,
+                    groups,
                 } => {
                     let network_entry_id = network.id.clone();
                     let signer = app.own_nostr_pubkey_hex()?;
                     if !network.admins.contains(&signer) {
                         return Err(anyhow!("active network is not administered by this device"));
                     }
-                    let (updated, recipient, roster) = if let Some(path) = request_file {
+                    let (updated, recipient, roster, assigned_groups) = if let Some(path) =
+                        request_file
+                    {
                         let request = read_request(&path)?;
                         let recipient = normalize_nostr_pubkey(&request.device_app_key_npub)?;
-                        let prepared = prepare_join_approval(
+                        let prepared = prepare_join_approval_with_groups(
                             &app,
                             &network_entry_id,
                             &request,
                             crate::unix_timestamp(),
+                            &groups,
                         )?;
-                        (prepared.updated_config, recipient, prepared.join_roster)
+                        (
+                            prepared.updated_config,
+                            recipient,
+                            prepared.join_roster,
+                            prepared.assigned_groups,
+                        )
                     } else {
                         let recipient = normalize_nostr_pubkey(
                             device
@@ -102,6 +116,11 @@ pub(crate) fn run(args: JoinRequestsArgs) -> Result<()> {
                             .ok_or_else(|| anyhow!("no pending join request from this device"))?;
                         let mut updated = app.clone();
                         updated.add_participant_to_network(&network_entry_id, &recipient)?;
+                        let assigned_groups = updated.add_member_to_network_policy_groups(
+                            &network_entry_id,
+                            &recipient,
+                            &groups,
+                        )?;
                         if !pending.requester_node_name.trim().is_empty() {
                             let _ =
                                 updated.set_peer_alias(&recipient, &pending.requester_node_name);
@@ -113,7 +132,7 @@ pub(crate) fn run(args: JoinRequestsArgs) -> Result<()> {
                             .retain(|request| request.requester != recipient);
                         let roster =
                             prepare_manual_join_delivery(&updated, &network_entry_id, &recipient)?;
-                        (updated, recipient, roster)
+                        (updated, recipient, roster, assigned_groups)
                     };
                     // Match native approval: the durable outbox must exist before
                     // reloading the daemon with the newly authorized roster.
@@ -127,6 +146,7 @@ pub(crate) fn run(args: JoinRequestsArgs) -> Result<()> {
                         "approved": true,
                         "delivery": "queued",
                         "roster_event_id": roster.signed_roster.event.id.to_hex(),
+                        "groups": assigned_groups,
                     })
                 }
                 JoinRequestsCommand::Inspect { .. } => unreachable!(),
@@ -186,6 +206,17 @@ fn print_result(value: &Value, json_output: bool) -> Result<()> {
             println!(
                 "Approved; delivery queued. Keep both daemons connected until the joining device confirms approval."
             );
+            if let Some(groups) = value["groups"]
+                .as_array()
+                .filter(|groups| !groups.is_empty())
+            {
+                let names = groups
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                println!("Groups: {names}");
+            }
         } else {
             println!("Name: {}", value["name"].as_str().unwrap_or_default());
             println!("Not approved. Verify the device ID with the person or agent joining.");

@@ -101,6 +101,7 @@ pub(crate) enum RosterEditAction {
 pub(crate) async fn update_active_network_roster(
     args: UpdateRosterArgs,
     action: RosterEditAction,
+    groups: Vec<String>,
 ) -> Result<()> {
     let config_path = args.config.unwrap_or_else(default_config_path);
     let mut app = load_or_default_config(&config_path)?;
@@ -132,6 +133,14 @@ pub(crate) async fn update_active_network_roster(
         changed.push(normalized);
     }
 
+    let mut assigned_groups = Vec::new();
+    if matches!(action, RosterEditAction::AddDevice) && !groups.is_empty() {
+        for device in &changed {
+            assigned_groups =
+                app.add_member_to_network_policy_groups(&active_network_id, device, &groups)?;
+        }
+    }
+
     app.ensure_defaults();
     maybe_autoconfigure_node(&mut app);
     if matches!(action, RosterEditAction::AddDevice) {
@@ -152,22 +161,26 @@ pub(crate) async fn update_active_network_roster(
         let active_network = app
             .active_network_opt()
             .ok_or_else(|| anyhow!("create or join a network first"))?;
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({
-                        "network_id": app.effective_network_id(),
-                        "devices": active_network.devices,
-                        "participants": active_network.devices,
-                        "admins": active_network.admins,
-                "changed": changed,
-                "published_recipients": published,
-                "published": args.publish,
-            }))?
-        );
+        let mut output = json!({
+            "network_id": app.effective_network_id(),
+            "devices": active_network.devices,
+            "participants": active_network.devices,
+            "admins": active_network.admins,
+            "changed": changed,
+            "published_recipients": published,
+            "published": args.publish,
+        });
+        if matches!(action, RosterEditAction::AddDevice) {
+            output["groups"] = json!(assigned_groups);
+        }
+        println!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         println!("saved {}", config_path.display());
         println!("network_id={}", app.effective_network_id());
         println!("changed={}", changed.join(","));
+        if !assigned_groups.is_empty() {
+            println!("groups={}", assigned_groups.join(","));
+        }
         if args.publish {
             println!("published_recipients={published}");
         }
@@ -280,6 +293,7 @@ mod tests {
                 json: true,
             },
             RosterEditAction::AddDevice,
+            Vec::new(),
         )
         .await
         .expect("add manual joiner");

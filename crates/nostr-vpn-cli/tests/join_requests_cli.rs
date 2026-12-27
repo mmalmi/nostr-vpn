@@ -3,7 +3,7 @@ use std::process::{Command, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use nostr_sdk::Keys;
-use nostr_vpn_core::config::{AppConfig, PendingInboundJoinRequest};
+use nostr_vpn_core::config::{AppConfig, NetworkPolicy, PendingInboundJoinRequest};
 use nostr_vpn_core::join_delivery::load_join_rosters;
 use serde_json::Value;
 
@@ -57,6 +57,13 @@ impl Fixture {
                 command,
             ])
             .args(options)
+            .output()
+            .unwrap()
+    }
+
+    fn run_cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_nvpn"))
+            .args(args)
             .output()
             .unwrap()
     }
@@ -188,4 +195,192 @@ fn list_and_approve_select_only_an_existing_pending_device() {
     assert!(saved.active_network().inbound_join_requests.is_empty());
     assert!(saved.active_network().devices.contains(&recipient));
     assert_eq!(load_join_rosters(&fixture.config).len(), 1);
+}
+
+#[test]
+fn approve_and_add_device_assign_policy_groups_when_policy_is_active() {
+    let mut fixture = Fixture::new();
+    let policy_set = fixture.run_cli(&[
+        "policy",
+        "set",
+        "--allow-all",
+        "--config",
+        fixture.config.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        policy_set.status.success(),
+        "{}",
+        String::from_utf8_lossy(&policy_set.stderr)
+    );
+
+    let recipient = fixture.joiner.own_nostr_pubkey_hex().unwrap();
+    let request_path = fixture.request.to_str().unwrap();
+    let approved = json(&fixture.run(
+        "approve",
+        &[
+            "--request-file",
+            request_path,
+            "--group",
+            "servers",
+            "--group",
+            "group:prod",
+            "--group",
+            "servers",
+        ],
+    ));
+    assert_eq!(approved["approved"], true);
+    assert_eq!(approved["groups"], serde_json::json!(["prod", "servers"]));
+
+    let saved = AppConfig::load(&fixture.config).unwrap();
+    let saved_policy = saved.active_network_policy().expect("saved policy");
+    assert!(
+        saved_policy
+            .groups
+            .get("servers")
+            .is_some_and(|members| members.contains(&recipient))
+    );
+    assert!(
+        saved_policy
+            .groups
+            .get("prod")
+            .is_some_and(|members| members.contains(&recipient))
+    );
+
+    let queued = load_join_rosters(&fixture.config);
+    assert_eq!(queued.len(), 1);
+    let roster = &queued[0].1.join_roster;
+    assert!(
+        fixture
+            .joiner
+            .apply_nostr_join_roster(roster, now())
+            .unwrap()
+            .is_some()
+    );
+    let joiner_policy = fixture
+        .joiner
+        .active_network_policy()
+        .expect("joiner received policy");
+    assert!(
+        joiner_policy
+            .groups
+            .get("servers")
+            .is_some_and(|members| members.contains(&recipient))
+    );
+    assert!(
+        joiner_policy
+            .groups
+            .get("prod")
+            .is_some_and(|members| members.contains(&recipient))
+    );
+
+    let manual_peer = Keys::generate().public_key().to_hex();
+    let added = json(&fixture.run_cli(&[
+        "add-device",
+        "--config",
+        fixture.config.to_str().unwrap(),
+        "--device",
+        &manual_peer,
+        "--group",
+        "servers",
+        "--group",
+        "group:edge",
+        "--json",
+    ]));
+    assert_eq!(added["groups"], serde_json::json!(["edge", "servers"]));
+
+    let saved = AppConfig::load(&fixture.config).unwrap();
+    let saved_policy = saved.active_network_policy().expect("saved policy");
+    assert!(
+        saved_policy
+            .groups
+            .get("servers")
+            .is_some_and(|members| members.contains(&manual_peer))
+    );
+    assert!(
+        saved_policy
+            .groups
+            .get("edge")
+            .is_some_and(|members| members.contains(&manual_peer))
+    );
+    let manual_queued = load_join_rosters(&fixture.config)
+        .into_iter()
+        .find(|(_, entry)| entry.recipient_npub == manual_peer)
+        .expect("queued manual join roster");
+    let queued_roster = manual_queued.1.join_roster.signed_roster.roster().unwrap();
+    let queued_policy = queued_roster.policy.expect("queued policy");
+    assert!(
+        queued_policy
+            .groups
+            .get("edge")
+            .is_some_and(|members| members.contains(&manual_peer))
+    );
+}
+
+#[test]
+fn group_assignment_fails_safely_without_policy_or_with_invalid_name() {
+    let mut fixture = Fixture::new();
+    let recipient = fixture.joiner.own_nostr_pubkey_hex().unwrap();
+    let before = std::fs::read(&fixture.config).unwrap();
+
+    let no_policy = fixture.run(
+        "approve",
+        &[
+            "--request-file",
+            fixture.request.to_str().unwrap(),
+            "--group",
+            "servers",
+        ],
+    );
+    assert!(!no_policy.status.success());
+    assert!(String::from_utf8_lossy(&no_policy.stderr).contains("nvpn policy set"));
+    assert_eq!(std::fs::read(&fixture.config).unwrap(), before);
+    assert!(load_join_rosters(&fixture.config).is_empty());
+
+    let manual_no_policy = fixture.run_cli(&[
+        "add-device",
+        "--config",
+        fixture.config.to_str().unwrap(),
+        "--device",
+        &recipient,
+        "--group",
+        "servers",
+        "--json",
+    ]);
+    assert!(!manual_no_policy.status.success());
+    assert!(String::from_utf8_lossy(&manual_no_policy.stderr).contains("nvpn policy set"));
+    assert_eq!(std::fs::read(&fixture.config).unwrap(), before);
+    assert!(load_join_rosters(&fixture.config).is_empty());
+
+    fixture.admin = AppConfig::load(&fixture.config).unwrap();
+    let network_id = fixture.admin.active_network().id.clone();
+    fixture
+        .admin
+        .set_network_policy(&network_id, Some(NetworkPolicy::allow_all()))
+        .unwrap();
+    fixture.admin.active_network_mut().inbound_join_requests = vec![PendingInboundJoinRequest {
+        requester: recipient.clone(),
+        requester_node_name: "Joining agent".into(),
+        requested_at: now(),
+    }];
+    fixture.admin.save(&fixture.config).unwrap();
+    let before_invalid = std::fs::read(&fixture.config).unwrap();
+
+    let invalid_group = fixture.run("approve", &["--device", &recipient, "--group", "Bad_Name"]);
+    assert!(!invalid_group.status.success());
+    assert_eq!(std::fs::read(&fixture.config).unwrap(), before_invalid);
+    assert!(load_join_rosters(&fixture.config).is_empty());
+
+    let pending_approved =
+        json(&fixture.run("approve", &["--device", &recipient, "--group", "agents"]));
+    assert_eq!(pending_approved["groups"], serde_json::json!(["agents"]));
+    let saved = AppConfig::load(&fixture.config).unwrap();
+    assert!(
+        saved
+            .active_network_policy()
+            .expect("saved policy")
+            .groups
+            .get("agents")
+            .is_some_and(|members| members.contains(&recipient))
+    );
 }

@@ -429,6 +429,50 @@ impl AppConfig {
         Ok(())
     }
 
+    pub fn add_member_to_network_policy_groups(
+        &mut self,
+        network_entry_id: &str,
+        member: &str,
+        groups: &[String],
+    ) -> Result<Vec<String>> {
+        if groups.is_empty() {
+            return Ok(Vec::new());
+        }
+        let own_pubkey = self.own_nostr_pubkey_hex()?;
+        let member_hex = normalize_nostr_pubkey(member)?;
+        let mut policy = {
+            let network = self
+                .network_by_id(network_entry_id)
+                .ok_or_else(|| anyhow!("network not found"))?;
+            if !network.admins.iter().any(|admin| admin == &own_pubkey) {
+                return Err(anyhow!("only a network admin can edit access policy"));
+            }
+            network.policy.clone().ok_or_else(|| {
+                anyhow!(
+                    "cannot assign policy group because this network has no access policy; configure one first with `nvpn policy set`"
+                )
+            })?
+        };
+        let mut assigned = Vec::with_capacity(groups.len());
+        for raw_group in groups {
+            let trimmed = raw_group.trim();
+            let group_name = crate::network_policy::validate_policy_group_name(
+                trimmed.strip_prefix("group:").unwrap_or(trimmed),
+            )?;
+            let entry = policy.groups.entry(group_name.clone()).or_default();
+            if !entry.iter().any(|existing| {
+                normalize_nostr_pubkey(existing).ok().as_deref() == Some(member_hex.as_str())
+            }) {
+                entry.push(member_hex.clone());
+            }
+            assigned.push(group_name);
+        }
+        assigned.sort();
+        assigned.dedup();
+        self.set_network_policy(network_entry_id, Some(policy))?;
+        Ok(assigned)
+    }
+
     pub fn active_network_policy(&self) -> Option<&NetworkPolicy> {
         if !self.active_network_has_confirmed_local_identity() {
             return None;

@@ -103,7 +103,7 @@ enum Command {
     Set(SetArgs),
     /// Add one or more devices to the active network roster.
     #[command(alias = "add-participant")]
-    AddDevice(UpdateRosterArgs),
+    AddDevice(AddDeviceArgs),
     /// Remove one or more devices from the active network roster.
     #[command(alias = "remove-participant")]
     RemoveDevice(UpdateRosterArgs),
@@ -658,6 +658,15 @@ struct UpdateRosterArgs {
     publish: bool,
     #[arg(long)]
     json: bool,
+}
+
+#[derive(Debug, Args)]
+struct AddDeviceArgs {
+    #[command(flatten)]
+    roster: UpdateRosterArgs,
+    /// Add each device to one or more access-policy groups (requires an active policy). Repeatable.
+    #[arg(long = "group")]
+    groups: Vec<String>,
 }
 
 #[derive(Debug, Args)]
