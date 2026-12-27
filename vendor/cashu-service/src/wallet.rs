@@ -662,7 +662,12 @@ impl CashuWalletService {
             .is_some();
         // Saved before the mint is asked: money that comes after a restart needs its wallet.
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
+        let behind = self.require_restored_review(&normalized_mint).is_err();
         let receive = async || {
+            if behind {
+                // Coins the original got since would be taken for this payment.
+                self.catch_up(&wallet).await?;
+            }
             self.recover_wallet_sagas(&wallet)
                 .await
                 .context("Failed to recover Cashu wallet state before receiving payment")?;

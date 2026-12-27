@@ -1,5 +1,6 @@
 use super::*;
 
+// Coins that were found while another copy of the wallet used them have no owner here either.
 // Run under the service's operation lock after durable saga recovery. Exported
 // tokens use PendingSpent, and active operations retain used_by_operation.
 pub(super) async fn recover_orphaned_reservations(wallet: &cdk::Wallet) -> Result<u64> {
@@ -8,7 +9,7 @@ pub(super) async fn recover_orphaned_reservations(wallet: &cdk::Wallet) -> Resul
         .get_proofs(
             Some(wallet.mint_url.clone()),
             Some(wallet.unit.clone()),
-            Some(vec![State::Reserved]),
+            Some(vec![State::Reserved, State::Pending]),
             None,
         )
         .await?

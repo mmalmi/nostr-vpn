@@ -106,8 +106,9 @@ A restored wallet requires an explicit successful `review_restored_wallet` befor
 spending or reclaiming. Mints are checked separately: one that was checked can be
 used at once, and `CashuRestoreUnfinished` names the others with the reason.
 Calling it again tries only those. The wallet goes on after the last coin the mint
-has signed, so new coins never repeat an old one. Stop using the original device
-copy before restoring. A wallet made from its seed alone knows no mints:
+has signed, so new coins never repeat an old one; a mint that cannot look up coins
+is checked without that. Receiving is possible before the review. Stop using the
+original device copy before restoring. A wallet made from its seed alone knows no mints:
 `recover_from_mint` finds its money at one mint, and the application names the mints.
 
 When the answer to a receive or a take-back got lost, the error contains

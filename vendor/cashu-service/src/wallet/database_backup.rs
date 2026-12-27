@@ -235,7 +235,7 @@ impl CashuWalletService {
     }
     async fn check_restored_coins(&self, wallet: &cdk::Wallet) -> Result<()> {
         use cdk::nuts::ProofsMethods;
-        self.count_on(wallet, super::counting::From::Here).await?;
+        self.catch_up(wallet).await?;
         self.in_time(wallet, self.end_sends_made_since(wallet))
             .await?;
         // Whatever was open in the backup, also when the original had to wait before it asked again.

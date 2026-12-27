@@ -1,5 +1,5 @@
 //! A backup is older than the wallet it was made of, and the recovery words know nothing but the key.
-use super::flaky_mint::{balance, look_again, one_coin, open, Fault, FlakyMint};
+use super::flaky_mint::{at, balance, look_again, one_coin, open, Fault, FlakyMint};
 use super::*;
 use CashuWalletActivityStatus::{Complete, Pending};
 
@@ -247,6 +247,23 @@ async fn an_invoice_that_was_being_paid_is_shown_as_paid() {
     assert_eq!(all.give(&restored, 5).await, 5);
 }
 
+/// Whoever sells something would hand it over for nothing.
+#[tokio::test]
+async fn a_used_token_is_refused_before_a_restored_wallet_was_checked() {
+    let all = wallets().await;
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    // The first payment since the backup got the numbers that the restored wallet uses next.
+    all.give(&all.wallet, 21).await;
+    let used = all.friend.send_payment_token(&all.mint.url, 21).await;
+    let used = used.unwrap().token;
+    all.wallet.receive_payment_token(&used).await.unwrap();
+    let restored = all.restore(Some(&backup)).await;
+    restored.receive_payment_token(&used).await.unwrap_err();
+    assert_eq!(all.give(&restored, 5).await, 5);
+    restored.review_restored_wallet().await.unwrap();
+    assert_eq!(balance(&restored, &all.mint).await, 64 + 21 + 21 + 5);
+}
+
 #[tokio::test]
 async fn coins_that_were_used_since_are_no_answer_to_a_new_payment() {
     let all = wallets().await;
@@ -259,4 +276,47 @@ async fn coins_that_were_used_since_are_no_answer_to_a_new_payment() {
     let restored = all.restore(None).await;
     restored.receive_payment_token(&used).await.unwrap_err();
     assert_eq!(balance(&restored, &all.mint).await, 128);
+}
+
+#[tokio::test]
+async fn a_restored_wallet_can_pay_at_a_mint_that_cannot_look_up_coins() {
+    let all = wallets().await;
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    all.mint.cannot_restore();
+    let restored = all.restore(Some(&backup)).await;
+    restored.review_restored_wallet().await.unwrap();
+    assert_eq!(all.pay(&restored).await.unwrap().amount_sat, 21);
+    assert_eq!(all.give(&restored, 5).await, 5);
+    let error = restored.recover_from_mint(&all.mint.url).await;
+    error.expect_err("nobody looked for the money");
+}
+
+/// Nobody but the other copy of this wallet knows what they were set aside for.
+#[tokio::test]
+async fn coins_that_were_busy_when_they_were_found_come_back() {
+    let all = wallets().await;
+    let wallet = at(&all.wallet, &all.mint).await;
+    let coins = wallet.get_unspent_proofs().await.unwrap();
+    let ys: Vec<_> = coins.iter().map(|coin| coin.y().unwrap()).collect();
+    let store = &wallet.localstore;
+    store.update_proofs_state(ys, State::Pending).await.unwrap();
+    assert_eq!(balance(&all.wallet, &all.mint).await, 0);
+    look_again(&all.wallet).await;
+    all.wallet.recover_startup_state().await;
+    assert_eq!(balance(&all.wallet, &all.mint).await, 64);
+}
+
+#[tokio::test]
+async fn coins_are_found_behind_many_numbers_that_were_never_used() {
+    let all = wallets().await;
+    let wallet = at(&all.wallet, &all.mint).await;
+    let keyset = wallet.active_keyset().await.unwrap().id;
+    let count = wallet.localstore.increment_keyset_counter(&keyset, 1000);
+    count.await.unwrap();
+    all.give(&all.wallet, 21).await;
+    let coins = wallet.get_unspent_proofs().await.unwrap();
+    let ys = coins.iter().map(|coin| coin.y().unwrap()).collect();
+    wallet.localstore.update_proofs(vec![], ys).await.unwrap();
+    let found = all.wallet.recover_from_mint(&all.mint.url).await.unwrap();
+    assert_eq!(found, 64 + 21);
 }

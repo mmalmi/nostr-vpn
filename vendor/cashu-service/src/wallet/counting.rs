@@ -37,7 +37,17 @@ impl CashuWalletService {
         let mint_url = MintUrl::from_str(&normalize_mint_url(mint_url)?)?;
         let _guard = self.lock_operation().await;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
+        // Money that came for a payment is written down as that payment.
+        let settling = self.settle_requests(&wallet, super::settling::Look::Due);
+        self.in_time(&wallet, settling).await?;
         self.count_on(&wallet, From::Start).await
+    }
+    /// For a restored wallet. At a mint that cannot look up coins the count stays as it is.
+    pub(super) async fn catch_up(&self, wallet: &cdk::Wallet) -> Result<()> {
+        match self.count_on(wallet, From::Here).await {
+            Err(error) if error.downcast_ref().is_some_and(cannot_look_up) => Ok(()),
+            done => done.map(|_| ()),
+        }
     }
     pub(super) async fn count_on(&self, wallet: &cdk::Wallet, from: From) -> Result<u64> {
         Box::pin(self.in_time(wallet, self.look_for_coins(wallet, from))).await
@@ -53,7 +63,7 @@ impl CashuWalletService {
                 From::Start => 0,
             };
             let (mut last, mut unknown) = (counted, 0);
-            while unknown < UNKNOWN {
+            while unknown < UNKNOWN || next < counted {
                 let end = next
                     .checked_add(AT_ONCE)
                     .context("Invalid wallet counter")?;
