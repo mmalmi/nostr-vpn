@@ -1,8 +1,8 @@
 //! What became of a request whose answer got lost. The mint may have made the new coins all the same, and what they
 //! were paid with looks used by then. So each request is noted, the mint is asked for the coins it was about, and the
 //! payment is finished and reported, also when that happens after a restart.
-use super::counting::{signed_before, From};
-use super::seed_coins::{coins, keep_unused, made_from_seed, mint_states, signatures};
+use super::counting::{cannot_look_up, signed_before, From};
+use super::seed_coins::{coins, made_from_seed, mint_states, new_here, signatures};
 use super::*;
 use cdk::nuts::{BlindedMessage, PublicKey, RestoreResponse, SwapRequest};
 use cdk::wallet::types::{
@@ -43,6 +43,9 @@ struct Request {
     mint_url: String,
     purpose: Purpose,
     paid_with: Vec<PublicKey>,
+    /// The sends that waited for change, and what each had set aside. One of them asked for this.
+    #[serde(default)]
+    sends: Vec<(Uuid, Vec<PublicKey>)>,
     numbers: std::ops::Range<u32>,
     outputs: Vec<BlindedMessage>,
     noted_at: u64,
@@ -150,6 +153,15 @@ impl CashuWalletService {
                 _ => None,
             })
             .collect();
+        let mut waiting = Vec::new();
+        for saga in &sagas {
+            if saga.state == WalletSagaState::Send(SendSagaState::ProofsReserved) {
+                let aside = store.get_reserved_proofs(&saga.id).await?;
+                let sum: u64 = aside.iter().map(|coin| coin.proof.amount.to_u64()).sum();
+                let ys: Vec<_> = aside.into_iter().map(|coin| coin.y).collect();
+                waiting.push((saga.id, ys, sum));
+            }
+        }
         let (mut new, now) = (Vec::new(), wallet_activity_now_unix());
         for saga in &sagas {
             let (mut purpose, outputs, numbers) = match (&saga.state, &saga.data) {
@@ -183,15 +195,26 @@ impl CashuWalletService {
             if let Look::Receive(coins) = look {
                 paid_with.sort_by_key(|y| coins.iter().position(|coin| coin == y));
             }
+            let mut asking = Vec::new();
             if let (true, OperationData::Swap(swap)) = (paid_with.is_empty(), &saga.data) {
+                let input = swap.input_amount.to_u64();
                 let of = |proofs: &&Vec<Proof>| {
                     let sum: u64 = proofs.iter().map(|proof| proof.amount.to_u64()).sum();
-                    sum == swap.input_amount.to_u64()
+                    sum == input
                 };
                 if let Some((send, proofs)) = sends.iter().find(|(_, proofs)| of(proofs)) {
                     purpose = Purpose::TakeBack(*send);
                     let ys = proofs.iter().map(Proof::y);
                     paid_with = ys.collect::<Result<_, _>>()?;
+                } else {
+                    let able = waiting.iter().filter(|(_, _, sum)| *sum >= input);
+                    let able: Vec<_> = able.collect();
+                    match able[..] {
+                        [(_, ys, sum)] if *sum == input => paid_with = ys.clone(),
+                        // CDK doesn't say which of them it uses for this.
+                        _ => {}
+                    }
+                    asking.extend(able.into_iter().map(|(send, ys, _)| (*send, ys.clone())));
                 }
             }
             new.push(Request {
@@ -199,6 +222,7 @@ impl CashuWalletService {
                 mint_url: wallet.mint_url.to_string(),
                 purpose,
                 paid_with,
+                sends: asking,
                 numbers: start..end,
                 outputs: outputs.clone(),
                 noted_at: now,
@@ -266,16 +290,19 @@ impl CashuWalletService {
         saga: Option<&WalletSaga>,
     ) -> Result<Outcome> {
         let store = &wallet.localstore;
-        let outcome = self.outcome(wallet, request).await?;
-        let used = request.paid_with.clone();
+        let (outcome, used) = self.outcome(wallet, request).await?;
         match (outcome, request.purpose) {
             (Outcome::Came, Purpose::TakeBack(send)) => end_send(wallet, send).await?,
             (Outcome::Came, _) => {}
-            (Outcome::NotMade | Outcome::SignedBefore, Purpose::Other) => {
+            (_, Purpose::Receive) if saga.is_some() => {
+                let token = request.paid_with.clone();
+                store.update_proofs(vec![], token).await?
+            }
+            // Another copy of this wallet can have used some of them. The others are still good.
+            (_, Purpose::Other) => {
+                store.update_proofs(vec![], used).await?;
                 store.release_proofs(&request.operation).await?
             }
-            (_, Purpose::Receive) if saga.is_some() => store.update_proofs(vec![], used).await?,
-            (_, Purpose::Other) => store.update_proofs(vec![], used).await?,
             // The send itself is still there, and recovery sees whether somebody took it.
             _ => {}
         }
@@ -299,14 +326,19 @@ impl CashuWalletService {
         }
         Ok(outcome)
     }
-    async fn outcome(&self, wallet: &cdk::Wallet, request: &Request) -> Result<Outcome> {
+    /// What became of it, and which of the coins that were set aside for it are used now.
+    async fn outcome(
+        &self,
+        wallet: &cdk::Wallet,
+        request: &Request,
+    ) -> Result<(Outcome, Vec<PublicKey>)> {
         let keyset = request.outputs[0].keyset_id;
         let mut can_tell = true;
         let answer = signatures(wallet, request.outputs.clone()).await;
         self.patience.heard(wallet);
         let answer = match answer {
             // This mint cannot be asked. Some give the same answer to the same request again.
-            Err(cdk::Error::HttpError(Some(404 | 405 | 501), _)) => {
+            Err(error) if cannot_look_up(&error) => {
                 can_tell = false;
                 self.repeat(wallet, request).await?
             }
@@ -314,16 +346,14 @@ impl CashuWalletService {
         };
         let made = made_from_seed(self, keyset, request.numbers.clone())?;
         let coins = coins(wallet, &made, answer).await?;
-        let states = mint_states(wallet, &request.paid_with).await?;
-        let any = |state: State| states.values().any(|other| *other == state);
+        let aside = request.sends.iter().flat_map(|(_, ys)| ys);
+        let aside: HashSet<_> = aside.chain(&request.paid_with).copied().collect();
+        let states = mint_states(wallet, &aside.into_iter().collect::<Vec<_>>()).await?;
+        let used = states.iter().filter(|(_, state)| **state == State::Spent);
+        let used: Vec<_> = used.map(|(y, _)| *y).collect();
         if !coins.is_empty() {
-            let (sends, mut used) = match request.paid_with.is_empty() {
-                true => sends_that_paid(wallet).await?,
-                false => Default::default(),
-            };
             // An earlier payment can have used the same numbers. Then this request was refused, and those coins are
             // no answer to it.
-            let paid = any(State::Spent) || !used.is_empty();
             let ours: HashSet<_> = (made.iter())
                 .map(|made| made.blinded_message.blinded_secret)
                 .collect();
@@ -333,28 +363,37 @@ impl CashuWalletService {
             let mut signed: Vec<_> = coins.iter().map(|coin| coin.proof.amount).collect();
             asked.sort();
             signed.sort();
-            if !paid || signed != asked {
-                return Ok(Outcome::SignedBefore);
+            let new = new_here(wallet, coins).await?;
+            // Nobody had the coins of this request yet, so they can't be used.
+            let old = new.iter().any(|coin| coin.state == State::Spent);
+            if used.is_empty() || signed != asked || old {
+                return Ok((Outcome::SignedBefore, used));
             }
             let came = signed.iter().map(|amount| amount.to_u64()).sum();
-            used.extend(&request.paid_with);
-            keep_unused(wallet, coins, used).await?;
-            for send in sends {
-                end_send(wallet, send).await?;
+            wallet.localstore.update_proofs(new, used.clone()).await?;
+            for (send, ys) in &request.sends {
+                if ys.iter().any(|y| used.contains(y)) {
+                    end_send(wallet, *send).await?;
+                }
             }
             self.write_down(request, came).await?;
-            return Ok(Outcome::Came);
+            return Ok((Outcome::Came, used));
         }
-        anyhow::ensure!(!any(State::Pending), "The mint is still working on it");
-        Ok(match any(State::Spent) {
-            true if can_tell => Outcome::Elsewhere,
-            true => Outcome::Unknown,
-            false => Outcome::NotMade,
-        })
+        let busy = states.values().any(|state| *state == State::Pending);
+        anyhow::ensure!(!busy, "The mint is still working on it");
+        let outcome = match used.is_empty() {
+            true => Outcome::NotMade,
+            false if can_tell => Outcome::Elsewhere,
+            false => Outcome::Unknown,
+        };
+        Ok((outcome, used))
     }
     async fn repeat(&self, wallet: &cdk::Wallet, request: &Request) -> Result<RestoreResponse> {
         let ys = request.paid_with.clone();
-        let mut inputs = wallet.localstore.get_proofs_by_ys(ys).await?;
+        let mut inputs = match ys.is_empty() {
+            true => Vec::new(),
+            false => wallet.localstore.get_proofs_by_ys(ys).await?,
+        };
         inputs.sort_by_key(|coin| request.paid_with.iter().position(|y| *y == coin.y));
         let inputs: Vec<_> = inputs.into_iter().map(|coin| coin.proof).collect();
         let (mut outputs, mut signatures) = (request.outputs.clone(), Vec::new());
@@ -511,7 +550,7 @@ async fn sends_that_paid(wallet: &cdk::Wallet) -> Result<(Vec<Uuid>, Vec<PublicK
 }
 
 /// Nobody has a token of this send: its money is back here.
-async fn end_send(wallet: &cdk::Wallet, send: Uuid) -> Result<()> {
+pub(super) async fn end_send(wallet: &cdk::Wallet, send: Uuid) -> Result<()> {
     finish_transaction(wallet, send, TransactionStatus::Failed).await?;
     wallet.localstore.release_proofs(&send).await?;
     Ok(wallet.localstore.delete_saga(&send).await?)

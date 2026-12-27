@@ -575,16 +575,25 @@ impl CashuWalletService {
         if settled.skipped > 0 {
             return Ok(settled);
         }
-        let mut ids: Vec<Uuid> = load(self)
-            .await?
-            .values()
-            .filter(|plan| {
-                plan.mint_url == wallet.mint_url.to_string()
-                    && plan.token.is_none()
-                    && !plan.reclaiming
-            })
-            .map(|plan| plan.operation_id)
-            .collect();
+        let journal = load(self).await?;
+        let waiting = journal.values().filter(|plan| {
+            plan.mint_url == wallet.mint_url.to_string() && plan.token.is_none() && !plan.reclaiming
+        });
+        let mut ids = Vec::new();
+        for plan in waiting {
+            let store = &wallet.localstore;
+            let Some(saga) = store.get_saga(&plan.operation_id).await? else {
+                continue;
+            };
+            let aside = store.get_reserved_proofs(&saga.id).await?.len();
+            let coins = plan.proofs_to_swap.len() + plan.proofs_to_send.len();
+            if saga.state == WalletSagaState::Send(SendSagaState::ProofsReserved) && aside < coins {
+                // They were swapped or used, and nobody got the token. It can't be made from what is left.
+                super::settling::end_send(wallet, saga.id).await?;
+            } else {
+                ids.push(saga.id);
+            }
+        }
         ids.extend(
             super::reviewed_lightning::reserved_intents(self, &wallet.mint_url.to_string()).await?,
         );

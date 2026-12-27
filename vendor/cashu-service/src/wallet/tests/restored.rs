@@ -246,3 +246,17 @@ async fn an_invoice_that_was_being_paid_is_shown_as_paid() {
     assert_eq!(again.await.unwrap().state, "paid");
     assert_eq!(all.give(&restored, 5).await, 5);
 }
+
+#[tokio::test]
+async fn coins_that_were_used_since_are_no_answer_to_a_new_payment() {
+    let all = wallets().await;
+    // Its first coins are gone when the words are all that is left.
+    one_coin(&all.wallet, &all.mint).await;
+    all.mint.fund(&all.friend, 64).await;
+    let used = all.friend.send_payment_token(&all.mint.url, 64).await;
+    let used = used.unwrap().token;
+    all.wallet.receive_payment_token(&used).await.unwrap();
+    let restored = all.restore(None).await;
+    restored.receive_payment_token(&used).await.unwrap_err();
+    assert_eq!(balance(&restored, &all.mint).await, 128);
+}

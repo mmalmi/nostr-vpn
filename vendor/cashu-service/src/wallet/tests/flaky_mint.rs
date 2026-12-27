@@ -215,6 +215,15 @@ pub(super) async fn open(directory: &Path) -> CashuWalletService {
 pub(super) async fn look_again(service: &CashuWalletService) {
     use cdk::cdk_database::WalletDatabase;
     let store = service.localstore();
+    let (place, space, key) = ("iris_wallet", "unsettled_requests", "v1");
+    if let Some(noted) = store.kv_read(place, space, key).await.unwrap() {
+        let mut noted: serde_json::Value = serde_json::from_slice(&noted).unwrap();
+        for request in noted.as_array_mut().unwrap() {
+            request["look_at"] = 0.into();
+        }
+        let noted = serde_json::to_vec(&noted).unwrap();
+        store.kv_write(place, space, key, &noted).await.unwrap();
+    }
     store
         .kv_remove("nvpn_wallet", "", "mint_polls")
         .await
@@ -226,12 +235,15 @@ pub(super) async fn balance(service: &CashuWalletService, mint: &FlakyMint) -> u
     balance.balance_sat
 }
 
+pub(super) async fn at(service: &CashuWalletService, mint: &FlakyMint) -> cdk::Wallet {
+    let url = mint.url.parse().unwrap();
+    let wallet = super::ensure_sat_wallet(service.repository(), &url).await;
+    wallet.unwrap()
+}
+
 /// Any payment needs a swap now.
 pub(super) async fn one_coin(service: &CashuWalletService, mint: &FlakyMint) {
-    let url = mint.url.parse().unwrap();
-    let wallet = super::ensure_sat_wallet(service.repository(), &url)
-        .await
-        .unwrap();
+    let wallet = at(service, mint).await;
     let coins = wallet.get_unspent_proofs().await.unwrap();
     let whole = coins.iter().map(|coin| coin.amount.to_u64()).sum::<u64>();
     let split = cdk::amount::SplitTarget::Value(whole.into());

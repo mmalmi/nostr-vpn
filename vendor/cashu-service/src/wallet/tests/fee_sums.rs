@@ -1,6 +1,5 @@
 //! What a payment is said to cost is what leaves the wallet, and the recipient keeps the whole amount.
 use super::flaky_mint::{balance, one_coin, open, FlakyMint};
-use super::*;
 
 #[tokio::test]
 async fn the_fee_is_what_leaves_the_wallet_besides_the_amount() {

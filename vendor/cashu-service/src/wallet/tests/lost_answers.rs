@@ -345,3 +345,103 @@ async fn a_send_whose_answer_got_lost_gives_its_coins_back_once() {
         assert!(overview.warnings.is_empty(), "{:?}", overview.warnings);
     }
 }
+
+/// A look, with everything that is due.
+async fn refresh(service: &CashuWalletService) {
+    flaky_mint::look_again(service).await;
+    let report = service.recover_startup_state().await;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+#[tokio::test]
+async fn a_send_that_reaches_the_mint_late_is_counted_once() {
+    let (_root, mint, payer, payee) = payer_and_payee().await;
+    mint.forgets_answers();
+    flaky_mint::one_coin(&payer, &mint).await;
+    mint.plan("/v1/swap", Fault::Held, 1);
+    mint.plan("/v1/swap", Fault::Unreachable, usize::MAX);
+    let sending = payer.send_payment_token(&mint.url, 21).await;
+    sending.unwrap_err();
+    mint.works_again();
+    // The mint knows nothing of it, so the coin can be used again.
+    refresh(&payer).await;
+    assert_eq!(balance(&payer, &mint).await, 64);
+    mint.deliver_held().await;
+    refresh(&payer).await;
+    assert_eq!(balance(&payer, &mint).await, 64);
+    let sent = token(&payer, &mint, 64).await;
+    let came = payee.receive_payment_token(&sent.token).await.unwrap();
+    assert_eq!((came.amount_sat, balance(&payer, &mint).await), (64, 0));
+}
+
+#[tokio::test]
+async fn a_send_that_failed_at_a_mint_that_cannot_look_up_coins_blocks_nothing() {
+    for (fault, times) in [(Fault::Unreachable, usize::MAX), (Fault::LastWork, 1)] {
+        let (_root, mint, payer, _payee) = payer_and_payee().await;
+        mint.cannot_restore();
+        flaky_mint::one_coin(&payer, &mint).await;
+        mint.plan("/v1/swap", fault, times);
+        let sending = payer.send_payment_token(&mint.url, 21).await;
+        sending.unwrap_err();
+        mint.works_again();
+        mint.cannot_restore();
+        refresh(&payer).await;
+        assert_eq!(balance(&payer, &mint).await, 64, "{fault:?}");
+        assert_eq!(token(&payer, &mint, 21).await.amount_sat, 21);
+    }
+}
+
+/// Another copy of the wallet used one of the coins. The others are still good.
+#[tokio::test]
+async fn coins_that_nobody_used_stay_when_a_request_was_refused() {
+    let (root, mint, payer, payee) = payer_and_payee().await;
+    flaky_mint::one_coin(&payer, &mint).await;
+    mint.fund(&payer, 16).await;
+    let backup = payer.export_wallet_database().await.unwrap();
+    let place = root.path().join("copy");
+    let seed = FileCashuWalletSeedStore::for_data_dir(&root.path().join("payer"));
+    fs::create_dir_all(cashu_wallet_dir(&place)).unwrap();
+    FileCashuWalletSeedStore::for_data_dir(&place)
+        .store_seed(&seed.load_seed().unwrap().unwrap())
+        .unwrap();
+    restore_wallet_database(&place, &backup).unwrap();
+    let copy = open(&place).await;
+    copy.review_restored_wallet().await.unwrap();
+    let wallet = flaky_mint::at(&copy, &mint).await;
+    let coins = wallet.get_unspent_proofs().await.unwrap();
+    mint.plan("/v1/swap", Fault::Unreachable, usize::MAX);
+    let split = cdk::amount::SplitTarget::None;
+    let swapping = wallet.swap(None, split, coins, None, false, false).await;
+    swapping.unwrap_err();
+    mint.works_again();
+    let sent = token(&payer, &mint, 16).await;
+    payee.receive_payment_token(&sent.token).await.unwrap();
+    refresh(&copy).await;
+    assert_eq!(balance(&copy, &mint).await, 64);
+}
+
+/// The app was closed after the coins were swapped and before the token was saved.
+#[tokio::test]
+async fn an_approved_payment_without_its_coins_does_not_hold_up_the_wallet() {
+    let (_root, mint, payer, payee) = payer_and_payee().await;
+    flaky_mint::one_coin(&payer, &mint).await;
+    mint.plan("/v1/swap", Fault::Refused, 1);
+    let paying = payer.send_payment_token_reviewed(&mint.url, 21, 9, "order");
+    paying.await.unwrap_err();
+    let wallet = flaky_mint::at(&payer, &mint).await;
+    let coins = wallet
+        .get_proofs_with(Some(vec![State::Reserved]), None)
+        .await
+        .unwrap();
+    assert_eq!(coins.len(), 1, "it still waits for this payment");
+    let ys = coins.iter().map(|coin| coin.y().unwrap()).collect();
+    let store = &wallet.localstore;
+    store.update_proofs_state(ys, State::Unspent).await.unwrap();
+    let split = cdk::amount::SplitTarget::None;
+    let swapped = wallet.swap(Some(21.into()), split, coins, None, false, false);
+    swapped.await.unwrap();
+    refresh(&payer).await;
+    assert_eq!(balance(&payer, &mint).await, 64);
+    let sent = token(&payer, &mint, 50).await;
+    payee.receive_payment_token(&sent.token).await.unwrap();
+}

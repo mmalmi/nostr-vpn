@@ -104,31 +104,33 @@ pub(super) fn made_from_seed(
     Ok(made)
 }
 
-/// Adds the coins that are new here and not used yet. In the same step the coins they were paid with go. Coins that
-/// this wallet knows keep their state: they can be set aside for a payment.
-pub(super) async fn keep_unused(
+/// The coins that are new here, and what the mint says about them. Coins that this wallet knows keep their state:
+/// they can be set aside for a payment.
+pub(super) async fn new_here(
     wallet: &cdk::Wallet,
-    coins: Vec<ProofInfo>,
-    paid_with: Vec<PublicKey>,
-) -> Result<u64> {
+    mut coins: Vec<ProofInfo>,
+) -> Result<Vec<ProofInfo>> {
     if coins.is_empty() {
-        return Ok(0);
+        return Ok(coins);
     }
     let ys: Vec<_> = coins.iter().map(|coin| coin.y).collect();
     let known = wallet.localstore.get_proofs_by_ys(ys).await?;
     let known: HashSet<_> = known.into_iter().map(|coin| coin.y).collect();
-    let mut new: Vec<_> = coins;
-    new.retain(|coin| !known.contains(&coin.y));
-    if !new.is_empty() {
-        let ys: Vec<_> = new.iter().map(|coin| coin.y).collect();
-        let states = mint_states(wallet, &ys).await?;
-        new.retain(|coin| states[&coin.y] != State::Spent);
-        for coin in &mut new {
-            coin.state = states[&coin.y];
-        }
+    coins.retain(|coin| !known.contains(&coin.y));
+    let ys: Vec<_> = coins.iter().map(|coin| coin.y).collect();
+    let states = mint_states(wallet, &ys).await?;
+    for coin in &mut coins {
+        coin.state = states[&coin.y];
     }
+    Ok(coins)
+}
+
+/// Adds the coins that are new here and not used yet.
+pub(super) async fn keep_unused(wallet: &cdk::Wallet, coins: Vec<ProofInfo>) -> Result<u64> {
+    let mut new = new_here(wallet, coins).await?;
+    new.retain(|coin| coin.state != State::Spent);
     let unspent = new.iter().filter(|coin| coin.state == State::Unspent);
     let added = unspent.map(|coin| coin.proof.amount.to_u64()).sum();
-    wallet.localstore.update_proofs(new, paid_with).await?;
+    wallet.localstore.update_proofs(new, vec![]).await?;
     Ok(added)
 }

@@ -25,6 +25,11 @@ pub(super) fn signed_before(error: &cdk::Error) -> bool {
     matches!(error, BlindedMessageAlreadySigned | DuplicateOutputs)
 }
 
+/// This mint cannot say which coins it has signed.
+pub(super) fn cannot_look_up(error: &cdk::Error) -> bool {
+    matches!(error, cdk::Error::HttpError(Some(404 | 405 | 501), _))
+}
+
 impl CashuWalletService {
     /// Finds the money this wallet's key has at a mint, for a wallet that was made from its recovery words alone.
     /// Returns how much was found. The wallet can be used at that mint afterwards.
@@ -61,7 +66,7 @@ impl CashuWalletService {
                     Some(number) => (last, unknown) = (last.max(number + 1), 0),
                     None => unknown += AT_ONCE,
                 }
-                found += keep_unused(wallet, signed, vec![]).await?;
+                found += keep_unused(wallet, signed).await?;
             }
             // Last, so that a look that was cut off starts over.
             if last > counted {
