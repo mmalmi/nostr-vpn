@@ -596,8 +596,9 @@ impl CashuWalletService {
         self.require_restored_review(&normalized_mint)?;
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
 
+        let open = self.in_time(&wallet, self.recover_wallet_sagas(&wallet));
         anyhow::ensure!(
-            self.recover_wallet_sagas(&wallet).await?.skipped == 0,
+            open.await?.skipped == 0,
             "Finish the reviewed payment before starting another Lightning payment"
         );
         let mut payment = send_lightning_payment_with_wallet(&wallet, payment_request).await?;

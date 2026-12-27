@@ -269,6 +269,7 @@ impl CashuWalletService {
                 )
                 .await?;
             }
+            let count = self.count(&wallet).await?;
             let future = async {
                 match saga.state {
                     WalletSagaState::Melt(MeltSagaState::ProofsReserved) => {
@@ -308,9 +309,15 @@ impl CashuWalletService {
                 Ok(finalized) => finalized,
                 Err(error) => {
                     self.details.forget(&wallet);
-                    if super::counting::signed_before(&error) {
-                        // This invoice needs another look, and then its change gets new numbers.
+                    let over = wallet.localstore.get_saga(&intent.operation_id);
+                    let signed = async || self.signed_since(&wallet, count).await.unwrap_or(false);
+                    if over.await?.is_none() && signed().await {
+                        // The mint refused it because of its change, so nothing was paid. The next try gets new
+                        // numbers.
                         self.count_on(&wallet, super::counting::From::Start).await?;
+                        record.intent = None;
+                        journal.insert(quote_id.into(), record);
+                        save(self, &journal).await?;
                     }
                     return Err(error.into());
                 }

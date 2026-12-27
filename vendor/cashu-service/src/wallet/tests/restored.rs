@@ -320,3 +320,29 @@ async fn coins_are_found_behind_many_numbers_that_were_never_used() {
     let found = all.wallet.recover_from_mint(&all.mint.url).await.unwrap();
     assert_eq!(found, 64 + 21);
 }
+
+/// The original got ahead, so the mint has signed the numbers for this payment's change.
+#[tokio::test]
+async fn an_invoice_can_be_paid_after_its_change_got_old_numbers() {
+    let all = wallets().await;
+    let url = &all.mint.url;
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    let copy = all.restore(Some(&backup)).await;
+    copy.review_restored_wallet().await.unwrap();
+    one_coin(&copy, &all.mint).await;
+    all.give(&all.wallet, 21).await;
+    let invoice = all.friend.create_topup_quote(url, 8).await.unwrap();
+    let invoice = &invoice.payment_request;
+    let look = copy.preview_lightning_payment_reviewed(url, invoice).await;
+    let quote = look.unwrap().quote_id;
+    let first = copy
+        .confirm_lightning_payment_reviewed(url, &quote, 9)
+        .await;
+    if first.is_err() {
+        let look = copy.preview_lightning_payment_reviewed(url, invoice).await;
+        let quote = look.unwrap().quote_id;
+        let paid = copy.confirm_lightning_payment_reviewed(url, &quote, 9);
+        assert_eq!(paid.await.unwrap().state, "paid");
+    }
+    assert!(first.is_err(), "its change had new numbers");
+}

@@ -130,9 +130,15 @@ impl CashuWalletService {
         let destination_wallet = ensure_sat_wallet(self.repository(), &destination_mint).await?;
 
         anyhow::ensure!(
-            self.recover_wallet_sagas(&source_wallet).await?.skipped == 0
+            self.in_time(&source_wallet, self.recover_wallet_sagas(&source_wallet))
+                .await?
+                .skipped
+                == 0
                 && self
-                    .recover_wallet_sagas(&destination_wallet)
+                    .in_time(
+                        &destination_wallet,
+                        self.recover_wallet_sagas(&destination_wallet)
+                    )
                     .await?
                     .skipped
                     == 0,

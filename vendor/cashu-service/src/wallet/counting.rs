@@ -4,7 +4,7 @@
 use super::seed_coins::{coins, keep_unused, made_from_seed, signatures};
 use super::*;
 use cdk::amount::SplitTarget;
-use cdk::nuts::nut00::KnownMethod;
+use cdk::nuts::{nut00::KnownMethod, Id};
 use cdk::wallet::types::{IssueSagaState, KeysetLoadPolicy, OperationData, WalletSagaState};
 
 /// So many coins are asked about at once, and nothing more is expected after so many unknown ones in a row.
@@ -47,6 +47,32 @@ impl CashuWalletService {
         match self.count_on(wallet, From::Here).await {
             Err(error) if error.downcast_ref().is_some_and(cannot_look_up) => Ok(()),
             done => done.map(|_| ()),
+        }
+    }
+    /// How far the keyset for new coins has counted.
+    pub(super) async fn count(&self, wallet: &cdk::Wallet) -> Result<(Id, u32)> {
+        let keyset = wallet.active_keyset().await?.id;
+        let count = wallet.localstore.increment_keyset_counter(&keyset, 0);
+        Ok((keyset, count.await?))
+    }
+    /// After the mint refused a request: whether that was because it had signed some of these numbers before.
+    pub(super) async fn signed_since(
+        &self,
+        wallet: &cdk::Wallet,
+        (keyset, count): (Id, u32),
+    ) -> Result<bool> {
+        let now = wallet.localstore.increment_keyset_counter(&keyset, 0);
+        let numbers = count..now.await?;
+        if numbers.is_empty() {
+            return Ok(false);
+        }
+        let made = made_from_seed(self, keyset, numbers)?;
+        match self
+            .in_time(wallet, signatures(wallet, made.blinded_messages()))
+            .await
+        {
+            Err(error) if cannot_look_up(&error) => Ok(false),
+            answer => Ok(!answer?.signatures.is_empty()),
         }
     }
     pub(super) async fn count_on(&self, wallet: &cdk::Wallet, from: From) -> Result<u64> {
