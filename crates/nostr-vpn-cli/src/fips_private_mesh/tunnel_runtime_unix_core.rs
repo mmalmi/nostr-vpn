@@ -114,6 +114,8 @@ impl FipsPrivateTunnelRuntime {
             #[cfg(target_os = "macos")]
             endpoint_bypass_underlay: None,
             #[cfg(target_os = "macos")]
+            interface_route_targets: Vec::new(),
+            #[cfg(target_os = "macos")]
             macos_underlay_refresh_pending: true,
             #[cfg(target_os = "macos")]
             macos_endpoint_bypass_verified_at: None,
@@ -581,7 +583,33 @@ impl FipsPrivateTunnelRuntime {
             );
         }
         route_targets = config.interface_route_targets(route_targets);
+        let previous_interface_route_targets = self.interface_route_targets.clone();
+        self.interface_route_targets = crate::macos_interface_route_ownership_targets(
+            &previous_interface_route_targets,
+            &route_targets,
+        );
+        // Journal the union of old and new targets before removing obsolete
+        // interface routes so a crash mid-reconcile cannot orphan either set.
         self.persist_network_cleanup_ownership()?;
+        for target in crate::obsolete_macos_interface_route_targets(
+            &previous_interface_route_targets,
+            &route_targets,
+        ) {
+            if let Err(error) = crate::delete_macos_managed_route(
+                target.as_str(),
+                None,
+                Some(self.iface.as_str()),
+            )
+                && !crate::daemon_runtime::macos_route_delete_error_is_absent(&error.to_string())
+            {
+                return Err(error).with_context(|| {
+                    format!(
+                        "remove obsolete FIPS interface route {} on {}",
+                        target, self.iface
+                    )
+                });
+            }
+        }
         // FIPS mesh peer routes go in first. They're /32s for each peer's
         // tunnel IP, so even when we install split defaults below, mesh traffic
         // still wins on longest-prefix-match and stays inside the FIPS tunnel.
@@ -592,6 +620,7 @@ impl FipsPrivateTunnelRuntime {
             config.interface_mtu(),
         )
         .with_context(|| format!("failed to configure FIPS tunnel interface {}", self.iface))?;
+        self.interface_route_targets = route_targets;
         // macOS may rewrite the route table while split defaults are added.
         // Re-read and repair the seller/relay underlay escape routes after
         // that mutation so a paid tunnel can never route its own transport
@@ -747,13 +776,32 @@ impl FipsPrivateTunnelRuntime {
         if let Err(error) = self.reconcile_macos_endpoint_bypass_routes(&[], None, false) {
             failures.push(error.to_string());
         }
-        if let Err(error) = crate::delete_macos_default_route_for_interface(&self.iface)
-            && !crate::daemon_runtime::macos_route_delete_error_is_absent(&error.to_string())
-        {
-            failures.push(format!(
-                "remove split-default routes on {}: {error:#}",
-                self.iface
-            ));
+        let interface_targets = crate::macos_interface_route_ownership_targets(
+            &self.interface_route_targets,
+            &crate::macos_network::macos_tunnel_default_route_targets()
+                .iter()
+                .map(|target| (*target).to_string())
+                .collect::<Vec<_>>(),
+        );
+        let mut interface_cleanup_failed = false;
+        for target in &interface_targets {
+            if let Err(error) =
+                crate::delete_macos_managed_route(
+                    target.as_str(),
+                    None,
+                    Some(self.iface.as_str()),
+                )
+                && !crate::daemon_runtime::macos_route_delete_error_is_absent(&error.to_string())
+            {
+                failures.push(format!(
+                    "remove FIPS interface route {} on {}: {error:#}",
+                    target, self.iface
+                ));
+                interface_cleanup_failed = true;
+            }
+        }
+        if !interface_cleanup_failed {
+            self.interface_route_targets.clear();
         }
         combined_failures(failures)
     }

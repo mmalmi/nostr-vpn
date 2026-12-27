@@ -90,9 +90,55 @@ fn apply_macos_route(iface: &str, target: &str) -> Result<()> {
     apply_macos_route_spec(target, None, Some(iface))
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn macos_interface_route_ownership_targets(
+    previous: &[String],
+    desired: &[String],
+) -> Vec<String> {
+    let mut targets = previous.to_vec();
+    targets.extend(desired.iter().cloned());
+    targets.sort();
+    targets.dedup();
+    targets
+}
+
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn obsolete_macos_interface_route_targets(
+    owned: &[String],
+    desired: &[String],
+) -> Vec<String> {
+    owned
+        .iter()
+        .filter(|target| !desired.contains(target))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_interface_route_ownership_keeps_previous_and_desired_routes() {
+        let previous = vec!["10.44.0.2/32".to_string(), "0.0.0.0/1".to_string()];
+        let desired = vec!["10.44.0.3/32".to_string(), "0.0.0.0/1".to_string()];
+        assert_eq!(
+            macos_interface_route_ownership_targets(&previous, &desired),
+            vec![
+                "0.0.0.0/1".to_string(),
+                "10.44.0.2/32".to_string(),
+                "10.44.0.3/32".to_string(),
+            ]
+        );
+        assert_eq!(
+            obsolete_macos_interface_route_targets(
+                &macos_interface_route_ownership_targets(&previous, &desired),
+                &desired,
+            ),
+            vec!["10.44.0.2/32".to_string()]
+        );
+        assert!(obsolete_macos_interface_route_targets(&desired, &desired).is_empty());
+    }
 
     #[test]
     fn linux_route_family_helpers_detect_ipv4_and_ipv6_cidrs() {
