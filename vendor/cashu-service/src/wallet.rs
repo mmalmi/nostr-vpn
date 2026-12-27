@@ -286,10 +286,8 @@ impl CashuWalletService {
                 CashuWalletActivityKind::TopUp => {
                     let next_status = if let Some(quote_id) = entry.quote_id.as_deref() {
                         match mint_quotes_by_id.get(quote_id) {
-                            Some(quote)
-                                if quote.state == MintQuoteState::Issued
-                                    || quote.state == MintQuoteState::Paid =>
-                            {
+                            // Paid is not enough: the coins still have to come.
+                            Some(quote) if quote.state == MintQuoteState::Issued => {
                                 CashuWalletActivityStatus::Complete
                             }
                             Some(quote)
