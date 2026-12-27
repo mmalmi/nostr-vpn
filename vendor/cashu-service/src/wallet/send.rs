@@ -318,7 +318,9 @@ pub(super) async fn prepare_payment_token(
         };
         let spendable = nominal.saturating_sub(recipient_fee);
         if spendable >= amount_sat {
-            return Ok((prepared, recipient_fee));
+            // What leaves the wallet besides the amount: all that the token holds on top, and the fee for change.
+            let fee = (nominal - amount_sat).saturating_add(prepared.swap_fee().to_u64());
+            return Ok((prepared, fee));
         }
         prepared
             .cancel()

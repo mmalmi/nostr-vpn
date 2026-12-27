@@ -762,6 +762,8 @@ mod restored;
 #[cfg(feature = "simulation")]
 mod silent_mint;
 #[cfg(feature = "simulation")]
+mod fee_sums;
+#[cfg(feature = "simulation")]
 mod swapped_sends;
 mod reservations;
 #[path = "tests_send_fees.rs"]
