@@ -69,7 +69,11 @@ public static class NvpnServiceToggleInput {
   [DllImport("user32.dll")]
   public static extern bool SetForegroundWindow(IntPtr handle);
   [DllImport("user32.dll")]
+  public static extern bool ShowWindow(IntPtr handle, int cmdShow);
+  [DllImport("user32.dll")]
   public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")]
+  public static extern uint GetWindowThreadProcessId(IntPtr handle, out uint pid);
   [DllImport("kernel32.dll")]
   public static extern uint SetThreadExecutionState(uint flags);
 }
@@ -135,9 +139,27 @@ public static class NvpnServiceToggleInvoke {
   if (!$Toggle.Current.IsEnabled) {
     throw "Windows VPN toggle is disabled with no network while the supported service is missing"
   }
-  [NvpnServiceToggleInput]::SetForegroundWindow($Process.MainWindowHandle) | Out-Null
-  Start-Sleep -Milliseconds 250
-  if ([NvpnServiceToggleInput]::GetForegroundWindow() -ne $Process.MainWindowHandle) {
+  $ForegroundReady = $false
+  for ($FocusAttempt = 1; $FocusAttempt -le 15; $FocusAttempt++) {
+    [NvpnServiceToggleInput]::ShowWindow($Process.MainWindowHandle, 9) | Out-Null
+    [NvpnServiceToggleInput]::SetForegroundWindow($Process.MainWindowHandle) | Out-Null
+    Start-Sleep -Milliseconds 250
+    $FgHwnd = [NvpnServiceToggleInput]::GetForegroundWindow()
+    if ($FgHwnd -eq $Process.MainWindowHandle) {
+      $ForegroundReady = $true
+      break
+    }
+    if ($FgHwnd -ne [IntPtr]::Zero) {
+      [uint32]$FgPid = 0
+      [void][NvpnServiceToggleInput]::GetWindowThreadProcessId($FgHwnd, [ref]$FgPid)
+      $FgProc = Get-Process -Id $FgPid -ErrorAction SilentlyContinue
+      if ($FgProc -and $FgProc.Name -eq "ShellExperienceHost") {
+        Stop-Process -Id $FgProc.Id -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 300
+      }
+    }
+  }
+  if (!$ForegroundReady) {
     throw "Windows VPN window did not become foreground before invoking its toggle"
   }
   Add-Type -AssemblyName System.Drawing
