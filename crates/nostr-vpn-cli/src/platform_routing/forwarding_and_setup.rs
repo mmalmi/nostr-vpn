@@ -33,7 +33,7 @@ pub(crate) struct LinuxExitNodeDefaultRouteFamilies {
     pub(crate) ipv6: bool,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn linux_exit_node_default_route_families(
     routes: &[String],
 ) -> LinuxExitNodeDefaultRouteFamilies {

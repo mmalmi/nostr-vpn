@@ -140,6 +140,11 @@ prepare_cargo_config() {
       --config "patch.crates-io.nvpn-fips-endpoint.path=\"$fips_path/crates/fips-endpoint\""
       --config "patch.crates-io.nvpn-fips-identity.path=\"$fips_path/crates/fips-identity\""
     )
+    if [[ -f "$fips_path/vendor/mdns-sd/Cargo.toml" ]]; then
+      cargo_config_args+=(
+        --config "patch.crates-io.nvpn-mdns-sd.path=\"$fips_path/vendor/mdns-sd\""
+      )
+    fi
     printf 'using local FIPS crates from %s\n' "$fips_path"
   fi
   if [[ -n "${NVPN_CASHU_SERVICE_REPO_PATH:-}" ]]; then

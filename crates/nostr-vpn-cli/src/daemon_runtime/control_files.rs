@@ -396,7 +396,7 @@ pub(crate) fn daemon_log_file_path(config_path: &Path) -> Result<PathBuf> {
         if let Some(dir) = DAEMON_VOLATILE_RUNTIME_DIR.get() {
             return Ok(dir.join("daemon.log"));
         }
-        return crate::linux_privileged_files::log_file_path(config_path);
+        crate::linux_privileged_files::log_file_path(config_path)
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     Ok(config_path.parent().unwrap_or_else(|| Path::new(".")).join("daemon.log"))

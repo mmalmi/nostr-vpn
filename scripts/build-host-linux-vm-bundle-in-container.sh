@@ -17,6 +17,9 @@ fips_config=(
   --config 'patch.crates-io.nvpn-fips-endpoint.path="/workspace/fips/crates/fips-endpoint"'
   --config 'patch.crates-io.nvpn-fips-identity.path="/workspace/fips/crates/fips-identity"'
 )
+if [[ -f /workspace/fips/vendor/mdns-sd/Cargo.toml ]]; then
+  fips_config+=(--config 'patch.crates-io.nvpn-mdns-sd.path="/workspace/fips/vendor/mdns-sd"')
+fi
 lock_verifier=/workspace/app/scripts/verify-cargo-path-patch-lock.py
 cargo_cache_verifier=/workspace/app/scripts/host_linux_cargo_archive_cache.py
 fips_packages=()
@@ -148,7 +151,10 @@ content = (
     'nvpn-fips-core = { path = "/workspace/fips/crates/fips-core" }\n'
     'nvpn-fips-endpoint = { path = "/workspace/fips/crates/fips-endpoint" }\n'
     'nvpn-fips-identity = { path = "/workspace/fips/crates/fips-identity" }\n'
-).encode()
+)
+if pathlib.Path("/workspace/fips/vendor/mdns-sd/Cargo.toml").is_file():
+    content += 'nvpn-mdns-sd = { path = "/workspace/fips/vendor/mdns-sd" }\n'
+content = content.encode()
 descriptor = os.open(
     path,
     os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,

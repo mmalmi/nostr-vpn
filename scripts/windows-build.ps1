@@ -208,6 +208,11 @@ function Prepare-LocalFipsPatch {
       [System.Text.UTF8Encoding]::new($false)
     )
   }
+  $MdnsSdDir = Join-Path $FipsRoot "vendor\mdns-sd"
+  if (Test-Path (Join-Path $MdnsSdDir "Cargo.toml")) {
+    $MdnsSdPath = Convert-ToCargoPath $MdnsSdDir
+    $script:CargoConfigArgs += @("--config", "patch.crates-io.nvpn-mdns-sd.path='$MdnsSdPath'")
+  }
 
   $script:CargoLockArgs = @()
   Write-Host "using local FIPS crates from $FipsRoot"

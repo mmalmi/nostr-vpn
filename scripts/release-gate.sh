@@ -211,6 +211,11 @@ nvpn-fips-core = { path = $(toml_string "$release_fips_path/crates/fips-core") }
 nvpn-fips-endpoint = { path = $(toml_string "$release_fips_path/crates/fips-endpoint") }
 nvpn-fips-identity = { path = $(toml_string "$release_fips_path/crates/fips-identity") }
 EOF
+  if [[ -f "$release_fips_path/vendor/mdns-sd/Cargo.toml" ]]; then
+    printf 'nvpn-mdns-sd = { path = %s }\n' \
+      "$(toml_string "$release_fips_path/vendor/mdns-sd")" \
+      >>"$release_cargo_config_path"
+  fi
 }
 
 prepare_release_cargo_config() {
@@ -255,6 +260,11 @@ prepare_release_cargo_config() {
     --config "patch.crates-io.nvpn-fips-endpoint.path=\"$fips_path/crates/fips-endpoint\""
     --config "patch.crates-io.nvpn-fips-identity.path=\"$fips_path/crates/fips-identity\""
   )
+  if [[ -f "$fips_path/vendor/mdns-sd/Cargo.toml" ]]; then
+    release_cargo_config_args+=(
+      --config "patch.crates-io.nvpn-mdns-sd.path=\"$fips_path/vendor/mdns-sd\""
+    )
+  fi
   echo "Using local FIPS crates from $fips_path"
   case "${NVPN_PATCH_LOCAL_FIPS:-1}" in
     1|true|TRUE|True|yes|YES|Yes|on|ON|On)
