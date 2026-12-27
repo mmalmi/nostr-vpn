@@ -162,6 +162,16 @@ impl CashuWalletService {
         }
         for wallet in self.repository().get_wallets().await {
             self.count_on(&wallet, super::counting::From::Here).await?;
+            self.end_sends_made_since(&wallet).await?;
+            // Whatever was open in the backup, also when the original had to wait before it asked again.
+            let (mut report, mut checks) = Default::default();
+            let now = wallet_activity_now_unix();
+            if let Err(error) =
+                Box::pin(self.finish_open_work(&wallet, &mut report, &mut checks, now)).await
+            {
+                // It stays open, and the next refresh reports it. The coins are checked all the same.
+                tracing::warn!("A restored wallet has open payments: {error:#}");
+            }
             let proofs = wallet
                 .get_proofs_with(Some(vec![State::Unspent]), None)
                 .await?;

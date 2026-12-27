@@ -1,7 +1,7 @@
 //! A backup is older than the wallet it was made of, and the recovery words know nothing but the key.
 use super::flaky_mint::{balance, look_again, one_coin, open, Fault, FlakyMint};
 use super::*;
-use CashuWalletActivityStatus::Complete;
+use CashuWalletActivityStatus::{Complete, Pending};
 
 struct Wallets {
     root: tempfile::TempDir,
@@ -147,4 +147,102 @@ async fn two_copies_of_a_wallet_can_both_pay() {
     }
     // Both know all of the money now: 64 and twice 21, less twice 3.
     assert_eq!(balance(&copy, &all.mint).await, 100);
+}
+
+#[tokio::test]
+async fn a_receive_the_backup_did_not_know_the_end_of_is_finished() {
+    let all = wallets().await;
+    all.mint.forgets_answers();
+    let sent = all
+        .friend
+        .send_payment_token(&all.mint.url, 21)
+        .await
+        .unwrap();
+    all.mint.plan("/v1/swap", Fault::LastWork, 1);
+    all.wallet
+        .receive_payment_token(&sent.token)
+        .await
+        .unwrap_err();
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    all.mint.works_again();
+    let restored = all.restore(Some(&backup)).await;
+    restored.review_restored_wallet().await.unwrap();
+    assert_eq!(balance(&restored, &all.mint).await, 64 + 21);
+}
+
+#[tokio::test]
+async fn payments_that_were_open_in_the_backup_are_finished() {
+    let all = wallets().await;
+    let taken = all
+        .wallet
+        .send_payment_token(&all.mint.url, 8)
+        .await
+        .unwrap();
+    let open = all
+        .wallet
+        .send_payment_token(&all.mint.url, 4)
+        .await
+        .unwrap();
+    let quote = all
+        .wallet
+        .create_topup_quote(&all.mint.url, 16)
+        .await
+        .unwrap();
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    all.friend
+        .receive_payment_token(&taken.token)
+        .await
+        .unwrap();
+    all.mint.pay(&quote.payment_request);
+    let restored = all.restore(Some(&backup)).await;
+    restored.review_restored_wallet().await.unwrap();
+    assert_eq!(status(&restored, &taken.operation_id).await, Complete);
+    assert_eq!(status(&restored, &open.operation_id).await, Pending);
+    assert_eq!(status(&restored, &quote.quote_id).await, Complete);
+    assert_eq!(balance(&restored, &all.mint).await, 64 - 12 + 16);
+    let back = restored.revoke_pending_payment(&all.mint.url, &open.operation_id);
+    assert_eq!(back.await.unwrap(), 4);
+}
+
+/// The backup has a payment that was approved and never left. The original made it afterwards.
+#[tokio::test]
+async fn an_approved_payment_the_original_made_does_not_hold_up_the_restored_wallet() {
+    let all = wallets().await;
+    one_coin(&all.wallet, &all.mint).await;
+    all.mint.plan("/v1/swap", Fault::Refused, 1);
+    all.pay(&all.wallet).await.unwrap_err();
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    let sent = all.pay(&all.wallet).await.unwrap();
+    all.friend.receive_payment_token(&sent.token).await.unwrap();
+    let restored = all.restore(Some(&backup)).await;
+    restored.review_restored_wallet().await.unwrap();
+    assert_eq!(balance(&restored, &all.mint).await, 64 - 21);
+    let error = all.pay(&restored).await.unwrap_err();
+    assert!(error.to_string().contains("no replacement"), "{error:#}");
+    assert_eq!(all.give(&restored, 5).await, 5);
+    look_again(&restored).await;
+    let report = restored.recover_startup_state().await;
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+}
+
+/// The mint paid the invoice, and its answer came after the backup.
+#[tokio::test]
+async fn an_invoice_that_was_being_paid_is_shown_as_paid() {
+    let all = wallets().await;
+    let url = &all.mint.url;
+    let invoice = all.friend.create_topup_quote(url, 8).await.unwrap();
+    let look = (all.wallet).preview_lightning_payment_reviewed(url, &invoice.payment_request);
+    let quote = look.await.unwrap().quote_id;
+    all.mint.plan("/v1/melt/bolt11", Fault::LastWork, 1);
+    let paying = (all.wallet).confirm_lightning_payment_reviewed(url, &quote, 9);
+    assert!(paying.await.is_err());
+    let backup = all.wallet.export_wallet_database().await.unwrap();
+    all.mint.works_again();
+    let restored = all.restore(Some(&backup)).await;
+    restored.review_restored_wallet().await.unwrap();
+    assert_eq!(balance(&restored, &all.mint).await, 64 - 8);
+    assert_eq!(status(&restored, &quote).await, Complete);
+    let again = restored.confirm_lightning_payment_reviewed(url, &quote, 9);
+    assert_eq!(again.await.unwrap().state, "paid");
+    assert_eq!(all.give(&restored, 5).await, 5);
 }

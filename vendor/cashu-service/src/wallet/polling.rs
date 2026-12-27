@@ -47,65 +47,10 @@ impl CashuWalletService {
             .await?;
 
         let poll = polls.get_mut(&key).expect("poll was inserted");
-        let result: Result<()> = async {
-            report.finalized_melts = wallet.finalize_pending_melts().await?.len();
-            let recovery = self.recover_wallet_sagas(wallet).await?;
-            if recovery.skipped > 0 {
-                let waits_for_mint = self.has_unsettled_requests(wallet).await?;
-                report.warnings.push(match waits_for_mint {
-                    true => CashuPaymentUnsettled.to_string(),
-                    false => "A reviewed payment is awaiting confirmation; its original reservation was preserved".into(),
-                });
-            }
-            report.recovered_sagas = recovery.recovered;
-            report.compensated_sagas = recovery.compensated;
-            report.pending_sagas = recovery.skipped;
-            report.failed_sagas = recovery.failed;
-            anyhow::ensure!(
-                recovery.failed == 0,
-                "Cashu wallet recovery has pending failures"
-            );
-            let recovered = super::reservations::recover_orphaned_reservations(wallet).await?;
-            if recovered > 0 {
-                report
-                    .recovered_reserved_amounts
-                    .insert(wallet.unit.to_string(), recovered);
-            }
-
-            let quotes = wallet.get_unissued_mint_quotes().await?;
-            poll.quote_checks
-                .retain(|id, _| quotes.iter().any(|quote| quote.id == *id));
-            // One quote per wallet per pass; a backlog of abandoned invoices must
-            // not turn one refresh into a burst. Live invoices take priority.
-            let quote = quotes
-                .iter()
-                .filter(|quote| poll.quote_checks.get(&quote.id).copied().unwrap_or(0) <= due)
-                .min_by_key(|quote| {
-                    (
-                        quote.expiry > 0 && quote.expiry <= now,
-                        poll.quote_checks.get(&quote.id).copied().unwrap_or(0),
-                        &quote.id,
-                    )
-                });
-            if let Some(quote) = quote {
-                // Unlike mint_unissued_quotes, this propagates a failed status
-                // check instead of swallowing it and continuing through all quotes.
-                let refreshed = wallet.check_mint_quote_status(&quote.id).await?;
-                if refreshed.amount_mintable() > Amount::ZERO {
-                    let proofs = self.issue(wallet, &quote.id).await?;
-                    report.minted_amount = proofs.iter().map(|proof| proof.amount.to_u64()).sum();
-                }
-                let delay = if refreshed.expiry > 0 && refreshed.expiry <= now {
-                    EXPIRED_QUOTE_INTERVAL_SECS
-                } else {
-                    POLL_INTERVAL_SECS
-                };
-                poll.quote_checks
-                    .insert(quote.id.clone(), now.saturating_add(delay + 1));
-            }
-            Ok(())
-        }
-        .await;
+        let checks = &mut poll.quote_checks;
+        let result = self
+            .finish_open_work(wallet, &mut report, checks, due)
+            .await;
 
         let completed = wallet_activity_now_unix();
         if let Err(error) = result {
@@ -135,5 +80,72 @@ impl CashuWalletService {
             )
             .await?;
         Ok(report)
+    }
+
+    /// Finishes what is still open at this mint, and collects one paid invoice.
+    pub(super) async fn finish_open_work(
+        &self,
+        wallet: &Wallet,
+        report: &mut CashuWalletStartupRecoveryReport,
+        quote_checks: &mut HashMap<String, u64>,
+        due: u64,
+    ) -> Result<()> {
+        let now = wallet_activity_now_unix();
+        let melts = wallet.finalize_pending_melts().await?;
+        report.finalized_melts = melts.len();
+        super::reviewed_lightning::finish_paid(self, wallet, &melts).await?;
+        let recovery = self.recover_wallet_sagas(wallet).await?;
+        if recovery.skipped > 0 {
+            let waits_for_mint = self.has_unsettled_requests(wallet).await?;
+            report.warnings.push(match waits_for_mint {
+                true => CashuPaymentUnsettled.to_string(),
+                false => "A reviewed payment is awaiting confirmation; its original reservation was preserved".into(),
+            });
+        }
+        report.recovered_sagas = recovery.recovered;
+        report.compensated_sagas = recovery.compensated;
+        report.pending_sagas = recovery.skipped;
+        report.failed_sagas = recovery.failed;
+        anyhow::ensure!(
+            recovery.failed == 0,
+            "Cashu wallet recovery has pending failures"
+        );
+        let recovered = super::reservations::recover_orphaned_reservations(wallet).await?;
+        if recovered > 0 {
+            report
+                .recovered_reserved_amounts
+                .insert(wallet.unit.to_string(), recovered);
+        }
+
+        let quotes = wallet.get_unissued_mint_quotes().await?;
+        quote_checks.retain(|id, _| quotes.iter().any(|quote| quote.id == *id));
+        // One quote per wallet per pass; a backlog of abandoned invoices must
+        // not turn one refresh into a burst. Live invoices take priority.
+        let quote = quotes
+            .iter()
+            .filter(|quote| quote_checks.get(&quote.id).copied().unwrap_or(0) <= due)
+            .min_by_key(|quote| {
+                (
+                    quote.expiry > 0 && quote.expiry <= now,
+                    quote_checks.get(&quote.id).copied().unwrap_or(0),
+                    &quote.id,
+                )
+            });
+        if let Some(quote) = quote {
+            // Unlike mint_unissued_quotes, this propagates a failed status
+            // check instead of swallowing it and continuing through all quotes.
+            let refreshed = wallet.check_mint_quote_status(&quote.id).await?;
+            if refreshed.amount_mintable() > Amount::ZERO {
+                let proofs = self.issue(wallet, &quote.id).await?;
+                report.minted_amount = proofs.iter().map(|proof| proof.amount.to_u64()).sum();
+            }
+            let delay = if refreshed.expiry > 0 && refreshed.expiry <= now {
+                EXPIRED_QUOTE_INTERVAL_SECS
+            } else {
+                POLL_INTERVAL_SECS
+            };
+            quote_checks.insert(quote.id.clone(), now.saturating_add(delay + 1));
+        }
+        Ok(())
     }
 }

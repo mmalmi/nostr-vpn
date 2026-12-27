@@ -458,3 +458,45 @@ pub(super) async fn reserved_intents(
         .filter_map(|record| record.intent.as_ref().map(|intent| intent.operation_id))
         .collect())
 }
+
+/// Payments that ended while nobody waited for them.
+pub(super) async fn finish_paid(
+    service: &CashuWalletService,
+    wallet: &cdk::Wallet,
+    ended: &[cdk_common::common::FinalizedMelt],
+) -> Result<()> {
+    let (mint, mut journal) = (wallet.mint_url.to_string(), load(service).await?);
+    let mut results = Vec::new();
+    for (quote_id, record) in &mut journal {
+        let (None, Some(intent)) = (&record.result, &record.intent) else {
+            continue;
+        };
+        if record.review.mint_url != mint {
+            continue;
+        }
+        let quote = wallet.localstore.get_melt_quote(quote_id).await?;
+        if quote.is_none_or(|quote| quote.state != MeltQuoteState::Paid) {
+            continue;
+        }
+        let melt = ended.iter().find(|melt| melt.quote_id() == quote_id);
+        let fee = melt.map(|melt| melt.fee_paid().to_u64().saturating_add(intent.swap_fee));
+        let result = CashuLightningResult {
+            mint_url: mint.clone(),
+            quote_id: quote_id.clone(),
+            operation_id: Some(intent.operation_id.to_string()),
+            amount_sat: record.review.amount_sat,
+            fee_sat: fee,
+            state: "paid".into(),
+        };
+        record.result = Some(result.clone());
+        results.push(result);
+    }
+    if results.is_empty() {
+        return Ok(());
+    }
+    save(service, &journal).await?;
+    for result in &results {
+        reconcile_activity(service, result).await?;
+    }
+    Ok(())
+}

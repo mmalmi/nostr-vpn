@@ -99,6 +99,16 @@ pub(super) fn coins_of(token: &Token) -> Result<Vec<PublicKey>> {
 }
 
 impl CashuWalletService {
+    /// Ends the sends in a backup that the original wallet has made since. Their coins are used, and the token never
+    /// was here.
+    pub(super) async fn end_sends_made_since(&self, wallet: &cdk::Wallet) -> Result<()> {
+        let (sends, used) = sends_that_paid(wallet).await?;
+        wallet.localstore.update_proofs(vec![], used).await?;
+        for send in sends {
+            end_send(wallet, send).await?;
+        }
+        Ok(())
+    }
     async fn requests(&self) -> Result<Vec<Request>> {
         let (primary, secondary, key) = PLACE;
         let noted = self.localstore().kv_read(primary, secondary, key).await?;
