@@ -461,12 +461,12 @@ impl CashuWalletService {
         Ok(covered.map(|request| request.operation).collect())
     }
     /// Turns coins into new ones, unless an earlier try did that already. When the answer gets lost, the mint is asked
-    /// what came of it.
-    pub(super) async fn settled(
+    /// what came of it. With an `AsyncFn` here, an app that runs the wallet on another thread does not compile.
+    pub(super) async fn settled<'a>(
         &self,
         wallet: &cdk::Wallet,
         look: Look<'_>,
-        work: impl AsyncFn() -> Result<u64>,
+        work: impl Fn() -> BoxFuture<'a, Result<u64>>,
     ) -> Result<Settled> {
         let earlier = self.in_time(wallet, self.came(wallet, look)).await;
         if let Some(amount) = earlier.context(CashuPaymentUnsettled)? {

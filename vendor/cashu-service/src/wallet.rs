@@ -5,6 +5,7 @@ use cdk::mint_url::MintUrl;
 use cdk::nuts::{CurrencyUnit, MeltQuoteState, MintQuoteState, PaymentMethod, Proof, State, Token};
 use cdk::wallet::{types::ProofInfo, ReceiveOptions, WalletRepository};
 use cdk::Amount;
+use futures::future::BoxFuture;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -664,19 +665,22 @@ impl CashuWalletService {
         // Saved before the mint is asked: money that comes after a restart needs its wallet.
         let wallet = ensure_sat_wallet(self.repository(), &mint_url).await?;
         let behind = self.require_restored_review(&normalized_mint).is_err();
-        let receive = async || {
-            if behind {
-                // Coins the original got since would be taken for this payment.
-                self.catch_up(&wallet).await?;
-            }
-            self.recover_wallet_sagas(&wallet)
-                .await
-                .context("Failed to recover Cashu wallet state before receiving payment")?;
-            let amount = wallet
-                .receive(encoded_token, ReceiveOptions::default())
-                .await
-                .context("Failed to receive Cashu payment token")?;
-            Ok(amount.to_u64())
+        let receive = || -> BoxFuture<'_, Result<u64>> {
+            let wallet = &wallet;
+            Box::pin(async move {
+                if behind {
+                    // Coins the original got since would be taken for this payment.
+                    self.catch_up(wallet).await?;
+                }
+                self.recover_wallet_sagas(wallet)
+                    .await
+                    .context("Failed to recover Cashu wallet state before receiving payment")?;
+                let amount = wallet
+                    .receive(encoded_token, ReceiveOptions::default())
+                    .await
+                    .context("Failed to receive Cashu payment token")?;
+                Ok(amount.to_u64())
+            })
         };
         let coins = coins_of(&token)?;
         let look = Look::Receive(&coins);
@@ -878,15 +882,18 @@ impl CashuWalletService {
         let operation_id = normalized_operation_id
             .parse()
             .context("Invalid Cashu send operation id")?;
-        let take_back = async || {
-            self.recover_wallet_sagas(&wallet)
-                .await
-                .context("Failed to recover Cashu wallet state before revoking payment")?;
-            let amount = wallet
-                .revoke_send(operation_id)
-                .await
-                .context("Failed to revoke Cashu payment token")?;
-            Ok(amount.to_u64())
+        let take_back = || -> BoxFuture<'_, Result<u64>> {
+            let wallet = &wallet;
+            Box::pin(async move {
+                self.recover_wallet_sagas(wallet)
+                    .await
+                    .context("Failed to recover Cashu wallet state before revoking payment")?;
+                let amount = wallet
+                    .revoke_send(operation_id)
+                    .await
+                    .context("Failed to revoke Cashu payment token")?;
+                Ok(amount.to_u64())
+            })
         };
         let look = Look::TakeBack(operation_id);
         let (Settled::Now(amount) | Settled::Earlier(amount)) =

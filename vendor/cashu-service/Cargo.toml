@@ -282,6 +282,11 @@ name = "mint_request_budget"
 path = "tests/mint_request_budget.rs"
 required-features = ["wallet"]
 
+[[test]]
+name = "wallet_on_another_thread"
+path = "tests/wallet_on_another_thread.rs"
+required-features = ["wallet"]
+
 [dependencies.sha2]
 version = "=0.10.9"
 optional = true
