@@ -62,8 +62,8 @@ public sealed partial class AppViewModel
         var shown = ActiveNetwork?.Id == networkId;
         if (await DispatchAsync(NativeActions.RemoveNetwork(networkId), "Deleting network") && shown)
         {
-            // Network options would otherwise carry on with another network.
-            Page = AppPage.Devices;
+            // The network's settings would otherwise carry on with another network.
+            Page = AppPage.Settings;
         }
     }
 

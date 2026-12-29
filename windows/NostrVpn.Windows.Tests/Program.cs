@@ -53,30 +53,69 @@ internal static class Program
 
         new NostrVpn.Windows.App().InitializeComponent();
         var shots = args.Length > 0 ? args[0] : null;
-        NetworkOptions(shots);
+        Settings(shots);
+        NetworkSettings(shots);
         Console.WriteLine($"WINDOWS_NETWORK_OPTIONS_OK: {_passed} cases");
 
         UpdateSteps(shots);
         Console.WriteLine($"WINDOWS_UPDATE_STEPS_OK: {_passed} cases");
     }
 
+    /// Settings lists every network and the pages below it, each with its status.
+    private static void Settings(string? shots)
+    {
+        var model = Create(accepted: true);
+        Set(model, "_nodeName", "laptop");
+        model.Page = AppPage.Settings;
+        Refresh(model, network => network.Name = "Home");
+        Require(model.SettingsNetworksTitle == "Networks"
+            && model.SettingsNetworkLinks.Select(link => (link.Title, link.Status)).SequenceEqual([("Home", ""), ("Cabin", "Inactive")]),
+            "every network has its own row");
+        Require(model.SettingsAppLinks.Select(link => link.Status).SequenceEqual(["Up to date", "No warnings", ""]),
+            "nothing needs attention");
+        Render(new SettingsPages { DataContext = model }, shots, "settings");
+        var rows = model.SettingsNetworkLinks;
+        Refresh(model, network => network.Name = "Home");
+        Require(ReferenceEquals(rows, model.SettingsNetworkLinks), "a refresh without news keeps the rows and their focus");
+
+        model.OpenSettingsLink(rows[1]);
+        Require(model.Page == AppPage.NetworkSettings && model.ActiveNetwork!.Id == "other-network",
+            "a network's row opens that network");
+        foreach (var link in model.SettingsAppLinks)
+        {
+            model.OpenSettingsLink(link);
+            Require(model.Page == link.Page, $"{link.Title} opens its own page");
+            Render(new SettingsPages { DataContext = model }, shots, $"settings-{link.Page}");
+        }
+
+        Refresh(model, network => network.DnsBlocked = true, state =>
+        {
+            state.ServiceSupported = true;
+            state.Health.Add(new NativeHealthIssue { Severity = "warning", Summary = "No route" });
+        });
+        Require(model.SettingsNetworkLinks[0] is { Status: "DNS problem", Attention: true }
+            && model.SettingsAppLinks[0] is { Status: "Service missing", Attention: true }
+            && model.SettingsAppLinks[1] is { Status: "1 warning", Attention: true }, "problems show on the row that explains them");
+        model.Page = AppPage.Settings;
+        Render(new SettingsPages { DataContext = model }, shots, "settings-attention");
+        Pass("settings pages");
+    }
+
     /// DNS, access rules and shared networks stay quiet until they are in use,
     /// and a refresh never replaces what someone is still typing.
-    private static void NetworkOptions(string? shots)
+    private static void NetworkSettings(string? shots)
     {
         var model = Create(accepted: true);
         Refresh(model, network => network.PolicyExampleToml = "example");
         Require(model.ShowNetworkDns && !model.ShowNetworkDnsOverride && model.NetworkDnsServers.Count == 0
             && model.CanAddDnsServer && model.NetworkPolicySummaryDisplay == "Off" && model.ShowNetworkPolicyExample,
             "an admin starts with nothing in use");
-        Require(model.SavedNetworks.Single().Id == "other-network" && model.SavedNetworksTitle == "Saved networks (1)",
-            "saved networks leave out the one on screen");
-        Render(new NetworkControlsSection { DataContext = model }, shots, "network-options-unused");
+        Render(new NetworkControlsSection { DataContext = model }, shots, "network-settings-unused");
 
         Refresh(model, network => network.LocalIsAdmin = false);
-        Require(!model.ShowNetworkDns && !model.ShowAccessRules && model.NetworkOptionsSubtitle.Contains("Only admins"),
+        Require(!model.ShowNetworkDns && !model.ShowAccessRules,
             "other people do not see options that are not in use");
-        Render(new NetworkControlsSection { DataContext = model }, shots, "network-options-member");
+        Render(new NetworkControlsSection { DataContext = model }, shots, "network-settings-member");
         Refresh(model, network =>
         {
             network.DnsBlocked = true;
@@ -119,17 +158,19 @@ internal static class Program
             "saved rules load into the editor");
         model.NetworkNameDraft = "Home";
         model.NetworkMeshIdDraft = "1234-5678-9abc-def0";
-        Render(new NetworkControlsSection { DataContext = model }, shots, "network-options");
-        Render(Expanded(new NetworkControlsSection { DataContext = model }), shots, "network-options-open");
+        Render(new NetworkControlsSection { DataContext = model }, shots, "network-settings");
+        Render(Expanded(new NetworkControlsSection { DataContext = model }), shots, "network-settings-open");
         Render(new DeviceNetworkControls { DataContext = model }, shots, "device-network");
         Render(Expanded(new DeviceNetworkControls { DataContext = model }), shots, "device-network-open");
         Pass("network options in use");
     }
 
-    private static void Refresh(AppViewModel model, Action<NativeNetworkState> change)
+    private static void Refresh(
+        AppViewModel model, Action<NativeNetworkState> change, Action<NativeAppState>? changeState = null)
     {
         var state = State(accepted: true);
         change(state.Networks[0]);
+        changeState?.Invoke(state);
         typeof(AppViewModel).GetProperty(nameof(AppViewModel.State))!
             .GetSetMethod(nonPublic: true)!.Invoke(model, [state]);
     }

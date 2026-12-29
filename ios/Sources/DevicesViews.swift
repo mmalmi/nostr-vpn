@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 struct DevicesPage: View {
     @ObservedObject var model: AppModel
     let network: NetworkState?
+    let onOpenNetworkSettings: (String) -> Void
     @State private var addDevicePresented = false
-    @State private var pendingNetworkRemoval: NetworkState?
 
     var body: some View {
         ScrollView {
@@ -21,7 +21,7 @@ struct DevicesPage: View {
                     )
                 }
                 if let network {
-                    NetworkDnsWarning(network: network)
+                    NetworkDnsWarning(network: network) { onOpenNetworkSettings(network.id) }
                     if !network.enabled {
                         Button {
                             model.dispatch(
@@ -49,15 +49,6 @@ struct DevicesPage: View {
                     ForEach(sortedParticipants(network.participants, state: model.state)) { participant in
                         ParticipantRow(model: model, network: network, participant: participant)
                     }
-                    NetworkOptionsLink(model: model, network: network)
-                        .padding(.top, 8)
-                    Button(role: .destructive) {
-                        pendingNetworkRemoval = network
-                    } label: {
-                        Label("Delete network", systemImage: "trash")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
                 } else {
                     NoticeCard(text: "No network")
                 }
@@ -82,23 +73,6 @@ struct DevicesPage: View {
                         }
                 }
             }
-        }
-        .confirmationDialog(
-            "Delete \(pendingNetworkRemoval?.displayName ?? "network")?",
-            isPresented: Binding(
-                get: { pendingNetworkRemoval != nil },
-                set: { if !$0 { pendingNetworkRemoval = nil } }
-            ),
-            titleVisibility: .visible,
-            presenting: pendingNetworkRemoval
-        ) { network in
-            Button("Delete", role: .destructive) {
-                model.dispatch(NativeActions.removeNetwork(network.id), status: "Deleting network")
-                pendingNetworkRemoval = nil
-            }
-            Button("Cancel", role: .cancel) { pendingNetworkRemoval = nil }
-        } message: { _ in
-            Text("Removes the network from this device. You can link it again later.")
         }
     }
 

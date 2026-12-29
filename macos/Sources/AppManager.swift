@@ -157,10 +157,6 @@ final class AppManager: ObservableObject {
         state.networks.first(where: { $0.enabled })
     }
 
-    var inactiveNetworks: [NativeNetworkState] {
-        state.networks.filter { !$0.enabled }
-    }
-
     var serviceUpdateRecommended: Bool {
         Self.serviceUpdateRecommended(in: state)
     }

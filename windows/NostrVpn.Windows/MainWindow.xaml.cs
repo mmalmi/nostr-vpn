@@ -5,7 +5,6 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Navigation;
 using NostrVpn.Windows.Core;
 using NostrVpn.Windows.Services;
 using NostrVpn.Windows.ViewModels;
@@ -28,12 +27,6 @@ public partial class MainWindow : Window
     }
 
     private AppViewModel ViewModel => (AppViewModel)DataContext;
-
-    private void OpenHyperlink_RequestNavigate(object sender, RequestNavigateEventArgs e)
-    {
-        Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
-        e.Handled = true;
-    }
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
@@ -201,6 +194,13 @@ public partial class MainWindow : Window
         var addItem = new MenuItem { Header = "Add network" };
         addItem.Click += (_, _) => ViewModel.ShowAddNetworkCommand.Execute(null);
         menu.Items.Add(addItem);
+        if (ViewModel.HasActiveNetwork)
+        {
+            // A plain string header would read "_" in a name as a shortcut key.
+            var settingsItem = new MenuItem { Header = new TextBlock { Text = $"{ViewModel.ActiveNetworkName} settings" } };
+            settingsItem.Click += (_, _) => ViewModel.ShowNetworkSettingsCommand.Execute(null);
+            menu.Items.Add(settingsItem);
+        }
         menu.IsOpen = true;
     }
 
@@ -448,22 +448,6 @@ public partial class MainWindow : Window
     {
         await ViewModel.SavePaidExitPriceAsync();
     }
-    private async void RelayEnabled_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox { Tag: NativeRelayState relay } checkBox)
-        {
-            await ViewModel.SetRelayEnabledAsync(relay, checkBox.IsChecked == true);
-        }
-    }
-
-    private async void RemoveRelay_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is Button { Tag: NativeRelayState relay })
-        {
-            await ViewModel.RemoveRelayAsync(relay);
-        }
-    }
-
     private async void WireguardExit_Click(object sender, RoutedEventArgs e)
     {
         await ViewModel.SelectWireGuardUpstreamExitAsync();
@@ -479,83 +463,9 @@ public partial class MainWindow : Window
         await ViewModel.SelectPaidAutomaticExitAsync();
     }
 
-    private async void WalletFiatEnabled_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetWalletFiatEnabledAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void WalletFiatCurrency_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (sender is ComboBox { SelectedItem: ComboBoxItem item }
-            && item.Content is string currency
-            && !string.Equals(currency, ViewModel.State.WalletFiatCurrency, StringComparison.Ordinal))
-        {
-            await ViewModel.SetWalletFiatCurrencyAsync(currency);
-        }
-    }
-
     private async void PaidManualExit_Click(object sender, RoutedEventArgs e)
     {
         await ViewModel.SelectPaidManualExitAsync();
-    }
-
-    private async void Autoconnect_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetAutoconnectAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void FipsHostTunnel_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetFipsHostTunnelAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void ConnectToNonRosterFipsPeers_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetConnectToNonRosterFipsPeersAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void FipsNostrDiscoveryEnabled_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetFipsNostrDiscoveryEnabledAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void FipsBootstrapEnabled_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetFipsBootstrapEnabledAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void LaunchOnStartup_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetLaunchOnStartupAsync(checkBox.IsChecked == true);
-        }
-    }
-
-    private async void CloseToTray_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is CheckBox checkBox)
-        {
-            await ViewModel.SetCloseToTrayAsync(checkBox.IsChecked == true);
-        }
     }
 
     private static T? FindParent<T>(DependencyObject child) where T : DependencyObject

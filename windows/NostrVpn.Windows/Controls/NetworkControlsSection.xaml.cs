@@ -8,8 +8,8 @@ using NostrVpn.Windows.ViewModels;
 namespace NostrVpn.Windows.Controls;
 
 /// Everything that belongs to a network as a whole: its name and ID, DNS, access
-/// rules, shared networks and the other saved networks. Most people never need
-/// these, so they live one level below Devices.
+/// rules and shared networks. Most people never need these, so they live one
+/// level below Settings.
 public partial class NetworkControlsSection : UserControl
 {
     public NetworkControlsSection()

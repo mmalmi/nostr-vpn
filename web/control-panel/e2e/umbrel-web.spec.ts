@@ -195,23 +195,21 @@ test('bundled UI loads, navigates, renders QR, and stays responsive', async ({ p
     expect(exitToggleBox?.width).toBeLessThanOrEqual(40);
     expect(exitToggleBox?.height).toBeLessThanOrEqual(24);
 
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await expect(page.getByRole('heading', { name: 'This Device' })).toBeVisible();
-    await expect(page.getByLabel('DNS Suffix')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
+    await expect(page.getByLabel('Device name')).toBeVisible();
     await expect(page.getByLabel('Start VPN automatically')).toBeVisible();
+    await expect(page.getByText('Roster FIPS')).toHaveCount(0);
+    await page.getByRole('button', { name: /^Diagnostics/ }).click();
+    await expect(page.getByText('Roster FIPS')).toBeVisible();
+    await expect(page.getByText('Other FIPS')).toBeVisible();
+    await page.getByRole('button', { name: 'Back to Settings' }).click();
+    await page.getByRole('button', { name: /^Advanced/ }).click();
+    await expect(page.getByLabel('DNS Suffix')).toHaveCount(0);
     await expect(page.getByLabel('Route npub.fips outside VPN')).toBeVisible();
     await expect(page.getByLabel('Your public FIPS address')).toBeDisabled();
     await expect(page.getByLabel('Public .fips inbound TCP ports')).toBeDisabled();
     await expect(page.getByLabel('Connect to non-roster FIPS peers')).toBeVisible();
-    const diagnosticsPanel = page.locator('.diagnostics-panel');
-    const diagnosticsToggle = page.getByRole('button', { name: /Diagnostics/ });
-    await expect(diagnosticsPanel).toBeVisible();
-    await expect(diagnosticsToggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(diagnosticsPanel.getByText('Roster FIPS')).toBeHidden();
-    await diagnosticsToggle.click();
-    await expect(diagnosticsToggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(diagnosticsPanel.getByText('Roster FIPS')).toBeVisible();
-    await expect(diagnosticsPanel.getByText('Other FIPS')).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');

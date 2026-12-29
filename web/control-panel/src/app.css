@@ -194,7 +194,7 @@ code {
 }
 
 .section-heading p.blocked,
-.list-header p.blocked,
+.text-button.blocked,
 .settings-panel-help.blocked {
   color: var(--bad);
 }
@@ -391,6 +391,11 @@ code {
   stroke-linejoin: round;
 }
 
+.header-icon-button svg.filled {
+  fill: currentColor;
+  stroke: none;
+}
+
 .secondary-button.primary,
 .small-button.primary,
 .header-icon-button.primary {
@@ -549,51 +554,77 @@ code {
   font-size: 1.05rem;
 }
 
-.section-toggle {
+.settings-links {
+  display: grid;
+  margin: 0 -10px -8px;
+}
+
+.settings-link {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
   width: 100%;
-  padding: 0;
+  min-height: 48px;
+  padding: 8px 10px;
   border: 0;
+  border-radius: 8px;
   color: var(--text-primary);
   background: transparent;
   text-align: left;
 }
 
-.section-toggle h3 {
-  margin: 0;
-  font-size: 1.05rem;
-  letter-spacing: 0;
+.settings-link:hover {
+  background: var(--control-hover);
 }
 
-.section-toggle p {
-  margin: 4px 0 0;
+.settings-link-text {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-link-text strong {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-link-text span,
+.settings-link-value {
   color: var(--text-secondary);
 }
 
-.chevron-icon {
+.settings-link-text span {
+  font-size: 0.85rem;
+}
+
+.settings-link-value {
   flex: 0 0 auto;
-  width: 16px;
-  height: 16px;
-  margin-top: 3px;
-  stroke: currentColor;
+}
+
+.settings-link-value.attention {
+  color: var(--warn);
+}
+
+.link-chevron {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  stroke: var(--text-secondary);
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   fill: none;
-  transition: transform 0.15s ease;
 }
 
-.chevron-icon.open {
-  transform: rotate(180deg);
-}
-
-.diagnostics-body {
-  display: grid;
-  gap: 14px;
-  margin-top: 16px;
+.text-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
 }
 
 .detail-list,

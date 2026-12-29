@@ -28,7 +28,7 @@ TUN packet APIs directly to the Rust mobile tunnel.
 | Device detail, alias, endpoint hints, admin, and removal | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
 | Direct, WireGuard, and trusted-device Internet sources   | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
 | Exit leak protection and exit DNS policy                 | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
-| Network options: DNS, access rules, shared networks      | Devices page            | Devices page                 | Devices page                             | Devices page                 | Devices page                                 |
+| Network settings: DNS, access rules, shared networks     | Settings page           | Settings page                | Settings page                            | Settings page                | Settings page                                |
 | Diagnostics, relay, FIPS, and device settings            | Yes                     | Yes                          | Yes                                      | Yes                          | Yes                                          |
 | Deep links into an already-running app                   | Yes                     | Yes                          | Yes                                      | Android task routing         | iOS scene routing                            |
 | Desktop service and CLI management                       | Yes                     | Yes                          | Yes                                      | N/A                          | N/A                                          |
@@ -41,17 +41,27 @@ stubs. `just mobile-test-kit-device` exercises physical TUN traffic, and
 `just mobile-test-kit-exit` verifies the production WireGuard exit/DNS path. See
 [Mobile Test Kit](mobile-test-kit.md) for the evidence boundary.
 
-## Network options
+## Settings
+
+Settings is one short page on every platform, the web panel included: the
+device's name and everyday switches, a row for each network, and rows for
+updates, diagnostics and Advanced. Each row opens a page below Settings and
+shows its status, so a problem is visible without opening it. Relays, finding
+peers, addresses and ports live under Advanced. Put new options on the page
+they belong to; add to Settings itself only what most people will change.
 
 DNS servers, DNS by domain, access rules and the shared-network switch live on
-one "Network options" page opened from Devices on every platform, the web panel
-included. Keep them out of Settings, which holds this device's own preferences.
-On desktop and the web panel the page also holds the network's name and ID, the
-other saved networks, and Delete at the bottom; phones show these on Devices.
-New networks are added from the network menu.
+the network's own page, which the network menu also opens as "<name> settings".
+On desktop and the web panel that page also holds the network's name and ID.
+Delete is at its bottom. On Linux the row is for the network in use, with the
+saved ones listed under it. New networks are added from the network menu.
 Sections that are not in use stay collapsed, and people who are not admins only
 see the ones in use. Custom IPs and shared networks for a single device sit in a
 collapsed section of that device's details.
+
+What decides how this device reaches the internet (its source, Exit DNS,
+WireGuard and the block switch) belongs on the Internet page, and how amounts
+are shown belongs on Wallet. Nostr Pubsub tuning is in the config file only.
 
 ## Intentional differences and remaining gaps
 

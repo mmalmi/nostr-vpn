@@ -51,11 +51,11 @@ async function open(page: Page, network: Partial<NetworkView> = {}) {
   return requests;
 }
 
-test('network options stay out of the way until opened from Devices', async ({ page }) => {
+test('a network has its own settings page, one press away', async ({ page }) => {
   const requests = await open(page);
   await expect(page.getByText('Network DNS')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Network options' }).click();
-  await expect(page.getByRole('heading', { name: 'Network options' })).toBeVisible();
+  await page.getByRole('button', { name: 'Home settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
   await expect(page.getByLabel('Use for all DNS lookups')).toHaveCount(0);
 
   await page.getByLabel('Add server').selectOption({ label: 'server.nvpn' });
@@ -66,13 +66,13 @@ test('network options stay out of the way until opened from Devices', async ({ p
   await expect(page.getByLabel('Use for all DNS lookups')).toHaveCount(0);
   expect(requests.at(-1)?.body).toEqual({ networkId: 'test', dnsNodeNpubs: [], dnsOverride: false });
 
-  await page.getByRole('button', { name: 'Back to Devices' }).click();
-  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
 });
 
 test('a change that is not saved flips its switch back', async ({ page }) => {
   await open(page);
-  await page.getByRole('button', { name: 'Network options' }).click();
+  await page.getByRole('button', { name: 'Home settings' }).click();
   await page.route('**/api/update_settings', (route) => route.fulfill({ status: 400, json: { error: 'Not saved' } }));
   const shared = page.getByLabel('Use networks shared by other devices');
   await shared.click();
@@ -82,7 +82,7 @@ test('a change that is not saved flips its switch back', async ({ page }) => {
 
 test('access rules start from an example and can be removed', async ({ page }) => {
   const requests = await open(page);
-  await page.getByRole('button', { name: 'Network options' }).click();
+  await page.getByRole('button', { name: 'Home settings' }).click();
   await page.getByText('Edit rules').click();
   const save = page.locator('.options').getByRole('button', { name: 'Save', exact: true });
   await expect(save).toBeDisabled();
@@ -100,7 +100,7 @@ test('access rules start from an example and can be removed', async ({ page }) =
 
 test('people who are not admins only see what is in use', async ({ page }) => {
   await open(page, { localIsAdmin: false });
-  await page.getByRole('button', { name: 'Network options' }).click();
+  await page.getByRole('button', { name: 'Home settings' }).click();
   await expect(page.getByText('Only admins can change DNS and access rules')).toBeVisible();
   await expect(page.getByLabel('Use networks shared by other devices')).toBeChecked();
   await expect(page.getByRole('heading', { name: 'Network DNS' })).toHaveCount(0);
@@ -109,14 +109,34 @@ test('people who are not admins only see what is in use', async ({ page }) => {
   await expect(page.getByText('Network ID', { exact: true })).toBeVisible();
 });
 
-test('the name, network ID and saved networks live here, not in Settings', async ({ page }) => {
-  const requests = await open(page);
-  await page.getByRole('button', { name: 'Settings' }).click();
-  await expect(page.getByRole('heading', { name: 'This Device' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Networks' })).toHaveCount(0);
+test('Settings stays short and lists every network', async ({ page }) => {
+  await open(page, { dnsBlocked: true, dnsStatusText: 'No DNS server is online' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByLabel('Device name')).toBeVisible();
+  for (const moved of ['Tunnel IP', 'Relay addresses', 'Connect to non-roster FIPS peers', 'Network ID']) {
+    await expect(page.getByLabel(moved)).toHaveCount(0);
+  }
 
+  await page.getByRole('button', { name: /^Diagnostics/ }).click();
+  await expect(page.getByText('Roster FIPS')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await page.getByRole('button', { name: /^Advanced/ }).click();
+  await expect(page.getByLabel('Tunnel IP')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await page.getByRole('button', { name: /^Cabin/ }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Cabin');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('button', { name: /^Home .*DNS problem$/ })).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Network' }).selectOption({ label: 'Home' });
   await page.getByRole('button', { name: 'Devices' }).click();
-  await page.getByRole('button', { name: 'Network options' }).click();
+  await page.getByRole('button', { name: 'No DNS server is online' }).click();
+  await expect(page.getByRole('heading', { name: 'Network DNS' })).toBeVisible();
+});
+
+test('a network is renamed, activated and deleted on its own page', async ({ page }) => {
+  const requests = await open(page);
+  await page.getByRole('button', { name: 'Home settings' }).click();
   const save = page.locator('.network-form').getByRole('button', { name: 'Save', exact: true });
   await expect(save).toBeDisabled();
   await page.getByLabel('Name', { exact: true }).fill('House');
@@ -125,15 +145,17 @@ test('the name, network ID and saved networks live here, not in Settings', async
   // The network ID was left alone, so it is not sent.
   expect(requests).toEqual([{ path: 'rename_network', body: { networkId: 'test', name: 'House' } }]);
 
-  await expect(page.getByRole('button', { name: 'Activate Cabin' })).toBeHidden();
-  await page.getByText('Saved networks (1)').click();
-  await page.getByRole('button', { name: 'Activate Cabin' }).click();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await page.getByRole('button', { name: /^Cabin .*Inactive$/ }).click();
+  await page.getByRole('button', { name: 'Activate' }).click();
+  await expect(page.getByRole('button', { name: 'Activate' })).toHaveCount(0);
   await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Cabin');
   await expect(page.getByLabel('Network ID', { exact: true })).toHaveValue('aabb-ccdd');
 
   page.on('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Delete this network' }).click();
-  await expect(page.getByRole('heading', { name: 'Devices' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Cabin/ })).toHaveCount(0);
   expect(requests.at(-1)).toEqual({ path: 'remove_network', body: { networkId: 'cabin' } });
 });
 

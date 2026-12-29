@@ -393,23 +393,11 @@ final class NostrVpnReleaseJoinUITests: XCTestCase {
         XCTAssertTrue(settings.waitForExistence(timeout: 5), "Settings tab was unavailable")
         settings.tap()
 
-        // The retained app may have left Settings at Diagnostics. LazyVStack
-        // removes earlier controls from the accessibility tree, so a missing
-        // switch does not tell us which direction to scroll. Start at the
-        // visible first card before traversing the settings in order.
-        let firstCard = app.staticTexts["This Device"].firstMatch
-        for _ in 0..<12 {
-            if firstCard.exists && firstCard.isHittable { break }
-            app.swipeDown()
-        }
-        XCTAssertTrue(
-            firstCard.exists && firstCard.isHittable,
-            "Settings did not return to its first card"
-        )
-
+        openSettingsPage("settings-advanced")
         setSwitchOn("fips-connect-non-roster")
         setSwitchOn("fips-nostr-discovery")
         setSwitchOn("fips-bootstrap")
+        XCTAssertTrue(ShippedUIInteraction.returnToSettings(in: app), "Advanced did not return to Settings")
 
         let vpnToggle = app.buttons.matching(identifier: "vpn-toggle").firstMatch
         XCTAssertTrue(vpnToggle.waitForExistence(timeout: 5), "VPN control was unavailable")
@@ -424,6 +412,7 @@ final class NostrVpnReleaseJoinUITests: XCTestCase {
             "Join carrier did not start after restoring its public settings"
         )
 
+        openSettingsPage("settings-diagnostics")
         let carrier = scrollTo("diagnostics-other-fips")
         XCTAssertTrue(
             waitUntil(timeout: setupTimeout) {
@@ -444,6 +433,16 @@ final class NostrVpnReleaseJoinUITests: XCTestCase {
         let detail = runtime.value as? String ?? ""
         emit("NVPN_RELEASE_JOIN_CLIENT_ONLY=\(detail.contains("Client routing active") ? 1 : 0)")
         app.tabBars.buttons["Devices"].tap()
+    }
+
+    private func openSettingsPage(_ identifier: String) {
+        // The retained app may have left Settings on one of its pages.
+        XCTAssertTrue(ShippedUIInteraction.returnToSettings(in: app), "Settings did not return to its first page")
+        scrollTo(identifier).tap()
+        XCTAssertTrue(
+            waitUntil(timeout: 5) { !self.element("autoconnect-toggle").exists },
+            "\(identifier) did not open"
+        )
     }
 
     private func setSwitchOn(_ identifier: String) {

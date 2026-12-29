@@ -147,12 +147,13 @@ test('a name edit sends only the name even when form submissions are disabled', 
   await api.reply(api.polls[0], initial);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const form = page.locator('.settings-form');
-  await form.getByLabel('Name', { exact: true }).fill('Kitchen');
+  await form.getByLabel('Device name').fill('Kitchen');
   await api.reply(await api.poll(), { ...initial, listenPort: 51234 });
   await form.getByRole('button', { name: 'Save settings' }).click();
   await expect.poll(() => api.actions.length).toBe(1);
   expect(api.actions[0].request().postDataJSON()).toEqual({ nodeName: 'Kitchen' });
   await api.reply(api.actions[0], { ...initial, nodeName: 'Kitchen', listenPort: 51234 });
+  await page.getByRole('button', { name: /^Advanced/ }).click();
   await expect(form.getByLabel('Listen Port')).toHaveValue('51234');
 });
 
@@ -162,27 +163,24 @@ test('settings validate edited numbers without blocking a rename on an unset por
   await api.reply(api.polls[0], initial);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const form = page.locator('.settings-form');
-  const name = form.getByLabel('Name', { exact: true });
+  const name = form.getByLabel('Device name');
   await name.fill('Kitchen');
   await name.press('Enter');
   await expect.poll(() => api.actions.length).toBe(1);
   expect(api.actions[0].request().postDataJSON()).toEqual({ nodeName: 'Kitchen' });
   await api.reply(api.actions[0], { ...initial, nodeName: 'Kitchen' });
 
+  await page.getByRole('button', { name: /^Advanced/ }).click();
   const save = form.getByRole('button', { name: 'Save settings' });
   await form.getByLabel('Listen Port').fill('65536');
   await save.click();
   await expect(page.locator('.notice-row.error')).toContainText('Listen port');
   await form.getByLabel('Listen Port').fill('51820');
-  await form.getByLabel('Pubsub fanout').fill('');
-  await save.click();
-  await expect(page.locator('.notice-row.error')).toContainText('Pubsub fanout');
   expect(api.actions).toHaveLength(1);
-  await form.getByLabel('Pubsub fanout').fill('3');
   await save.click();
   await expect.poll(() => api.actions.length).toBe(2);
-  expect(api.actions[1].request().postDataJSON()).toEqual({ listenPort: 51820, nostrPubsubFanout: 3 });
-  await api.reply(api.actions[1], { ...initial, nodeName: 'Kitchen', listenPort: 51820, nostrPubsubFanout: 3 });
+  expect(api.actions[1].request().postDataJSON()).toEqual({ listenPort: 51820 });
+  await api.reply(api.actions[1], { ...initial, nodeName: 'Kitchen', listenPort: 51820 });
 });
 
 for (const editor of ['settings', 'WireGuard', 'WireGuard import'] as const) {
@@ -195,7 +193,7 @@ for (const editor of ['settings', 'WireGuard', 'WireGuard import'] as const) {
       const form = settings ? page.locator('.settings-form') : page.locator('form').filter({
         has: page.getByRole('heading', { name: 'WireGuard Upstream' }),
       });
-      const field = form.getByLabel(settings ? 'Name' : 'Config', { exact: true });
+      const field = form.getByLabel(settings ? 'Device name' : 'Config', { exact: true });
       const save = form.getByRole('button', { name: settings ? 'Save settings' : 'Save', exact: true });
       const submitted = settings ? '  Device A  ' : '# Config A';
       const edited = settings ? 'Device B' : '# Config B';

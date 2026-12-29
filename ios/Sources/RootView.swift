@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var startVpnAfterDisclosure = false
     @State private var shownNetworkId: String?
     @State private var selectedTab = Self.initialTab()
+    @State private var settingsPath = Self.initialSettingsPath()
 
     private var shownNetwork: NetworkState? {
         if let shownNetworkId,
@@ -36,7 +37,8 @@ struct RootView: View {
             } else {
                 TabView(selection: $selectedTab) {
                     NavigationStack {
-                        DevicesPage(model: model, network: shownNetwork)
+                        DevicesPage(
+                            model: model, network: shownNetwork, onOpenNetworkSettings: openNetworkSettings)
                             .toolbar { networkSwitcherToolbar }
                     }
                     .tabItem { Label("Devices", systemImage: "circle.grid.2x2.fill") }
@@ -50,7 +52,7 @@ struct RootView: View {
                     .tabItem { Label("Internet", systemImage: "network") }
                     .tag(AppTab.internet)
 
-                    NavigationStack {
+                    NavigationStack(path: $settingsPath) {
                         SettingsPage(model: model)
                             .navigationTitle("Settings")
                             .toolbar { networkSwitcherToolbar }
@@ -135,6 +137,12 @@ struct RootView: View {
                !model.state.networks.contains(where: { $0.id == shownNetworkId }) {
                 self.shownNetworkId = nil
             }
+            // A page about a deleted network has nothing left to show.
+            if settingsPath.contains(where: { route in
+                route.networkId.map { id in !model.state.networks.contains { $0.id == id } } ?? false
+            }) {
+                settingsPath = []
+            }
         }
     }
 
@@ -145,7 +153,8 @@ struct RootView: View {
                 model: model,
                 shownNetwork: shownNetwork,
                 shownNetworkId: $shownNetworkId,
-                addNetworkPresented: $addNetworkPresented
+                addNetworkPresented: $addNetworkPresented,
+                onOpenSettings: openNetworkSettings
             )
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -159,6 +168,11 @@ struct RootView: View {
         }
     }
 
+    private func openNetworkSettings(_ networkId: String) {
+        settingsPath = [.network(networkId)]
+        selectedTab = .settings
+    }
+
     private func presentVpnDisclosure(startVpnAfterAccept: Bool) {
         startVpnAfterDisclosure = startVpnAfterAccept
         vpnDisclosurePresented = true
@@ -168,10 +182,18 @@ struct RootView: View {
         switch AppModel.screenshotTabArgument()?.lowercased() {
         case "internet", "exit", "exit-node", "exit-nodes", "routes", "routing":
             return .internet
-        case "settings", "diagnostics":
+        case "settings", "diagnostics", "advanced":
             return .settings
         default:
             return .devices
+        }
+    }
+
+    private static func initialSettingsPath() -> [SettingsRoute] {
+        switch AppModel.screenshotTabArgument()?.lowercased() {
+        case "diagnostics": return [.diagnostics]
+        case "advanced": return [.advanced]
+        default: return []
         }
     }
 }
@@ -191,6 +213,7 @@ private struct NetworkSwitcher: View {
     let shownNetwork: NetworkState?
     @Binding var shownNetworkId: String?
     @Binding var addNetworkPresented: Bool
+    let onOpenSettings: (String) -> Void
 
     var body: some View {
         Menu {
@@ -200,6 +223,14 @@ private struct NetworkSwitcher: View {
                 Label("Add network", systemImage: "plus")
             }
             .accessibilityIdentifier("add-network-open")
+            if let shownNetwork {
+                Button {
+                    onOpenSettings(shownNetwork.id)
+                } label: {
+                    Label("\(shownNetwork.displayName) settings", systemImage: "gearshape.fill")
+                }
+                .accessibilityIdentifier("network-settings-open")
+            }
             if !model.state.networks.isEmpty {
                 Divider()
             }

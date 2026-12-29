@@ -9,9 +9,9 @@
     </Style>
   </UserControl.Resources>
   <StackPanel>
-    <Button Content="Back to Devices" Command="{Binding ShowDevicesCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.AutomationId="NetworkOptionsBack" />
-    <TextBlock Text="Network options" FontSize="22" FontWeight="SemiBold" />
-    <TextBlock Text="{Binding NetworkOptionsSubtitle}" Style="{StaticResource Hint}" Margin="0,4,0,14" />
+    <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.AutomationId="NetworkSettingsBack" />
+    <TextBlock Text="{Binding ActiveNetworkName}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,14" />
+    <TextBlock Text="Only admins can change DNS and access rules" Style="{StaticResource Hint}" Margin="0,-10,0,14" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource InverseBoolToVisibility}}" />
 
     <Border Style="{StaticResource Card}">
       <StackPanel>
@@ -148,24 +148,6 @@
           </StackPanel>
         </Expander>
       </StackPanel>
-    </Border>
-
-    <Border Style="{StaticResource Card}" Visibility="{Binding ShowSavedNetworks, Converter={StaticResource BoolToVisibility}}">
-      <Expander Header="{Binding SavedNetworksTitle}">
-        <ItemsControl ItemsSource="{Binding SavedNetworks}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate>
-              <DockPanel Margin="0,8,0,0">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                  <Button Content="Activate" Command="{Binding DataContext.ActivateInactiveNetworkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding Id}" Margin="0,0,8,0" />
-                  <Button Content="Remove" Tag="{Binding Id}" Click="RemoveNetwork_Click" />
-                </StackPanel>
-                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-              </DockPanel>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-      </Expander>
     </Border>
 
     <Button Content="Delete this network" HorizontalAlignment="Left" Tag="{Binding ActiveNetwork.Id}" Click="RemoveNetwork_Click" />

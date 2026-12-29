@@ -1,5 +1,5 @@
 #[cfg(test)]
-mod network_options_tests {
+mod network_settings_tests {
     use super::*;
 
     fn all<T: IsA<gtk::Widget>>(root: &gtk::Widget) -> Vec<T> {
@@ -52,18 +52,18 @@ mod network_options_tests {
     }
 
     #[test]
-    fn network_options_open_from_devices_and_keep_unsaved_rules() {
-        if std::env::var_os("NVPN_NETWORK_OPTIONS_UI_TEST").is_none() {
+    fn network_settings_open_from_settings_and_keep_unsaved_rules() {
+        if std::env::var_os("NVPN_NETWORK_SETTINGS_UI_TEST").is_none() {
             let directory = std::env::temp_dir()
-                .join(format!("nvpn-network-options-test-{}", std::process::id()));
+                .join(format!("nvpn-network-settings-test-{}", std::process::id()));
             std::fs::create_dir_all(&directory).unwrap();
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
-                    "network_options_tests::network_options_open_from_devices_and_keep_unsaved_rules",
+                    "network_settings_tests::network_settings_open_from_settings_and_keep_unsaved_rules",
                     "--nocapture",
                 ])
-                .env("NVPN_NETWORK_OPTIONS_UI_TEST", "1")
+                .env("NVPN_NETWORK_SETTINGS_UI_TEST", "1")
                 .env("NVPN_APP_DATA_DIR", &directory)
                 .env("NVPN_CLI_PATH", "/bin/false")
                 .env("G_DEBUG", "fatal-criticals")
@@ -75,7 +75,7 @@ mod network_options_tests {
 
         adw::init().unwrap();
         let application = adw::Application::new(
-            Some("fi.siriusbusiness.nvpn.options-tests"),
+            Some("fi.siriusbusiness.nvpn.settings-tests"),
             gio::ApplicationFlags::NON_UNIQUE,
         );
         application.register(gio::Cancellable::NONE).unwrap();
@@ -113,27 +113,48 @@ mod network_options_tests {
         model.drafts.sync_from_state(&state);
         let app = Rc::new(RefCell::new(model));
         render(&app);
-        assert!(!has_text(&content, "Access rules"), "Devices stays free of network options");
+        assert!(!has_text(&content, "Access rules"), "Devices stays free of network settings");
 
-        find_named_control(content.upcast_ref(), "nvpn-network-options-open")
-            .and_downcast::<gtk::Button>()
-            .unwrap()
-            .emit_clicked();
-        assert!(app.borrow().page == Page::NetworkOptions);
-        assert!(has_text(&content, "Off"));
-        assert!(!has_text(&content, "Use for all DNS lookups"), "nothing to switch on yet");
-        assert!(!expander(&content, "DNS by domain").is_expanded());
-        assert!(!expander(&content, "Edit rules").is_expanded());
+        let open = |name: &str| {
+            find_named_control(content.upcast_ref(), name)
+                .and_downcast::<gtk::Button>()
+                .unwrap_or_else(|| panic!("no {name}"))
+                .emit_clicked()
+        };
+        set_page(&app, Page::Settings);
+        // Settings itself stays short: the rest is one press away.
+        for moved in ["Relays", "Finding peers", "System", "Tunnel IP", "Runtime"] {
+            assert!(!has_text(&content, moved), "{moved} belongs on its own page");
+        }
+        for (row, page, text) in [
+            ("nvpn-settings-Updates", Page::Updates, "System"),
+            ("nvpn-settings-Diagnostics", Page::Diagnostics, "Runtime"),
+            ("nvpn-settings-Advanced", Page::Advanced, "Finding peers"),
+        ] {
+            open(row);
+            assert!(app.borrow().page == page && has_text(&content, text));
+            open("nvpn-settings-back");
+            assert!(app.borrow().page == Page::Settings);
+        }
 
-        // The network's own name and ID, and the networks kept for later.
-        // The saved network has a name field as well.
-        assert_eq!(count(&content, "Name"), 2);
-        button(&content, "Delete network");
+        // The networks kept for later are listed with the one in use.
         let saved = expander(&content, "Saved networks (1)");
         assert!(!saved.is_expanded());
         let saved = saved.child().and_downcast::<gtk::Box>().unwrap();
         assert!(has_text(&saved, "Cabin") && !has_text(&saved, "Home"));
         button(&saved, "Activate");
+
+        open("nvpn-settings-NetworkSettings");
+        assert!(app.borrow().page == Page::NetworkSettings);
+        assert!(has_text(&content, "Off"));
+        assert!(!has_text(&content, "Use for all DNS lookups"), "nothing to switch on yet");
+        assert!(!expander(&content, "DNS by domain").is_expanded());
+        assert!(!expander(&content, "Edit rules").is_expanded());
+
+        // Only the network this page is about.
+        assert_eq!(count(&content, "Name"), 1);
+        assert!(!has_text(&content, "Cabin"));
+        button(&content, "Delete network");
 
         expander(&content, "Edit rules").set_expanded(true);
         let rules = || expander(&content, "Edit rules").child().and_downcast::<gtk::Box>().unwrap();
@@ -176,13 +197,20 @@ mod network_options_tests {
         render(&app);
         assert!(has_text(&content, "Shared networks"));
         assert!(!has_text(&content, "Network DNS") && !has_text(&content, "Access rules"));
-        assert_eq!(count(&content, "Name"), 1, "only the saved network, which is ours");
+        assert_eq!(count(&content, "Name"), 0);
         assert!(has_text(&content, "1234-5678"));
 
-        button(&content, "Devices").emit_clicked();
-        assert!(app.borrow().page == Page::Devices);
+        button(&content, "Settings").emit_clicked();
+        assert!(app.borrow().page == Page::Settings);
 
-        set_page(&app, Page::Settings);
-        assert!(!has_text(&content, "Networks") && !has_text(&content, "Network ID"));
+        // The network menu leads to the same page from anywhere.
+        set_page(&app, Page::Devices);
+        let sidebar = app.borrow().sidebar.clone();
+        let menu = all::<gtk::MenuButton>(sidebar.upcast_ref()).remove(0);
+        find_named_control(&menu.popover().unwrap().child().unwrap(), "nvpn-network-settings-open")
+            .and_downcast::<gtk::Button>()
+            .unwrap()
+            .emit_clicked();
+        assert!(app.borrow().page == Page::NetworkSettings);
     }
 }

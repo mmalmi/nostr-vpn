@@ -16,6 +16,149 @@ extension RootView {
         }
     }
 
+    var connectionSettings: some View {
+        surface {
+            settingsToggleRow("Block internet if selected source disconnects", isOn: Binding(
+                get: { state.exitNodeLeakProtection },
+                set: { manager.setExitNodeLeakProtection($0) }
+            ), disabled: manager.actionInFlight)
+        }
+    }
+
+    var exitDnsSettings: some View {
+        surface {
+            sectionHeader("Exit DNS", systemImage: "lock.shield")
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text("MagicDNS stays local. Public DNS follows this policy while an internet exit is active.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Picker("Mode", selection: $exitDnsMode) {
+                Text("Automatic (recommended)").tag("automatic")
+                Text("Encrypted DNS").tag("encrypted")
+                Text("DNS through exit").tag("through_exit")
+            }
+            .accessibilityIdentifier("exit-dns-mode")
+
+            if exitDnsMode == "encrypted" {
+                Picker("Provider", selection: $exitDnsDohProvider) {
+                    Text("Cloudflare").tag("cloudflare")
+                    Text("Quad9").tag("quad9")
+                    Text("Custom DoH").tag("custom")
+                }
+                .accessibilityIdentifier("exit-dns-provider")
+                if exitDnsDohProvider == "custom" {
+                    TextField("HTTPS DoH URL", text: $exitDnsCustomDohUrl)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("exit-dns-custom-url")
+                    TextField("Bootstrap IPs, comma separated", text: $exitDnsCustomDohBootstrapIps)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("exit-dns-bootstrap-ips")
+                }
+            } else if exitDnsMode == "through_exit" {
+                TextField("DNS server IPs, comma separated", text: $exitDnsThroughExitServers)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("exit-dns-through-servers")
+                Text("These DNS packets are sent only through the selected exit.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Uses WireGuard profile DNS when supplied; otherwise Cloudflare encrypted DNS.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Button {
+                manager.saveExitDnsSettings(
+                    mode: exitDnsMode,
+                    provider: exitDnsDohProvider,
+                    customUrl: exitDnsCustomDohUrl,
+                    bootstrapIps: exitDnsCustomDohBootstrapIps,
+                    throughExitServers: exitDnsThroughExitServers
+                )
+            } label: {
+                Label("Save Exit DNS", systemImage: "checkmark")
+            }
+            .disabled(manager.actionInFlight)
+            .accessibilityIdentifier("exit-dns-save")
+        }
+    }
+
+    var wireGuardUpstreamSettings: some View {
+        surface {
+            disclosureSection(
+                title: "WireGuard VPN",
+                systemImage: "network",
+                isExpanded: $wireGuardUpstreamExpanded,
+                font: .headline
+            ) {
+                wireGuardUpstreamEditor
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    var wireGuardUpstreamEditor: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Optional: paste a WireGuard config if you use a separate VPN provider.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            TextEditor(text: $wireguardExitConfig)
+                .font(.system(.body, design: .monospaced))
+                .frame(minHeight: 160)
+                .padding(6)
+                .background(Color(nsColor: .textBackgroundColor))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6)
+                        .stroke(Color(nsColor: .separatorColor))
+                )
+
+            HStack {
+                Button {
+                    manager.chooseWireGuardConfigFile()
+                } label: {
+                    Label("Import File", systemImage: "doc.badge.plus")
+                }
+                .disabled(manager.actionInFlight)
+
+                Button {
+                    manager.saveWireGuardExitConfig(wireguardExitConfig)
+                } label: {
+                    Label("Save", systemImage: "checkmark")
+                }
+                .disabled(manager.actionInFlight)
+            }
+        }
+    }
+
+    var internetPane: some View {
+        ScrollViewReader { proxy in
+            pageScroll {
+                pageTitle("Connection", "network")
+                VStack(alignment: .leading, spacing: 14) {
+                    if let activeNetwork {
+                        internetSection(activeNetwork)
+                    } else {
+                        internetChoiceSettings
+                    }
+                    connectionSettings
+                    wireGuardUpstreamSettings
+                        .id("internet-wireguard")
+                    exitDnsSettings
+                }
+            }
+            .onChange(of: wireGuardSetupRequested, initial: true) { _, requested in
+                if requested {
+                    wireGuardUpstreamExpanded = true
+                    proxy.scrollTo("internet-wireguard", anchor: .top)
+                    wireGuardSetupRequested = false
+                }
+            }
+        }
+    }
+
     var internetChoiceSettings: some View {
         return surface {
             sectionHeader("Connect through", systemImage: "network")
@@ -83,9 +226,7 @@ extension RootView {
                     }
                     if !state.wireguardExitConfigured {
                         Button("Set up") {
-                            wireGuardUpstreamExpanded = true
-                            settingsScrollToWireGuard = true
-                            selectedSidebarItem = .settings
+                            wireGuardSetupRequested = true
                         }
                         .accessibilityIdentifier("internet-wireguard-setup")
                     }

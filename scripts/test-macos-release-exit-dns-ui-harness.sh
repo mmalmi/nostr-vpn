@@ -195,10 +195,10 @@ if sidebar_calls != [
     "sidebar-devices",
     "sidebar-sharing",
     "sidebar-internet",
-    "sidebar-settings",
+    "sidebar-internet",
 ]:
     raise SystemExit(
-        "macOS DNS AX sidebar retry is not limited to the four idempotent "
+        "macOS DNS AX sidebar retry is not limited to the idempotent "
         f"navigation actions: {sidebar_calls}"
     )
 wait_window_body = driver[

@@ -11,9 +11,6 @@ fn sync_launch_on_startup_setting(app: &AppRef) {
 fn set_state(app: &AppRef, state: NativeAppState) {
     notify_file_transfers(app, &state);
     let mut model = app.borrow_mut();
-    if state.health.len() > model.state.health.len() {
-        model.diagnostics_expanded = true;
-    }
     model.tray.update(&state);
     model.state = state;
 }

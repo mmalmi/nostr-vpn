@@ -137,7 +137,7 @@ internal fun NostrVpnApp(
     importWireGuardConfigFile: () -> Unit,
 ) {
     var page by remember { mutableStateOf(Page.Devices) }
-    var optionsPage by remember { mutableStateOf<NetworkOptionsPage?>(null) }
+    var settingsPage by remember { mutableStateOf<SettingsPage?>(null) }
     var manualExitChooserOpen by remember { mutableStateOf(false) }
     var showAddDevice by remember { mutableStateOf(false) }
     var showAddNetwork by remember { mutableStateOf(false) }
@@ -165,15 +165,20 @@ internal fun NostrVpnApp(
             page = Page.Devices
         }
     }
-    // A page below Devices starts at its top; Devices keeps its place.
+    // A page below Settings starts at its top; Settings keeps its place.
     val pageListState = rememberLazyListState()
-    val openOptionsPage = optionsPage.takeIf { network != null && effectivePage == Page.Devices }
-    val listState = if (openOptionsPage == null) {
+    val openSettingsPage = settingsPage.takeIf { network != null && effectivePage == Page.Settings }
+    val listState = if (openSettingsPage == null) {
         pageListState
     } else {
-        key(openOptionsPage) { rememberLazyListState() }
+        key(openSettingsPage) { rememberLazyListState() }
     }
-    BackHandler(enabled = openOptionsPage != null) { optionsPage = openOptionsPage?.parent }
+    BackHandler(enabled = openSettingsPage != null) { settingsPage = openSettingsPage?.parent }
+    val openNetworkSettings = { id: String ->
+        shownNetworkId = id
+        settingsPage = SettingsPage.Network
+        page = Page.Settings
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -185,6 +190,7 @@ internal fun NostrVpnApp(
                     toggleVpn = toggleVpn,
                     onSelectNetwork = { shownNetworkId = it },
                     onAddNetwork = { showAddNetwork = true },
+                    onOpenSettings = openNetworkSettings,
                 )
             }
         },
@@ -199,7 +205,7 @@ internal fun NostrVpnApp(
                             selected = effectivePage == item,
                             onClick = {
                                 page = item
-                                optionsPage = null
+                                settingsPage = null
                             },
                             modifier = Modifier.mobileUiSelector(
                                 id = "navigation-${item.title.lowercase()}",
@@ -250,21 +256,27 @@ internal fun NostrVpnApp(
                 )
             } else {
                 when (effectivePage) {
-                    Page.Devices -> if (openOptionsPage != null) {
-                        networkOptionsPage(openOptionsPage, state, network, dispatch, dispatchSucceeded) {
-                            optionsPage = it
-                        }
-                    } else devicesPage(
+                    Page.Devices -> devicesPage(
                         state,
                         network,
                         dispatch,
                         onAddDevice = { showAddDevice = true },
-                        onOpenOptions = { optionsPage = NetworkOptionsPage.Overview },
-                        onDeleteNetwork = { pendingNetworkRemoval = network },
+                        onOpenNetworkSettings = { openNetworkSettings(network.id) },
                     )
                     Page.Internet -> internetPage(state, network, dispatch, importWireGuardConfigFile, manualExitChooserOpen) { manualExitChooserOpen = it }
                     Page.Wallet -> walletPage(state, qrJson, dispatch)
-                    Page.Settings -> settingsPage(state, dispatch, selfUpdateState, selfUpdateActions)
+                    Page.Settings -> settingsPage(
+                        openSettingsPage,
+                        state,
+                        network,
+                        dispatch,
+                        dispatchSucceeded,
+                        selfUpdateState,
+                        selfUpdateActions,
+                        onOpenNetwork = openNetworkSettings,
+                        onDeleteNetwork = { pendingNetworkRemoval = network },
+                        onNavigate = { settingsPage = it },
+                    )
                 }
             }
         }
@@ -305,6 +317,7 @@ internal fun NostrVpnApp(
             confirmButton = {
                 TextButton(onClick = {
                     dispatch(NativeActions.removeNetwork(target.id))
+                    settingsPage = null
                     pendingNetworkRemoval = null
                 }) {
                     Text("Delete", color = Color(0xFFB00020))
@@ -325,6 +338,7 @@ private fun MobileTopBar(
     toggleVpn: () -> Unit,
     onSelectNetwork: (String) -> Unit,
     onAddNetwork: () -> Unit,
+    onOpenSettings: (String) -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     Row(
@@ -376,6 +390,19 @@ private fun MobileTopBar(
                 }
                 if (state.networks.isNotEmpty()) {
                     HorizontalDivider()
+                }
+                network?.let { shown ->
+                    DropdownMenuItem(
+                        text = { Text("${networkTitle(shown)} settings") },
+                        onClick = {
+                            menuExpanded = false
+                            onOpenSettings(shown.id)
+                        },
+                        modifier = Modifier.mobileUiSelector(
+                            id = "network-settings-open",
+                            description = "Network settings",
+                        ),
+                    )
                 }
                 DropdownMenuItem(
                     text = { Text("Add network") },

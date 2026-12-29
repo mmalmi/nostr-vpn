@@ -47,4 +47,22 @@ public partial class WalletView : UserControl
             ViewModel.CopyText(value);
         }
     }
+
+    private async void WalletFiatEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is CheckBox checkBox)
+        {
+            await ViewModel.SetWalletFiatEnabledAsync(checkBox.IsChecked == true);
+        }
+    }
+
+    private async void WalletFiatCurrency_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (sender is ComboBox { SelectedItem: ComboBoxItem item }
+            && item.Content is string currency
+            && !string.Equals(currency, ViewModel.State.WalletFiatCurrency, StringComparison.Ordinal))
+        {
+            await ViewModel.SetWalletFiatCurrencyAsync(currency);
+        }
+    }
 }

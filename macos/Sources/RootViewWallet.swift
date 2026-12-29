@@ -50,6 +50,30 @@ extension RootView {
         }
     }
 
+    var walletDisplaySettings: some View {
+        surface {
+            sectionHeader("Display", systemImage: "dollarsign.circle.fill")
+            settingsToggleRow("Show fiat value", isOn: Binding(
+                get: { state.walletFiatEnabled },
+                set: { manager.setWalletFiatEnabled($0) }
+            ))
+            if state.walletFiatEnabled {
+                Picker("Currency", selection: Binding(
+                    get: { state.walletFiatCurrency },
+                    set: { manager.setWalletFiatCurrency($0) }
+                )) {
+                    ForEach(["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF"], id: \.self) {
+                        Text($0).tag($0)
+                    }
+                }
+                .frame(maxWidth: 220, alignment: .leading)
+                Text("Rates from Coinbase and Kraken")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     func paidRouteWalletSection(_ wallet: NativePaidRouteWalletState) -> some View {
         surface {
             Text("Pay for internet access and receive earnings when you sell bandwidth.")

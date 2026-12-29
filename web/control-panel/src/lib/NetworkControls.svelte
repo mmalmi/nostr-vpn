@@ -5,7 +5,6 @@
   import type { NetworkView, ParticipantView } from './types';
 
   export let network: NetworkView;
-  export let savedNetworks: NetworkView[] = [];
   export let acceptRoutes = true;
   export let busy = false;
   export let participantName: (participant: ParticipantView) => string;
@@ -153,10 +152,12 @@
 
 <section class="subpage">
   <header class="subpage-header">
-    <button type="button" class="small-button" aria-label="Back to Devices" on:click={onBack}>Back</button>
+    <button type="button" class="small-button" aria-label="Back to Settings" on:click={onBack}>Back</button>
     <div>
-      <h2>Network options</h2>
-      <p>{network.name}{isAdmin ? '' : ' · Only admins can change DNS and access rules'}</p>
+      <h2>{network.name}</h2>
+      {#if !isAdmin}
+        <p>Only admins can change DNS and access rules</p>
+      {/if}
     </div>
   </header>
 
@@ -353,39 +354,6 @@
           </div>
         </details>
       {/if}
-    </div>
-  {/if}
-
-  {#if savedNetworks.length > 0}
-    <div class="panel">
-      <details class="options">
-        <summary>Saved networks ({savedNetworks.length})</summary>
-        <div class="options-body">
-          {#each savedNetworks as saved (saved.id)}
-            <div class="option-row">
-              <span>{saved.name}</span>
-              <button
-                type="button"
-                class="small-button"
-                aria-label={`Activate ${saved.name}`}
-                disabled={busy}
-                on:click={() => onActivate(saved)}
-              >
-                Activate
-              </button>
-              <button
-                type="button"
-                class="small-button"
-                aria-label={`Remove ${saved.name}`}
-                disabled={busy}
-                on:click={() => onRemove(saved)}
-              >
-                Remove
-              </button>
-            </div>
-          {/each}
-        </div>
-      </details>
     </div>
   {/if}
 

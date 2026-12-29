@@ -120,14 +120,14 @@ def main():
                     continue
                 break
 
+            # Only Devices lists the devices that tell a real network from a test one.
+            dev_tab = find_desc(root, "Devices tab")
+            if dev_tab is None:
+                break
+            tap(args.adb, args.serial, *center(parse_bounds(dev_tab.get("bounds"))))
+            time.sleep(0.35)
+            root = dump_xml(args.adb, args.serial)
             all_texts = [html.unescape(n.get("text") or "") for n in root.iter("node") if n.get("text")]
-            if "Internet source" in all_texts or "Relay" in all_texts or "Balance" in all_texts:
-                dev_tab = find_desc(root, "Devices tab")
-                if dev_tab is not None:
-                    tap(args.adb, args.serial, *center(parse_bounds(dev_tab.get("bounds"))))
-                    time.sleep(0.35)
-                    root = dump_xml(args.adb, args.serial)
-                    all_texts = [html.unescape(n.get("text") or "") for n in root.iter("node") if n.get("text")]
 
             should_delete = is_test_network(
                 picker_name, all_texts, args.include_ephemeral_my_network
@@ -146,6 +146,8 @@ def main():
                 for node in popup.iter("node"):
                     text = html.unescape(node.get("text") or "")
                     box = parse_bounds(node.get("bounds"))
+                    if text == f"{picker_name} settings":
+                        continue
                     if text and box and (text in TEST_EXACT_NAMES or TEST_REGEX.match(text)):
                         target = box
                         break
@@ -156,6 +158,15 @@ def main():
                 time.sleep(0.35)
                 continue
 
+            # Deleting is on the network's own settings page, in the network menu.
+            tap(args.adb, args.serial, *center(picker_box))
+            time.sleep(0.3)
+            settings_node = find_text(dump_xml(args.adb, args.serial), f"{picker_name} settings")
+            if settings_node is None:
+                break
+            tap(args.adb, args.serial, *center(parse_bounds(settings_node.get("bounds"))))
+            time.sleep(0.35)
+            root = dump_xml(args.adb, args.serial)
             del_node = find_text(root, "Delete network")
             if del_node is None or parse_bounds(del_node.get("bounds"))[3] >= 2100:
                 for _ in range(4):

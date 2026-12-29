@@ -2,9 +2,16 @@
 // these, so they live one level below Devices and collapsed on a device.
 
 /// The Devices page mentions network DNS only while lookups are failing.
-fn append_network_dns_warning(parent: &gtk::Box, network: &NativeNetworkState) {
+fn append_network_dns_warning(app: &AppRef, parent: &gtk::Box, network: &NativeNetworkState) {
     if network.enabled && network.dns_blocked {
-        parent.append(&hint_label(&network.dns_status_text, true));
+        let warning = gtk::Button::new();
+        warning.add_css_class("flat");
+        warning.set_halign(gtk::Align::Start);
+        warning.set_child(Some(&hint_label(&network.dns_status_text, true)));
+        warning.set_tooltip_text(Some("Open network settings"));
+        let app = app.clone();
+        warning.connect_clicked(move |_| set_page(&app, Page::NetworkSettings));
+        parent.append(&warning);
     }
 }
 
@@ -113,42 +120,15 @@ fn append_device_network_options(
     ));
 }
 
-fn network_options_button(app: &AppRef) -> gtk::Button {
-    let button = gtk::Button::from_icon_name("view-more-symbolic");
-    button.set_widget_name("nvpn-network-options-open");
-    button.set_valign(gtk::Align::Center);
-    button.set_tooltip_text(Some("Network options"));
-    button.update_property(&[gtk::accessible::Property::Label("Network options")]);
-    let app = app.clone();
-    button.connect_clicked(move |_| set_page(&app, Page::NetworkOptions));
-    button
-}
-
-fn build_network_options_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
-    let back = icon_text_button("Devices", "go-previous-symbolic");
-    back.add_css_class("flat");
-    back.set_halign(gtk::Align::Start);
-    {
-        let app = app.clone();
-        back.connect_clicked(move |_| set_page(&app, Page::Devices));
-    }
-    page.append(&back);
-    page_title(page, "Network options", "");
-
+fn build_network_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     let network = active_network(state).cloned();
-    if let Some(network) = &network {
-        let name = display_network_name(network);
-        page.append(&hint_label(
-            &if network.local_is_admin {
-                name
-            } else {
-                format!("{name} · Only admins can change DNS and access rules")
-            },
-            false,
-        ));
-    }
+    let title = network.as_ref().map(display_network_name);
+    settings_subpage_title(app, page, title.as_deref().unwrap_or("Network"));
 
     if let Some(network) = &network {
+        if !network.local_is_admin {
+            page.append(&hint_label("Only admins can change DNS and access rules", false));
+        }
         page.append(&network_card(app, network));
     }
 
@@ -185,8 +165,6 @@ fn build_network_options_page(app: &AppRef, page: &gtk::Box, state: &NativeAppSt
     if network.local_is_admin || network.policy_enabled {
         page.append(&access_rules_card(app, &network));
     }
-    append_saved_networks(app, page, state, &network);
-
     let delete = icon_text_button("Delete network", "edit-delete-symbolic");
     delete.add_css_class("destructive-action");
     delete.set_halign(gtk::Align::Start);
@@ -334,7 +312,7 @@ fn save_active_network_mesh_id(app: &AppRef, network_id: &str) {
 
 fn append_saved_networks(
     app: &AppRef,
-    page: &gtk::Box,
+    parent: &gtk::Box,
     state: &NativeAppState,
     shown: &NativeNetworkState,
 ) {
@@ -352,15 +330,13 @@ fn append_saved_networks(
         saved_network_row(app, &body, network, state);
     }
     let expanded = app.borrow().saved_networks_expanded;
-    let content = card();
-    content.append(&remembered_expander(
+    parent.append(&remembered_expander(
         app,
         &format!("Saved networks ({})", saved.len()),
         expanded,
         |model, expanded| model.saved_networks_expanded = expanded,
         &body,
     ));
-    page.append(&content);
 }
 
 fn network_dns_card(app: &AppRef, network: &NativeNetworkState) -> gtk::Box {

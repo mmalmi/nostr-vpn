@@ -193,7 +193,10 @@ fn render(app: &AppRef) {
         Page::SellInternet => build_paid_exit_seller_page(app, &page_box, &state),
         Page::Wallet => build_paid_route_wallet_page(app, &page_box, &state),
         Page::Settings => build_settings_page(app, &page_box, &state),
-        Page::NetworkOptions => build_network_options_page(app, &page_box, &state),
+        Page::NetworkSettings => build_network_settings_page(app, &page_box, &state),
+        Page::Updates => build_updates_page(app, &page_box, &state),
+        Page::Diagnostics => build_diagnostics_page(app, &page_box, &state),
+        Page::Advanced => build_advanced_page(app, &page_box, &state),
     }
 
     scroll.set_child(Some(&page_box));
@@ -233,7 +236,7 @@ fn append_status_banner(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     }
 }
 
-/// Active network name and count; opens a menu to switch or add networks.
+/// Active network name and count; opens a menu to switch, add or set up networks.
 fn network_menu_button(
     app: &AppRef,
     state: &NativeAppState,
@@ -310,6 +313,21 @@ fn network_menu_button(
         });
     }
     menu.append(&add);
+    let settings = icon_text_button(
+        &format!("{} settings", display_network_name(network)),
+        "emblem-system-symbolic",
+    );
+    settings.set_widget_name("nvpn-network-settings-open");
+    settings.add_css_class("flat");
+    {
+        let app = app.clone();
+        let popover = popover.clone();
+        settings.connect_clicked(move |_| {
+            popover.popdown();
+            set_page(&app, Page::NetworkSettings);
+        });
+    }
+    menu.append(&settings);
     popover.set_child(Some(&menu));
 
     let button = gtk::MenuButton::new();
@@ -317,7 +335,7 @@ fn network_menu_button(
     button.add_css_class("nvpn-sidebar-summary");
     button.set_child(Some(&summary));
     button.set_popover(Some(&popover));
-    button.set_tooltip_text(Some("Switch or add network"));
+    button.set_tooltip_text(Some("Switch, add or set up a network"));
     button
 }
 
@@ -499,7 +517,7 @@ fn build_sidebar(app: &AppRef, sidebar: &gtk::Box, state: &NativeAppState, page:
         let button = nav_button(
             &title,
             icon,
-            page == target || (target == Page::Devices && page == Page::NetworkOptions),
+            page == target || (target == Page::Settings && page.below_settings()),
             target == Page::Devices && has_incoming_join_requests,
         );
         let app = app.clone();

@@ -113,6 +113,22 @@ enum ShippedUIInteraction {
         return false
     }
 
+    /// Leaves any page the retained app was left on, back to Settings itself.
+    static func returnToSettings(in app: XCUIApplication) -> Bool {
+        let firstPage = app.descendants(matching: .any)["autoconnect-toggle"]
+        for _ in 0..<4 {
+            if firstPage.waitForExistence(timeout: 2) {
+                return true
+            }
+            let back = app.navigationBars.buttons.firstMatch
+            guard back.exists, back.isHittable else {
+                return false
+            }
+            back.tap()
+        }
+        return firstPage.exists
+    }
+
     static func replaceText(
         _ field: XCUIElement,
         with value: String,

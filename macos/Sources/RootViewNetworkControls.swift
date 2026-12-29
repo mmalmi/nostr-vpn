@@ -2,17 +2,23 @@ import AppKit
 import SwiftUI
 
 /// Network-wide DNS, access rules and shared networks. Most people never need
-/// these, so they live one level below Devices and collapsed on a device.
+/// these, so they live one level below Settings and collapsed on a device.
 extension RootView {
     /// The Devices page mentions network DNS only while lookups are failing.
     @ViewBuilder
     func networkDnsWarning(_ network: NativeNetworkState) -> some View {
         if network.enabled && network.dnsBlocked {
-            Label(network.dnsStatusText, systemImage: "exclamationmark.triangle.fill")
-                .font(.caption)
-                .foregroundStyle(.red)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("devices-network-dns-status")
+            Button {
+                openNetworkSettings(network)
+            } label: {
+                Label(network.dnsStatusText, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.plain)
+            .help("Open network settings")
+            .accessibilityIdentifier("devices-network-dns-status")
         }
     }
 
@@ -52,34 +58,11 @@ extension RootView {
         }
     }
 
-    var networkOptionsButton: some View {
-        Button {
-            networkOptionsShown = true
-        } label: {
-            Label("Network options", systemImage: "slider.horizontal.3")
-                .labelStyle(.iconOnly)
-        }
-        .controlSize(.small)
-        .help("Network options")
-        .accessibilityIdentifier("network-options-open")
-    }
-
-    func networkOptionsPane(_ network: NativeNetworkState) -> some View {
-        pageScroll {
-            VStack(alignment: .leading, spacing: 10) {
-                Button {
-                    networkOptionsShown = false
-                } label: {
-                    Label("Devices", systemImage: "chevron.left")
-                }
-                .buttonStyle(.link)
-                .accessibilityIdentifier("network-options-back")
-                pageTitle("Network options", "slider.horizontal.3")
-                Text(network.localIsAdmin
-                    ? displayName(network)
-                    : "\(displayName(network)) · Only admins can change DNS and access rules")
-                    .foregroundStyle(.secondary)
-            }
+    func networkSettingsPane(_ network: NativeNetworkState) -> some View {
+        settingsSubpage(
+            displayName(network), "rectangle.stack.fill",
+            subtitle: network.localIsAdmin ? "" : "Only admins can change DNS and access rules"
+        ) {
             VStack(alignment: .leading, spacing: 14) {
                 networkIdentitySettings(network)
                 surface {
@@ -104,7 +87,6 @@ extension RootView {
                         AccessRulesSettings(manager: manager, network: network)
                     }
                 }
-                savedNetworksSettings(shown: network)
                 Button(role: .destructive) {
                     pendingNetworkRemoval = network
                 } label: {
@@ -113,10 +95,9 @@ extension RootView {
                 .buttonStyle(.borderless)
                 .disabled(manager.actionInFlight)
                 .padding(.leading, 14)
-                .accessibilityIdentifier("network-options-delete")
+                .accessibilityIdentifier("network-settings-delete")
             }
         }
-        .id("network-options")
         .confirmationDialog(
             "Remove \(pendingNetworkRemoval.map(displayName) ?? "network")?",
             isPresented: Binding(
@@ -129,7 +110,7 @@ extension RootView {
             Button("Remove", role: .destructive) {
                 manager.removeNetwork(target.id)
                 // The page would otherwise carry on with another network.
-                if target.id == network.id { networkOptionsShown = false }
+                settingsPage = nil
             }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
@@ -160,52 +141,6 @@ extension RootView {
                     .textSelection(.enabled)
                 copyButton(value: network.networkId, copied: .meshId, systemImage: "doc.on.doc")
             }
-        }
-    }
-
-    @ViewBuilder
-    private func savedNetworksSettings(shown: NativeNetworkState) -> some View {
-        let saved = manager.inactiveNetworks.filter { $0.id != shown.id }
-        if !saved.isEmpty {
-            surface {
-                disclosureSection(
-                    title: "Saved networks (\(saved.count))",
-                    systemImage: "rectangle.stack",
-                    isExpanded: $savedNetworksExpanded,
-                    font: .headline
-                ) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        ForEach(saved, id: \.id) { network in
-                            savedNetworkRow(network)
-                        }
-                    }
-                    .padding(.top, 8)
-                }
-            }
-        }
-    }
-
-    private func savedNetworkRow(_ network: NativeNetworkState) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(displayName(network))
-                Text(deviceAvailabilityText(network))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button("Activate") {
-                activateNetwork(network)
-            }
-            .disabled(manager.actionInFlight)
-            Button(role: .destructive) {
-                pendingNetworkRemoval = network
-            } label: {
-                Image(systemName: "trash")
-            }
-            .disabled(manager.actionInFlight)
-            .help("Delete \(displayName(network))")
-            .accessibilityLabel("Delete \(displayName(network))")
         }
     }
 }

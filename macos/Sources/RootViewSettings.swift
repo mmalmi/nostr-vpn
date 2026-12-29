@@ -3,134 +3,173 @@ import CoreImage
 import SwiftUI
 
 extension RootView {
+    @ViewBuilder
     var settingsPane: some View {
-        ScrollViewReader { proxy in
+        switch settingsPage {
+        case .network where shownNetwork != nil:
+            networkSettingsPane(shownNetwork!)
+        case .updates:
+            settingsSubpage("Updates and service", "arrow.triangle.2.circlepath") {
+                systemSettings
+            }
+        case .diagnostics:
+            settingsSubpage("Diagnostics", "waveform.path.ecg") {
+                diagnosticsSection
+            }
+        case .advanced:
+            settingsSubpage("Advanced", "slider.horizontal.3") {
+                VStack(alignment: .leading, spacing: 14) {
+                    deviceAddressSettings
+                    relaySettings
+                    fipsSettings
+                    publicFipsSettings
+                }
+            }
+        case .network, nil:
             pageScroll {
                 pageTitle("Settings", "gearshape")
-                settingsSection
-            }
-            .onAppear {
-                if settingsScrollToWireGuard {
-                    proxy.scrollTo("settings-wireguard", anchor: .top)
-                    settingsScrollToWireGuard = false
+                VStack(alignment: .leading, spacing: 14) {
+                    generalSettings
+                    networksSettings
+                    appSettings
                 }
             }
         }
     }
 
-    var settingsSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            generalSettings
-            connectionSettings
-            exitDnsSettings
-            wireGuardUpstreamSettings
-                .id("settings-wireguard")
-            deviceSettings
-            if state.paidRouteMarket.supported {
-                walletDisplaySettings
-            }
-            fipsSettings
-            publicFipsSettings
-            pubsubSettings
-            relaySettings
-            systemSettings
-            diagnosticsSection
-        }
-    }
-
-    var connectionSettings: some View {
-        surface {
-            sectionHeader("Connection", systemImage: "network")
-            Toggle("Block internet if selected source disconnects", isOn: Binding(
-                get: { state.exitNodeLeakProtection },
-                set: { manager.setExitNodeLeakProtection($0) }
-            ))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .disabled(manager.actionInFlight)
-        }
-    }
-
-    var exitDnsSettings: some View {
-        surface {
-            sectionHeader("Exit DNS", systemImage: "lock.shield")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Text("MagicDNS stays local. Public DNS follows this policy while an internet exit is active.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            Picker("Mode", selection: $exitDnsMode) {
-                Text("Automatic (recommended)").tag("automatic")
-                Text("Encrypted DNS").tag("encrypted")
-                Text("DNS through exit").tag("through_exit")
-            }
-            .accessibilityIdentifier("exit-dns-mode")
-
-            if exitDnsMode == "encrypted" {
-                Picker("Provider", selection: $exitDnsDohProvider) {
-                    Text("Cloudflare").tag("cloudflare")
-                    Text("Quad9").tag("quad9")
-                    Text("Custom DoH").tag("custom")
+    /// One page below Settings, starting at its top with a way back.
+    func settingsSubpage<Content: View>(
+        _ title: String, _ systemImage: String, subtitle: String = "",
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        pageScroll {
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    settingsPage = nil
+                } label: {
+                    Label("Settings", systemImage: "chevron.left")
                 }
-                .accessibilityIdentifier("exit-dns-provider")
-                if exitDnsDohProvider == "custom" {
-                    TextField("HTTPS DoH URL", text: $exitDnsCustomDohUrl)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("exit-dns-custom-url")
-                    TextField("Bootstrap IPs, comma separated", text: $exitDnsCustomDohBootstrapIps)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("exit-dns-bootstrap-ips")
+                .buttonStyle(.link)
+                .accessibilityIdentifier("settings-back")
+                pageTitle(title, systemImage)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .foregroundStyle(.secondary)
                 }
-            } else if exitDnsMode == "through_exit" {
-                TextField("DNS server IPs, comma separated", text: $exitDnsThroughExitServers)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityIdentifier("exit-dns-through-servers")
-                Text("These DNS packets are sent only through the selected exit.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Uses WireGuard profile DNS when supplied; otherwise Cloudflare encrypted DNS.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-
-            Button {
-                manager.saveExitDnsSettings(
-                    mode: exitDnsMode,
-                    provider: exitDnsDohProvider,
-                    customUrl: exitDnsCustomDohUrl,
-                    bootstrapIps: exitDnsCustomDohBootstrapIps,
-                    throughExitServers: exitDnsThroughExitServers
-                )
-            } label: {
-                Label("Save Exit DNS", systemImage: "checkmark")
-            }
-            .disabled(manager.actionInFlight)
-            .accessibilityIdentifier("exit-dns-save")
+            content()
         }
+        .id(settingsPage)
     }
 
-    var walletDisplaySettings: some View {
-        surface {
-            sectionHeader("Wallet", systemImage: "creditcard.fill")
-            settingsToggleRow("Show fiat value", isOn: Binding(
-                get: { state.walletFiatEnabled },
-                set: { manager.setWalletFiatEnabled($0) }
-            ))
-            if state.walletFiatEnabled {
-                Picker("Currency", selection: Binding(
-                    get: { state.walletFiatCurrency },
-                    set: { manager.setWalletFiatCurrency($0) }
-                )) {
-                    ForEach(["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF"], id: \.self) {
-                        Text($0).tag($0)
+    func openNetworkSettings(_ network: NativeNetworkState) {
+        shownNetworkId = network.id
+        selectedSidebarItem = .settings
+        settingsPage = .network
+    }
+
+    @ViewBuilder
+    var networksSettings: some View {
+        if !state.networks.isEmpty {
+            surface {
+                sectionHeader(state.networks.count == 1 ? "Network" : "Networks", systemImage: "rectangle.stack.fill")
+                ForEach(state.networks, id: \.id) { network in
+                    settingsLinkRow(
+                        displayName(network),
+                        detail: "DNS, access rules and shared networks",
+                        value: !network.enabled ? "Inactive" : network.dnsBlocked ? "DNS problem" : "",
+                        attention: network.enabled && network.dnsBlocked,
+                        identifier: "settings-network-\(network.id)"
+                    ) {
+                        openNetworkSettings(network)
                     }
                 }
-                .frame(maxWidth: 220, alignment: .leading)
-                Text("Rates from Coinbase and Kraken")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    var appSettings: some View {
+        surface {
+            sectionHeader("App", systemImage: "gearshape.2.fill")
+            settingsLinkRow(
+                "Updates and service",
+                value: updatesSummary,
+                attention: updatesNeedAttention,
+                identifier: "settings-updates"
+            ) {
+                settingsPage = .updates
+            }
+            settingsLinkRow(
+                "Diagnostics",
+                value: diagnosticsSummary,
+                attention: !state.health.isEmpty,
+                identifier: "settings-diagnostics"
+            ) {
+                settingsPage = .diagnostics
+            }
+            settingsLinkRow(
+                "Advanced",
+                detail: "Relays, finding peers and public address",
+                identifier: "settings-advanced"
+            ) {
+                settingsPage = .advanced
+            }
+        }
+    }
+
+    var updatesNeedAttention: Bool {
+        !state.serviceInstalled || manager.serviceUpdateRecommended || manager.updateAvailable
+    }
+
+    var updatesSummary: String {
+        if !state.serviceInstalled { return "Service missing" }
+        if manager.serviceUpdateRecommended { return "Service needs update" }
+        if manager.updateAvailable { return "Update \(manager.updateVersion)" }
+        return "Up to date"
+    }
+
+    var diagnosticsSummary: String {
+        switch state.health.count {
+        case 0: return "No warnings"
+        case 1: return "1 warning"
+        case let count: return "\(count) warnings"
+        }
+    }
+
+    func settingsLinkRow(
+        _ title: String,
+        detail: String = "",
+        value: String = "",
+        attention: Bool = false,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .lineLimit(1)
+                    if !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 16)
+                if !value.isEmpty {
+                    Text(value)
+                        .foregroundStyle(attention ? Color.orange : Color.secondary)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 
     var relaySettings: some View {
@@ -189,37 +228,18 @@ extension RootView {
         }
     }
 
-    var deviceSettings: some View {
-        surface {
-            sectionHeader("This Device", systemImage: "macbook")
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    label("Name")
-                    TextField("Name", text: $nodeName)
-                }
-                GridRow {
-                    label("Tunnel IP")
-                    TextField("Tunnel IP", text: $tunnelIp)
-                }
-            }
-            Button {
-                manager.saveDeviceSettings(
-                    nodeName: nodeName,
-                    endpoint: endpoint,
-                    tunnelIp: tunnelIp,
-                    listenPort: listenPort
-                )
-            } label: {
-                Label("Save", systemImage: "checkmark")
-            }
-            .disabled(manager.actionInFlight)
-        }
-    }
-
     var generalSettings: some View {
         surface {
             sectionHeader("General", systemImage: "gearshape.fill")
             VStack(alignment: .leading, spacing: 8) {
+                SyncedTextFieldRow(
+                    title: "Device name",
+                    placeholder: "Name",
+                    identity: "node-name",
+                    value: state.nodeName,
+                    systemImage: "checkmark",
+                    disabled: manager.actionInFlight
+                ) { manager.saveNodeName($0) }
                 settingsToggleRow("Start VPN automatically", isOn: Binding(
                     get: { state.autoconnect },
                     set: { manager.setAutoconnect($0) }
@@ -234,6 +254,20 @@ extension RootView {
                 ), disabled: !state.trayBehaviorSupported)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    var deviceAddressSettings: some View {
+        surface {
+            sectionHeader("This device", systemImage: "macbook")
+            SyncedTextFieldRow(
+                title: "Tunnel IP",
+                placeholder: "Tunnel IP",
+                identity: "tunnel-ip",
+                value: state.tunnelIp,
+                systemImage: "checkmark",
+                disabled: manager.actionInFlight
+            ) { manager.saveTunnelIp($0) }
         }
     }
 
@@ -279,7 +313,7 @@ extension RootView {
 
     var fipsSettings: some View {
         surface {
-            sectionHeader("FIPS", systemImage: "shield.fill")
+            sectionHeader("Finding peers", systemImage: "point.3.connected.trianglepath.dotted")
             VStack(alignment: .leading, spacing: 8) {
                 settingsToggleRow("Connect to non-roster FIPS peers", isOn: Binding(
                     get: { state.connectToNonRosterFipsPeers },
@@ -302,46 +336,6 @@ extension RootView {
         }
     }
 
-    var pubsubSettings: some View {
-        surface {
-            sectionHeader("Nostr Pubsub", systemImage: "point.3.connected.trianglepath.dotted")
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
-                GridRow {
-                    label("Mode")
-                    Picker("", selection: $nostrPubsubMode) {
-                        Text("Off").tag("off")
-                        Text("Client").tag("client")
-                        Text("Relay").tag("relay")
-                    }
-                    .pickerStyle(.segmented)
-                }
-                GridRow {
-                    label("Fanout")
-                    TextField("8", text: $nostrPubsubFanout)
-                }
-                GridRow {
-                    label("Hops")
-                    TextField("4", text: $nostrPubsubMaxHops)
-                }
-                GridRow {
-                    label("Max event bytes")
-                    TextField("65536", text: $nostrPubsubMaxEventBytes)
-                }
-            }
-            Button {
-                manager.saveNostrPubsubSettings(
-                    mode: nostrPubsubMode,
-                    fanout: nostrPubsubFanout,
-                    maxHops: nostrPubsubMaxHops,
-                    maxEventBytes: nostrPubsubMaxEventBytes
-                )
-            } label: {
-                Label("Save", systemImage: "checkmark")
-            }
-            .disabled(manager.actionInFlight)
-        }
-    }
-
     func settingsToggleRow(_ title: String, isOn: Binding<Bool>, disabled: Bool = false) -> some View {
         HStack(spacing: 12) {
             Text(title)
@@ -352,55 +346,6 @@ extension RootView {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .disabled(disabled)
-    }
-
-    var wireGuardUpstreamSettings: some View {
-        surface {
-            disclosureSection(
-                title: "WireGuard VPN",
-                systemImage: "network",
-                isExpanded: $wireGuardUpstreamExpanded,
-                font: .headline
-            ) {
-                wireGuardUpstreamEditor
-                    .padding(.top, 8)
-            }
-        }
-    }
-
-    var wireGuardUpstreamEditor: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Optional: paste a WireGuard config if you use a separate VPN provider.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-
-            TextEditor(text: $wireguardExitConfig)
-                .font(.system(.body, design: .monospaced))
-                .frame(minHeight: 160)
-                .padding(6)
-                .background(Color(nsColor: .textBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(Color(nsColor: .separatorColor))
-                )
-
-            HStack {
-                Button {
-                    manager.chooseWireGuardConfigFile()
-                } label: {
-                    Label("Import File", systemImage: "doc.badge.plus")
-                }
-                .disabled(manager.actionInFlight)
-
-                Button {
-                    manager.saveWireGuardExitConfig(wireguardExitConfig)
-                } label: {
-                    Label("Save", systemImage: "checkmark")
-                }
-                .disabled(manager.actionInFlight)
-            }
-        }
     }
 
     var systemSettings: some View {
@@ -514,40 +459,33 @@ extension RootView {
 
     var diagnosticsSection: some View {
         surface {
-            disclosureSection(
-                title: "Diagnostics",
-                systemImage: "waveform.path.ecg",
-                isExpanded: $diagnosticsExpanded
-            ) {
-                VStack(alignment: .leading, spacing: 12) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)], alignment: .leading, spacing: 10) {
-                        metric("Peers", "\(state.connectedPeerCount)/\(state.expectedPeerCount)")
-                        metric("Roster FIPS", "\(state.fipsConnectedPeerCount)/\(state.fipsRosterPeerCount) direct")
-                        metric("Other FIPS", "\(state.nonFipsRosterPeerCount)")
-                        metric("Interface", state.network.defaultInterface.isEmpty ? "unknown" : state.network.defaultInterface)
-                        metric("IPv4", state.network.primaryIpv4.isEmpty ? "-" : state.network.primaryIpv4)
-                        metric("IPv6", state.network.primaryIpv6.isEmpty ? "-" : state.network.primaryIpv6)
-                        metric("Gateway", firstNonEmpty(state.network.gatewayIpv4, state.network.gatewayIpv6, fallback: "unknown"))
-                        metric("Mapping", state.portMapping.activeProtocol.isEmpty ? "none" : state.portMapping.activeProtocol)
-                        metric("External", state.portMapping.externalEndpoint.isEmpty ? "stun/direct" : state.portMapping.externalEndpoint)
-                    }
-                    if state.health.isEmpty {
-                        emptyRow("No health warnings", systemImage: "checkmark.circle")
-                    } else {
-                        ForEach(state.health, id: \.code) { issue in
-                            HStack(alignment: .top, spacing: 8) {
-                                badge(issue.severity, style: healthStyle(issue.severity))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(issue.summary)
-                                    Text(issue.detail)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
+            VStack(alignment: .leading, spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)], alignment: .leading, spacing: 10) {
+                    metric("Peers", "\(state.connectedPeerCount)/\(state.expectedPeerCount)")
+                    metric("Roster FIPS", "\(state.fipsConnectedPeerCount)/\(state.fipsRosterPeerCount) direct")
+                    metric("Other FIPS", "\(state.nonFipsRosterPeerCount)")
+                    metric("Interface", state.network.defaultInterface.isEmpty ? "unknown" : state.network.defaultInterface)
+                    metric("IPv4", state.network.primaryIpv4.isEmpty ? "-" : state.network.primaryIpv4)
+                    metric("IPv6", state.network.primaryIpv6.isEmpty ? "-" : state.network.primaryIpv6)
+                    metric("Gateway", firstNonEmpty(state.network.gatewayIpv4, state.network.gatewayIpv6, fallback: "unknown"))
+                    metric("Mapping", state.portMapping.activeProtocol.isEmpty ? "none" : state.portMapping.activeProtocol)
+                    metric("External", state.portMapping.externalEndpoint.isEmpty ? "stun/direct" : state.portMapping.externalEndpoint)
+                }
+                if state.health.isEmpty {
+                    emptyRow("No health warnings", systemImage: "checkmark.circle")
+                } else {
+                    ForEach(state.health, id: \.code) { issue in
+                        HStack(alignment: .top, spacing: 8) {
+                            badge(issue.severity, style: healthStyle(issue.severity))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(issue.summary)
+                                Text(issue.detail)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
                         }
                     }
                 }
-                .padding(.top, 8)
             }
         }
     }

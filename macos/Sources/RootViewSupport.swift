@@ -101,41 +101,9 @@ extension RootView {
            !state.networks.contains(where: { $0.id == shownNetworkId }) {
             self.shownNetworkId = nil
         }
-        if state.nodeName != lastSyncedNodeName {
-            nodeName = state.nodeName
-            lastSyncedNodeName = state.nodeName
-        }
-        if state.endpoint != lastSyncedEndpoint {
-            endpoint = state.endpoint
-            lastSyncedEndpoint = state.endpoint
-        }
-        if state.tunnelIp != lastSyncedTunnelIp {
-            tunnelIp = state.tunnelIp
-            lastSyncedTunnelIp = state.tunnelIp
-        }
-        if state.listenPort != lastSyncedListenPort {
-            listenPort = String(state.listenPort)
-            lastSyncedListenPort = state.listenPort
-        }
         if state.fipsHostInboundTcpPorts != lastSyncedFipsHostInboundTcpPorts {
             fipsHostInboundTcpPorts = state.fipsHostInboundTcpPorts
             lastSyncedFipsHostInboundTcpPorts = state.fipsHostInboundTcpPorts
-        }
-        if state.nostrPubsubMode != lastSyncedNostrPubsubMode {
-            nostrPubsubMode = state.nostrPubsubMode
-            lastSyncedNostrPubsubMode = state.nostrPubsubMode
-        }
-        if state.nostrPubsubFanout != lastSyncedNostrPubsubFanout {
-            nostrPubsubFanout = String(state.nostrPubsubFanout)
-            lastSyncedNostrPubsubFanout = state.nostrPubsubFanout
-        }
-        if state.nostrPubsubMaxHops != lastSyncedNostrPubsubMaxHops {
-            nostrPubsubMaxHops = String(state.nostrPubsubMaxHops)
-            lastSyncedNostrPubsubMaxHops = state.nostrPubsubMaxHops
-        }
-        if state.nostrPubsubMaxEventBytes != lastSyncedNostrPubsubMaxEventBytes {
-            nostrPubsubMaxEventBytes = String(state.nostrPubsubMaxEventBytes)
-            lastSyncedNostrPubsubMaxEventBytes = state.nostrPubsubMaxEventBytes
         }
         if lastSyncedWireguardExitConfig != state.wireguardExitConfig {
             wireguardExitConfig = state.wireguardExitConfig
@@ -658,6 +626,14 @@ enum SidebarItem: Hashable {
     case sharing
     case wallet
     case settings
+}
+
+/// The pages below Settings.
+enum SettingsPage: Hashable, CaseIterable {
+    case network
+    case updates
+    case diagnostics
+    case advanced
 }
 
 enum BadgeStyle {

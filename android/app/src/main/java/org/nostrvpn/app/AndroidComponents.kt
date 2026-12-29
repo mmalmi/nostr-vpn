@@ -440,21 +440,18 @@ private fun formatDurationMs(ms: Long): String {
 }
 
 @Composable
-internal fun DeviceSettingsCard(state: AppState, dispatch: (JSONObject) -> Unit) {
-    var nodeName by remember(state.nodeName) { mutableStateOf(state.nodeName) }
+internal fun DeviceAddressCard(state: AppState, dispatch: (JSONObject) -> Unit) {
     var endpoint by remember(state.endpoint) { mutableStateOf(state.endpoint) }
     var tunnelIp by remember(state.tunnelIp) { mutableStateOf(state.tunnelIp) }
     var port by remember(state.listenPort) { mutableStateOf(state.listenPort.toString()) }
     AppCard {
         Text("This Device", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(nodeName, { nodeName = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Name") })
         OutlinedTextField(tunnelIp, { tunnelIp = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Tunnel IP") })
         OutlinedTextField(endpoint, { endpoint = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Endpoint") })
         OutlinedTextField(port, { port = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Listen Port") })
         Button(onClick = {
             dispatch(
                 NativeActions.updateSettings(
-                    "nodeName" to nodeName,
                     "endpoint" to endpoint,
                     "tunnelIp" to tunnelIp,
                     "listenPort" to port.toIntOrNull(),
@@ -467,32 +464,9 @@ internal fun DeviceSettingsCard(state: AppState, dispatch: (JSONObject) -> Unit)
 }
 
 @Composable
-internal fun GeneralSettingsCard(state: AppState, dispatch: (JSONObject) -> Unit) {
-    AppCard {
-        Text("General", style = MaterialTheme.typography.titleMedium)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = state.autoconnect,
-                onCheckedChange = { enabled -> dispatch(NativeActions.updateSettings("autoconnect" to enabled)) },
-            )
-            Text("Start VPN automatically")
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = state.exitNodeLeakProtection,
-                onCheckedChange = { enabled ->
-                    dispatch(NativeActions.updateSettings("exitNodeLeakProtection" to enabled))
-                },
-            )
-            Text("Block internet if selected source disconnects")
-        }
-    }
-}
-
-@Composable
 internal fun FipsSettingsCard(state: AppState, dispatch: (JSONObject) -> Unit) {
     AppCard {
-        Text("FIPS", style = MaterialTheme.typography.titleMedium)
+        Text("Finding peers", style = MaterialTheme.typography.titleMedium)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(
                 checked = state.connectToNonRosterFipsPeers,
@@ -749,7 +723,6 @@ internal fun WireGuardSettingsCard(
 @Composable
 internal fun DiagnosticsCard(state: AppState) {
     AppCard {
-        Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
         Metric("Runtime", state.runtimeStatusDetail.ifBlank { state.platform })
         Metric("Peers", "${state.connectedPeerCount}/${state.expectedPeerCount}")
         Metric("Roster FIPS", "${state.fipsConnectedPeerCount}/${state.fipsRosterPeerCount} direct")

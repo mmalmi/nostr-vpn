@@ -3,37 +3,159 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// The pages below Settings.
+enum SettingsRoute: Hashable {
+    case network(String)
+    case domainDns(String)
+    case accessRules(String)
+    case diagnostics
+    case advanced
+
+    var networkId: String? {
+        switch self {
+        case .network(let id), .domainDns(let id), .accessRules(let id): return id
+        case .diagnostics, .advanced: return nil
+        }
+    }
+}
+
 struct SettingsPage: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 14) {
-                DeviceSettingsCard(model: model)
-                GeneralSettingsCard(model: model)
-                FipsSettingsCard(model: model)
-                PubsubSettingsCard(model: model)
-                RelaySettingsCard(model: model)
-                DiagnosticsCard(state: model.state)
-                PrivacySettingsCard()
+        List {
+            Section("General") {
+                DeviceNameRow(model: model)
+                Toggle("Start VPN automatically", isOn: Binding(
+                    get: { model.state.autoconnect },
+                    set: { value in
+                        model.dispatch(NativeActions.updateSettings(["autoconnect": value]), status: "Saving")
+                    }
+                ))
+                .disabled(model.actionInFlight)
+                .accessibilityIdentifier("autoconnect-toggle")
+                .accessibilityValue(model.state.autoconnect ? "On" : "Off")
             }
-            .padding()
+            Section(model.state.networks.count == 1 ? "Network" : "Networks") {
+                ForEach(model.state.networks) { network in
+                    NavigationLink(value: SettingsRoute.network(network.id)) {
+                        NetworkSettingsRow(network: network)
+                    }
+                    .accessibilityIdentifier("settings-network-\(network.id)")
+                }
+            }
+            Section("App") {
+                NavigationLink(value: SettingsRoute.diagnostics) {
+                    LabeledContent("Diagnostics", value: diagnosticsSummary)
+                }
+                .accessibilityIdentifier("settings-diagnostics")
+                NavigationLink(value: SettingsRoute.advanced) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Advanced")
+                        Text("Relays, finding peers and addresses")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .accessibilityIdentifier("settings-advanced")
+                Link("Privacy Policy", destination: URL(string: "https://nostrvpn.org/privacy/")!)
+                    .accessibilityIdentifier("privacy-policy-link")
+            }
         }
-        .scrollIndicators(.hidden)
+        .scrollContentBackground(.hidden)
         .background(AppColors.background)
+        .navigationDestination(for: SettingsRoute.self) { route in
+            switch route {
+            case .network(let id): NetworkSettingsPage(model: model, networkId: id)
+            case .domainDns(let id): DomainDnsPage(model: model, networkId: id)
+            case .accessRules(let id): AccessRulesPage(model: model, networkId: id)
+            case .diagnostics:
+                SettingsSubpage(title: "Diagnostics") { DiagnosticsCard(state: model.state) }
+            case .advanced:
+                SettingsSubpage(title: "Advanced") {
+                    DeviceSettingsCard(model: model)
+                    RelaySettingsCard(model: model)
+                    FipsSettingsCard(model: model)
+                }
+            }
+        }
+    }
+
+    private var diagnosticsSummary: String {
+        switch model.state.health.count {
+        case 0: return "No warnings"
+        case 1: return "1 warning"
+        case let count: return "\(count) warnings"
+        }
     }
 }
 
-struct PrivacySettingsCard: View {
+struct SettingsSubpage<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
     var body: some View {
-        AppCard {
-            Text("Privacy")
-                .font(.headline)
-            Link(destination: URL(string: "https://nostrvpn.org/privacy/")!) {
-                Label("Privacy Policy", systemImage: "hand.raised")
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        ScrollView {
+            VStack(spacing: 14) { content() }
+                .padding()
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .background(AppColors.background)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct NetworkSettingsRow: View {
+    let network: NetworkState
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(network.displayName)
+                    .lineLimit(1)
+                Text("DNS, access rules and shared networks")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .accessibilityIdentifier("privacy-policy-link")
+            Spacer(minLength: 8)
+            if !network.enabled {
+                Text("Inactive")
+                    .foregroundStyle(.secondary)
+            } else if network.dnsBlocked {
+                Text("DNS problem")
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+}
+
+/// Saves when editing ends, as names do elsewhere in iOS settings.
+private struct DeviceNameRow: View {
+    @ObservedObject var model: AppModel
+    @State private var name = ""
+    @FocusState private var editing: Bool
+
+    var body: some View {
+        LabeledContent("Device name") {
+            TextField("Name", text: $name)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .submitLabel(.done)
+                .focused($editing)
+                .accessibilityIdentifier("device-name-field")
+        }
+        .onChange(of: model.state.nodeName, initial: true) { _, saved in
+            if !editing { name = saved }
+        }
+        .onChange(of: editing) { _, editing in
+            guard !editing else { return }
+            let next = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if next.isEmpty {
+                name = model.state.nodeName
+            } else if next != model.state.nodeName {
+                model.dispatch(NativeActions.updateSettings(["nodeName": next]), status: "Saving")
+            }
         }
     }
 }
@@ -363,7 +485,6 @@ struct AddDeviceCard: View {
 
 struct DeviceSettingsCard: View {
     @ObservedObject var model: AppModel
-    @State private var nodeName = ""
     @State private var tunnelIp = ""
     @State private var endpoint = ""
     @State private var port = ""
@@ -378,22 +499,34 @@ struct DeviceSettingsCard: View {
                     .foregroundStyle(.secondary)
                 CopyLine(value: model.state.ownNpub, model: model)
             }
-            TextField("Name", text: $nodeName)
-                .textFieldStyle(.roundedBorder)
-            TextField("Tunnel IP", text: $tunnelIp)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            TextField("Endpoint", text: $endpoint)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
-            TextField("Listen Port", text: $port)
-                .keyboardType(.numberPad)
-                .textFieldStyle(.roundedBorder)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Tunnel IP")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Tunnel IP", text: $tunnelIp)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Endpoint")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Endpoint", text: $endpoint)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Listen Port")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                TextField("Listen Port", text: $port)
+                    .keyboardType(.numberPad)
+                    .textFieldStyle(.roundedBorder)
+            }
             Button("Save") {
                 var patch: [String: Any] = [
-                    "nodeName": nodeName,
                     "tunnelIp": tunnelIp,
                     "endpoint": endpoint,
                 ]
@@ -405,36 +538,14 @@ struct DeviceSettingsCard: View {
             .buttonStyle(.borderedProminent)
         }
         .onAppear {
-            nodeName = model.state.nodeName
             tunnelIp = model.state.tunnelIp
             endpoint = model.state.endpoint
             port = String(model.state.listenPort)
         }
         .onChange(of: model.state.rev) { _, _ in
-            nodeName = model.state.nodeName
             tunnelIp = model.state.tunnelIp
             endpoint = model.state.endpoint
             port = String(model.state.listenPort)
-        }
-    }
-}
-
-struct GeneralSettingsCard: View {
-    @ObservedObject var model: AppModel
-
-    var body: some View {
-        AppCard {
-            Text("General")
-                .font(.headline)
-            Toggle("Start VPN automatically", isOn: Binding(
-                get: { model.state.autoconnect },
-                set: { value in
-                    model.dispatch(NativeActions.updateSettings(["autoconnect": value]), status: "Saving")
-                }
-            ))
-            .disabled(model.actionInFlight)
-            .accessibilityIdentifier("autoconnect-toggle")
-            .accessibilityValue(model.state.autoconnect ? "On" : "Off")
         }
     }
 }
@@ -444,7 +555,7 @@ struct FipsSettingsCard: View {
 
     var body: some View {
         AppCard {
-            Text("FIPS")
+            Text("Finding peers")
                 .font(.headline)
             Toggle("Connect to non-roster FIPS peers", isOn: Binding(
                 get: { model.state.connectToNonRosterFipsPeers },
@@ -483,59 +594,6 @@ struct FipsSettingsCard: View {
             .accessibilityIdentifier("fips-bootstrap")
             .accessibilityValue(model.state.fipsBootstrapEnabled ? "On" : "Off")
         }
-    }
-}
-
-struct PubsubSettingsCard: View {
-    @ObservedObject var model: AppModel
-    @State private var mode = "relay"
-    @State private var fanout = ""
-    @State private var maxHops = ""
-    @State private var maxEventBytes = ""
-
-    var body: some View {
-        AppCard {
-            Text("Nostr Pubsub")
-                .font(.headline)
-            Picker("Mode", selection: $mode) {
-                Text("Off").tag("off")
-                Text("Client").tag("client")
-                Text("Relay").tag("relay")
-            }
-            .pickerStyle(.segmented)
-            TextField("Fanout", text: $fanout)
-                .keyboardType(.numberPad)
-                .textFieldStyle(.roundedBorder)
-            TextField("Hops", text: $maxHops)
-                .keyboardType(.numberPad)
-                .textFieldStyle(.roundedBorder)
-            TextField("Max event bytes", text: $maxEventBytes)
-                .keyboardType(.numberPad)
-                .textFieldStyle(.roundedBorder)
-            Button("Save") {
-                var patch: [String: Any] = ["nostrPubsubMode": mode]
-                if let fanout = Int(fanout) {
-                    patch["nostrPubsubFanout"] = fanout
-                }
-                if let maxHops = Int(maxHops) {
-                    patch["nostrPubsubMaxHops"] = maxHops
-                }
-                if let maxEventBytes = Int(maxEventBytes) {
-                    patch["nostrPubsubMaxEventBytes"] = maxEventBytes
-                }
-                model.dispatch(NativeActions.updateSettings(patch), status: "Saving")
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .onAppear { sync() }
-        .onChange(of: model.state.rev) { _, _ in sync() }
-    }
-
-    private func sync() {
-        mode = model.state.nostrPubsubMode
-        fanout = String(model.state.nostrPubsubFanout)
-        maxHops = String(model.state.nostrPubsubMaxHops)
-        maxEventBytes = String(model.state.nostrPubsubMaxEventBytes)
     }
 }
 

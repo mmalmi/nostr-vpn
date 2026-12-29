@@ -145,45 +145,18 @@ extension AppManager {
         }
     }
 
-    func saveDeviceSettings(
-        nodeName: String,
-        endpoint: String,
-        tunnelIp: String,
-        listenPort: String
-    ) {
-        let parsedPort = UInt16(listenPort.trimmingCharacters(in: .whitespacesAndNewlines))
-        dispatch(.updateSettings(patch: settingsPatch(
-            nodeName: nodeName,
-            endpoint: endpoint,
-            tunnelIp: tunnelIp,
-            listenPort: parsedPort
-        )), status: "Saving device settings")
+    func saveNodeName(_ name: String) {
+        dispatch(.updateSettings(patch: settingsPatch(nodeName: name)), status: "Saving device name")
+    }
+
+    func saveTunnelIp(_ address: String) {
+        dispatch(.updateSettings(patch: settingsPatch(tunnelIp: address)), status: "Saving tunnel IP")
     }
 
     func saveFipsHostInboundTcpPorts(_ value: String) {
         dispatch(
             .updateSettings(patch: settingsPatch(fipsHostInboundTcpPorts: value)),
             status: "Saving FIPS option"
-        )
-    }
-
-    func saveNostrPubsubSettings(
-        mode: String,
-        fanout: String,
-        maxHops: String,
-        maxEventBytes: String
-    ) {
-        let parsedFanout = UInt32(fanout.trimmingCharacters(in: .whitespacesAndNewlines))
-        let parsedMaxHops = UInt8(maxHops.trimmingCharacters(in: .whitespacesAndNewlines))
-        let parsedMaxEventBytes = UInt32(maxEventBytes.trimmingCharacters(in: .whitespacesAndNewlines))
-        dispatch(
-            .updateSettings(patch: settingsPatch(
-                nostrPubsubMode: mode,
-                nostrPubsubFanout: parsedFanout,
-                nostrPubsubMaxHops: parsedMaxHops,
-                nostrPubsubMaxEventBytes: parsedMaxEventBytes
-            )),
-            status: "Saving pubsub"
         )
     }
 

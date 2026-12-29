@@ -282,7 +282,7 @@ extension AppManager {
         dst = "*"
         services = ["*"]
         """
-        let networkOptions = CommandLine.arguments.contains("--nvpn-screenshot-network-options")
+        let networkOptions = CommandLine.arguments.contains("--nvpn-screenshot-settings-network")
         let network = NativeNetworkState(
             id: "demo",
             name: "Home Mesh",

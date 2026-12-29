@@ -19,10 +19,6 @@ struct AppState: Decodable {
     var endpoint = ""
     var listenPort: Int = 0
     var relays: [RelayState] = []
-    var nostrPubsubMode = "relay"
-    var nostrPubsubFanout: UInt32 = 8
-    var nostrPubsubMaxHops: UInt8 = 4
-    var nostrPubsubMaxEventBytes: UInt32 = 65_536
     var joinRequestQrCodeOrLink = ""
     var connectedPeerCount: UInt64 = 0
     var expectedPeerCount: UInt64 = 0
@@ -81,7 +77,6 @@ struct AppState: Decodable {
         case rev, error, appVersion, platform, mobile, vpnControlSupported
         case runtimeStatusDetail, vpnEnabled, vpnActive, vpnStatus, daemonRunning
         case ownNpub, nodeName, selfMagicDnsName, tunnelIp, endpoint, listenPort, relays
-        case nostrPubsubMode, nostrPubsubFanout, nostrPubsubMaxHops, nostrPubsubMaxEventBytes
         case joinRequestQrCodeOrLink
         case connectedPeerCount, expectedPeerCount
         case fipsConnectedPeerCount, fipsRosterPeerCount, nonFipsRosterPeerCount
@@ -125,10 +120,6 @@ struct AppState: Decodable {
         endpoint = container.string(.endpoint)
         listenPort = container.int(.listenPort)
         relays = container.array(.relays)
-        nostrPubsubMode = container.string(.nostrPubsubMode, default: "relay")
-        nostrPubsubFanout = UInt32(container.int(.nostrPubsubFanout, default: 8))
-        nostrPubsubMaxHops = UInt8(container.int(.nostrPubsubMaxHops, default: 4))
-        nostrPubsubMaxEventBytes = UInt32(container.int(.nostrPubsubMaxEventBytes, default: 65_536))
         joinRequestQrCodeOrLink = container.string(.joinRequestQrCodeOrLink)
         connectedPeerCount = container.uint64(.connectedPeerCount)
         expectedPeerCount = container.uint64(.expectedPeerCount)

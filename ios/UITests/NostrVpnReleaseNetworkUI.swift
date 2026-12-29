@@ -109,6 +109,9 @@ extension NostrVpnReleaseNetworkUITests {
             throw gateError("Shipped Settings tab was unavailable")
         }
         settings.tap()
+        guard ShippedUIInteraction.returnToSettings(in: app) else {
+            throw gateError("Settings did not return to its first page")
+        }
         let toggle = scrollToElement("autoconnect-toggle")
         let readyDeadline = Date().addingTimeInterval(12)
         while !(toggle.exists && toggle.isHittable && toggle.isEnabled),

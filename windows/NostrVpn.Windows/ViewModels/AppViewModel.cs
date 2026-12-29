@@ -25,7 +25,10 @@ public enum AppPage
     Wallet,
     SellAccess,
     Settings,
-    NetworkOptions,
+    NetworkSettings,
+    Updates,
+    Diagnostics,
+    Advanced,
 }
 
 public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
@@ -130,7 +133,8 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
         ShowWalletCommand = new RelayCommand(_ => Page = AppPage.Wallet, _ => PaidRouteMarketVisible);
         ShowSellAccessCommand = new RelayCommand(_ => Page = AppPage.SellAccess, _ => PaidExitSellerVisible);
         ShowSettingsCommand = new RelayCommand(_ => Page = AppPage.Settings);
-        ShowNetworkOptionsCommand = new RelayCommand(_ => Page = AppPage.NetworkOptions);
+        ShowNetworkSettingsCommand = new RelayCommand(_ => Page = AppPage.NetworkSettings);
+        OpenSettingsLinkCommand = new RelayCommand(parameter => OpenSettingsLink(parameter as SettingsLink));
         RefreshCommand = new AsyncRelayCommand(_ => RefreshAsync(), _ => !ActionInFlight);
         ToggleVpnCommand = new AsyncRelayCommand(
             _ => ToggleVpnAsync(),
@@ -461,6 +465,7 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
         {
             if (SetField(ref _updateAvailable, value))
             {
+                RaiseSettingsLinksChanged();
                 OnPropertyChanged(nameof(UpdateStripeText));
                 OnPropertyChanged(nameof(UpdateBannerVisible));
                 OnPropertyChanged(nameof(UpdatePrimaryEnabled));
@@ -721,7 +726,8 @@ public sealed partial class AppViewModel : INotifyPropertyChanged, IDisposable
     public ICommand ShowWalletCommand { get; }
     public ICommand ShowSellAccessCommand { get; }
     public ICommand ShowSettingsCommand { get; }
-    public ICommand ShowNetworkOptionsCommand { get; }
+    public ICommand ShowNetworkSettingsCommand { get; }
+    public ICommand OpenSettingsLinkCommand { get; }
     public ICommand RefreshCommand { get; }
     public ICommand ToggleVpnCommand { get; }
     public ICommand CopyThisDeviceCommand { get; }

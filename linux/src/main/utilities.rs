@@ -292,6 +292,12 @@ const CSS: &str = r#"
     background: @error_color;
 }
 
+/* Line the text up with the headings, not the edge of the button. */
+.nvpn-settings-link {
+  margin-left: -10px;
+  margin-right: -10px;
+}
+
 .nvpn-card {
     padding: 16px;
     border-radius: 8px;

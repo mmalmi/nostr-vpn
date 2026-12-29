@@ -2,20 +2,26 @@ import Foundation
 import SwiftUI
 
 // Network-wide DNS, access rules and shared networks. Most people never need
-// these, so they live one level below Devices and collapsed on a device.
+// these, so they live one level below Settings and collapsed on a device.
 
 /// The Devices page mentions network DNS only while lookups are failing.
 struct NetworkDnsWarning: View {
     let network: NetworkState
+    let onOpenSettings: () -> Void
 
     var body: some View {
         if network.enabled && network.dnsBlocked {
-            AppCard {
-                Label(network.dnsStatusText, systemImage: "exclamationmark.triangle.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+            Button(action: onOpenSettings) {
+                AppCard {
+                    Label(network.dnsStatusText, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens network settings")
         }
     }
 }
@@ -111,75 +117,40 @@ struct DeviceNetworkOptions: View {
     }
 }
 
-struct NetworkOptionsLink: View {
-    @ObservedObject var model: AppModel
-    let network: NetworkState
-
-    var body: some View {
-        NavigationLink {
-            NetworkOptionsPage(model: model, networkId: network.id)
-        } label: {
-            AppCard {
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Network options")
-                            .font(.headline)
-                        Text("DNS, access rules and shared networks")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("network-options-open")
-    }
-}
-
 /// One settings page about a single network. It looks the network up on every
 /// update, so a pushed page never shows an old copy.
 private struct NetworkSubpage<Content: View>: View {
     @ObservedObject var model: AppModel
     let networkId: String
-    let title: String
+    var title: String?
     @ViewBuilder let content: (NetworkState) -> Content
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 14) {
-                if !model.state.error.isEmpty {
-                    NoticeCard(text: model.state.error)
-                }
-                if let network = model.state.networks.first(where: { $0.id == networkId }) {
-                    content(network)
-                }
+        let network = model.state.networks.first { $0.id == networkId }
+        SettingsSubpage(title: title ?? network?.displayName ?? "Network") {
+            if !model.state.error.isEmpty {
+                NoticeCard(text: model.state.error)
             }
-            .padding()
+            if let network {
+                content(network)
+            }
         }
-        .scrollDismissesKeyboard(.interactively)
-        .background(AppColors.background)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct NetworkOptionsPage: View {
+struct NetworkSettingsPage: View {
     @ObservedObject var model: AppModel
     let networkId: String
+    @State private var confirmingDelete = false
 
     var body: some View {
-        NetworkSubpage(model: model, networkId: networkId, title: "Network options") { network in
-            Text(network.localIsAdmin
-                ? network.displayName
-                : "\(network.displayName) · Only admins can change DNS and access rules")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        NetworkSubpage(model: model, networkId: networkId) { network in
+            if !network.localIsAdmin {
+                Text("Only admins can change DNS and access rules")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             AppCard {
                 Text("Shared networks")
@@ -201,6 +172,26 @@ struct NetworkOptionsPage: View {
             }
             if network.localIsAdmin || network.policyEnabled {
                 AccessRulesCard(model: model, network: network)
+            }
+            Button(role: .destructive) {
+                confirmingDelete = true
+            } label: {
+                Label("Delete network", systemImage: "trash.fill")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(.red)
+            .disabled(model.actionInFlight)
+            .accessibilityIdentifier("network-settings-delete")
+            .confirmationDialog(
+                "Delete \(network.displayName)?", isPresented: $confirmingDelete, titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    model.dispatch(NativeActions.removeNetwork(network.id), status: "Deleting network")
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Removes the network from this device. You can link it again later.")
             }
         }
     }
@@ -282,9 +273,7 @@ private struct NetworkDnsCard: View {
 
             if network.localIsAdmin || !network.splitDnsRules.isEmpty {
                 Divider()
-                NavigationLink {
-                    DomainDnsPage(model: model, networkId: network.id)
-                } label: {
+                NavigationLink(value: SettingsRoute.domainDns(network.id)) {
                     DetailLinkRow(
                         title: "DNS by domain",
                         value: network.splitDnsRules.isEmpty ? "" : "\(network.splitDnsRules.count)")
@@ -310,7 +299,7 @@ private struct NetworkDnsCard: View {
     }
 }
 
-private struct DomainDnsPage: View {
+struct DomainDnsPage: View {
     @ObservedObject var model: AppModel
     let networkId: String
 
@@ -402,9 +391,7 @@ private struct AccessRulesCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             if network.localIsAdmin {
                 Divider()
-                NavigationLink {
-                    AccessRulesPage(model: model, networkId: network.id)
-                } label: {
+                NavigationLink(value: SettingsRoute.accessRules(network.id)) {
                     DetailLinkRow(title: "Edit rules")
                 }
                 .buttonStyle(.plain)
@@ -413,7 +400,7 @@ private struct AccessRulesCard: View {
     }
 }
 
-private struct AccessRulesPage: View {
+struct AccessRulesPage: View {
     @ObservedObject var model: AppModel
     let networkId: String
 

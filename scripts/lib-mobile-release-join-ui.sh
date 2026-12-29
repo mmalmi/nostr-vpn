@@ -363,6 +363,8 @@ release_join_android_open_network_setup() {
 release_join_android_normalize_carrier() {
   local label checked
   release_join_android_tap_center description 'Settings tab' || return 1
+  release_join_android_scroll_to text Advanced || return 1
+  release_join_android_tap text Advanced || return 1
   for label in \
     'Connect to non-roster FIPS peers' \
     'Find peers over Nostr relays' \

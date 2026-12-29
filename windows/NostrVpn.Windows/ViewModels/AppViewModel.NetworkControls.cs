@@ -55,17 +55,6 @@ public sealed partial class AppViewModel
         }
     }
 
-    public string NetworkOptionsSubtitle => ActiveNetwork?.LocalIsAdmin == false
-        ? $"{ActiveNetworkName} · Only admins can change DNS and access rules"
-        : ActiveNetworkName;
-
-    public List<NativeNetworkState> SavedNetworks => State.Networks
-        .Where(network => !network.Enabled && network.Id != ActiveNetwork?.Id).ToList();
-
-    public bool ShowSavedNetworks => SavedNetworks.Count > 0;
-
-    public string SavedNetworksTitle => $"Saved networks ({SavedNetworks.Count})";
-
     public bool ShowNetworkDns => ActiveNetwork is { } network
         && (network.LocalIsAdmin || network.DnsNodeNpubs.Count > 0
             || network.DnsOverride || network.SplitDnsRules.Count > 0);
@@ -154,10 +143,6 @@ public sealed partial class AppViewModel
     private void RaiseNetworkControlsChanged()
     {
         SyncNetworkControlsDrafts();
-        OnPropertyChanged(nameof(NetworkOptionsSubtitle));
-        OnPropertyChanged(nameof(SavedNetworks));
-        OnPropertyChanged(nameof(ShowSavedNetworks));
-        OnPropertyChanged(nameof(SavedNetworksTitle));
         OnPropertyChanged(nameof(ShowNetworkDns));
         OnPropertyChanged(nameof(ShowNetworkDnsOverride));
         OnPropertyChanged(nameof(ShowDomainDns));

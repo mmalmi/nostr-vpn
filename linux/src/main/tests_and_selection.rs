@@ -251,7 +251,17 @@ mod tests {
                 assert_eq!(app.borrow().selected_device_pubkey.as_deref(), Some("npub1testpeer"));
             }
         }
-        app.borrow_mut().page = Page::Settings;
+        {
+            // Enough warnings to scroll through at any window size.
+            let mut model = app.borrow_mut();
+            model.page = Page::Diagnostics;
+            model.state.health = (0..40)
+                .map(|issue| nostr_vpn_app_core::native_state::NativeHealthIssue {
+                    summary: format!("Warning {issue}"),
+                    ..Default::default()
+                })
+                .collect();
+        }
         render(&app);
         let scroll = content
             .first_child()
@@ -262,7 +272,7 @@ mod tests {
         let settings_page = scroll.child().unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);
         while adjustment.upper() <= adjustment.page_size() {
-            assert!(Instant::now() < deadline, "Settings did not become scrollable");
+            assert!(Instant::now() < deadline, "Diagnostics did not become scrollable");
             context.iteration(false);
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -288,7 +298,7 @@ mod tests {
             drain_core_results(&app);
             assert_eq!(
                 scroll.child().unwrap(), settings_page,
-                "Routine polling replaced the Settings controls"
+                "Routine polling replaced the Diagnostics controls"
             );
             assert!(contains_label(content.upcast_ref(), &format!("Runtime refresh {refresh}")),
                 "Local runtime status did not update in place");
@@ -303,7 +313,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_millis(100);
             while Instant::now() < deadline {
                 context.iteration(false);
-                assert_eq!(adjustment.value(), offset, "Settings scroll jumped during layout");
+                assert_eq!(adjustment.value(), offset, "Diagnostics scroll jumped during layout");
                 std::thread::sleep(Duration::from_millis(5));
             }
         }

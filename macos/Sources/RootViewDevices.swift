@@ -85,7 +85,6 @@ extension RootView {
                         networkDnsWarning(network)
                     }
                     Spacer()
-                    networkOptionsButton
                     if network.localIsAdmin {
                         Button {
                             addDevicePresented = true

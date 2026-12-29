@@ -506,7 +506,7 @@ import sys
 
 settings, tests = [pathlib.Path(path).read_text(encoding="utf-8") for path in sys.argv[1:]]
 fips = settings.split("struct FipsSettingsCard: View", 1)[1].split(
-    "struct PubsubSettingsCard: View", 1
+    "struct RelaySettingsCard: View", 1
 )[0]
 if fips.count(".disabled(model.actionInFlight)") != 4:
     raise SystemExit("FIPS controls do not all reject taps during VPN reconciliation")
@@ -2144,7 +2144,7 @@ echo "Signed Release public-UI join gate contract passed"
   source "$ROOT/scripts/lib-mobile-release-join-ui.sh"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/nvpn-join-carrier-ui.XXXXXX")"
   trap 'rm -rf "$tmp"' EXIT
-  python3 - "$tmp/ui.xml" <<'PY'
+  python3 - "$tmp/ui.xml" "$tmp/settings.xml" <<'PY'
 import sys
 import xml.etree.ElementTree as ET
 root = ET.Element("hierarchy")
@@ -2163,15 +2163,29 @@ for index, (label, checked) in enumerate(labels):
                   bounds=f"[215,{top + 30}][900,{top + 90}]")
 ET.SubElement(card, "node", text="Unpaired label", bounds="[215,1100][900,1160]")
 ET.ElementTree(root).write(sys.argv[1])
+settings = ET.Element("hierarchy")
+page = ET.SubElement(settings, "node", bounds="[0,0][1080,2410]")
+ET.SubElement(page, "node", text="Advanced", bounds="[90,1000][900,1060]")
+ET.ElementTree(settings).write(sys.argv[2])
 PY
   ADB=(carrier_adb)
-  release_join_android_dump_ui() { RELEASE_JOIN_ANDROID_UI_XML="$tmp/ui.xml"; }
-  release_join_android_tap_center() { [[ "$1:$2" == 'description:Settings tab' ]]; }
+  screen=ui
+  release_join_android_dump_ui() { RELEASE_JOIN_ANDROID_UI_XML="$tmp/$screen.xml"; }
+  release_join_android_tap_center() {
+    [[ "$1:$2" == 'description:Settings tab' ]] || return 1
+    screen=settings
+  }
   release_join_android_scroll_to() {
     release_join_android_query "$1" "$2" safe-center >/dev/null
   }
   carrier_adb() {
     [[ "$1:$2:$3" == shell:input:tap ]]
+    # The switches are one page below Settings.
+    if [[ "$screen" == settings ]]; then
+      [[ "$4 $5" == '495 1030' ]] || return 1
+      screen=ui
+      return 0
+    fi
     printf '%s %s\n' "$4" "$5" >>"$tmp/taps"
     [[ "${IGNORE_CARRIER_TAP:-0}" == 0 ]] || return 0
     python3 - "$tmp/ui.xml" "$4" "$5" <<'PY'

@@ -18,4 +18,5 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.walletPage(
         )
     }
     item { PaidRouteMarketCard(state, dispatch, PaidRouteCardMode.Wallet, qrJson) }
+    item { WalletDisplaySettingsCard(state, dispatch) }
 }

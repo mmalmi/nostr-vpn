@@ -256,6 +256,7 @@ public sealed partial class AppViewModel
         OnPropertyChanged(nameof(PaidRouteHasStreamablePayments));
         RaisePaidRouteWalletInputStateChanged();
         RaiseNetworkControlsChanged();
+        RaiseSettingsLinksChanged();
     }
 
     private void RaisePaidRouteWalletInputStateChanged()

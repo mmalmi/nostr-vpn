@@ -5,7 +5,7 @@ mod tray;
 mod updater;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -46,7 +46,7 @@ struct AppRuntime {
     pending_files: Rc<RefCell<Vec<PathBuf>>>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
     Devices,
     Share,
@@ -56,7 +56,20 @@ enum Page {
     SellInternet,
     Wallet,
     Settings,
-    NetworkOptions,
+    NetworkSettings,
+    Updates,
+    Diagnostics,
+    Advanced,
+}
+
+impl Page {
+    /// Pages below Settings lead back to it and keep it marked in the sidebar.
+    fn below_settings(self) -> bool {
+        matches!(
+            self,
+            Page::NetworkSettings | Page::Updates | Page::Diagnostics | Page::Advanced
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,46 +78,16 @@ enum NetworkSetupMode {
     Join,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct PageScrollOffsets {
-    devices: f64,
-    share: f64,
-    add_network: f64,
-    exit_nodes: f64,
-    paid_routes: f64,
-    sell_internet: f64,
-    wallet: f64,
-    settings: f64,
-    network_options: f64,
-}
+#[derive(Default)]
+struct PageScrollOffsets(HashMap<Page, f64>);
 
 impl PageScrollOffsets {
-    fn get(self, page: Page) -> f64 {
-        match page {
-            Page::Devices => self.devices,
-            Page::Share => self.share,
-            Page::AddNetwork => self.add_network,
-            Page::ExitNodes => self.exit_nodes,
-            Page::PaidRoutes => self.paid_routes,
-            Page::SellInternet => self.sell_internet,
-            Page::Wallet => self.wallet,
-            Page::Settings => self.settings,
-            Page::NetworkOptions => self.network_options,
-        }
+    fn get(&self, page: Page) -> f64 {
+        self.0.get(&page).copied().unwrap_or_default()
     }
 
     fn set(&mut self, page: Page, offset: f64) {
-        match page {
-            Page::Devices => self.devices = offset,
-            Page::Share => self.share = offset,
-            Page::AddNetwork => self.add_network = offset,
-            Page::ExitNodes => self.exit_nodes = offset,
-            Page::PaidRoutes => self.paid_routes = offset,
-            Page::SellInternet => self.sell_internet = offset,
-            Page::Wallet => self.wallet = offset,
-            Page::Settings => self.settings = offset,
-            Page::NetworkOptions => self.network_options = offset,
-        }
+        self.0.insert(page, offset);
     }
 }
 
@@ -212,7 +195,6 @@ struct AppModel {
     live_updates: Vec<LiveUpdate>,
     manual_join_expanded: bool,
     wireguard_setup_expanded: bool,
-    diagnostics_expanded: bool,
     device_network_expanded: bool,
     domain_dns_expanded: bool,
     access_rules_expanded: bool,
@@ -244,7 +226,6 @@ impl AppModel {
         let tray = tray::TrayRuntime::start(&state);
         let tray_available = tray.is_available();
         let tray_error = tray.last_error();
-        let diagnostics_expanded = !state.health.is_empty();
         let (update_sender, update_receiver) = mpsc::channel();
         let update_preferences = updater::load_preferences(&update_preferences_path());
         let update = updater::UpdateState {
@@ -292,7 +273,6 @@ impl AppModel {
             live_updates: Vec::new(),
             manual_join_expanded: false,
             wireguard_setup_expanded: false,
-            diagnostics_expanded,
             device_network_expanded: false,
             domain_dns_expanded: false,
             access_rules_expanded: false,
@@ -316,6 +296,6 @@ include!("main/network_controls.rs");
 include!("main/saved_networks.rs");
 include!("main/widgets.rs");
 include!("main/tests_and_selection.rs");
-include!("main/network_options_tests.rs");
+include!("main/network_settings_tests.rs");
 include!("main/update_stripe_tests.rs");
 include!("main/utilities.rs");

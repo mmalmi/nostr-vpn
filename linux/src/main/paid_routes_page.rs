@@ -40,6 +40,7 @@ fn build_paid_route_wallet_page(app: &AppRef, page: &gtk::Box, state: &NativeApp
     explanation.add_css_class("dim-label");
     page.append(&explanation);
     paid_routes_wallet::build_paid_route_wallet_card(app, page, state);
+    append_wallet_display(app, page, state);
 }
 
 fn build_paid_route_market_card(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {

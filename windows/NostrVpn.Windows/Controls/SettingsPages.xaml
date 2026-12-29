@@ -1,0 +1,255 @@
+<UserControl x:Class="NostrVpn.Windows.Controls.SettingsPages"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <DataTemplate x:Key="SettingsLink">
+      <Button Style="{StaticResource NavButton}" Command="{Binding DataContext.OpenSettingsLinkCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Title}" AutomationProperties.AutomationId="{Binding AutomationId}">
+        <DockPanel MinHeight="32">
+          <TextBlock DockPanel.Dock="Right" FontFamily="Segoe MDL2 Assets" Text="&#xE76C;" FontSize="10" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="10,0,0,0" />
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Status}" VerticalAlignment="Center" Margin="10,0,0,0">
+            <TextBlock.Style>
+              <Style TargetType="{x:Type TextBlock}">
+                <Setter Property="Foreground" Value="{DynamicResource TextSecondary}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding Attention}" Value="True">
+                    <Setter Property="Foreground" Value="{DynamicResource Warn}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap" Visibility="{Binding Detail, Converter={StaticResource NonEmptyStringToVisibility}}" />
+          </StackPanel>
+        </DockPanel>
+      </Button>
+    </DataTemplate>
+  </UserControl.Resources>
+  <StackPanel>
+    <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Settings}">
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="General" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <Grid Margin="0,0,0,6">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="110" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="Device name" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" Text="{Binding NodeName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" AutomationProperties.Name="Device name" />
+            <Button Grid.Column="2" Content="Save" Command="{Binding SaveNodeCommand}" />
+          </Grid>
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Start VPN automatically" IsChecked="{Binding State.Autoconnect, Mode=OneWay}" Click="Autoconnect_Click" />
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Launch on startup" IsChecked="{Binding State.LaunchOnStartup, Mode=OneWay}" Click="LaunchOnStartup_Click" />
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Tray on close" IsChecked="{Binding State.CloseToTrayOnClose, Mode=OneWay}" Click="CloseToTray_Click" />
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="Appearance" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <RadioButton Content="System" IsChecked="{Binding ThemeIsSystem, Mode=TwoWay}" AutomationProperties.AutomationId="ThemeSystemOption" />
+          <RadioButton Content="Light" IsChecked="{Binding ThemeIsLight, Mode=TwoWay}" AutomationProperties.AutomationId="ThemeLightOption" />
+          <RadioButton Content="Dark" IsChecked="{Binding ThemeIsDark, Mode=TwoWay}" AutomationProperties.AutomationId="ThemeDarkOption" />
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}" Visibility="{Binding HasActiveNetwork, Converter={StaticResource BoolToVisibility}}">
+        <StackPanel>
+          <TextBlock Text="{Binding SettingsNetworksTitle}" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <ItemsControl ItemsSource="{Binding SettingsNetworkLinks}" ItemTemplate="{StaticResource SettingsLink}" Focusable="False" Margin="-10,0" />
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="App" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,6" />
+          <ItemsControl ItemsSource="{Binding SettingsAppLinks}" ItemTemplate="{StaticResource SettingsLink}" Focusable="False" Margin="-10,0" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Updates}">
+      <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+      <TextBlock Text="Updates and service" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14" />
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <DockPanel LastChildFill="True" Margin="0,0,0,10">
+            <TextBlock DockPanel.Dock="Right"
+                       Text="{Binding SystemVersionLabel}"
+                       Foreground="{DynamicResource TextSecondary}"
+                       FontSize="12"
+                       Visibility="{Binding SystemVersionLabel, Converter={StaticResource NonEmptyStringToVisibility}}" />
+            <TextBlock Text="System" FontSize="18" FontWeight="SemiBold" />
+          </DockPanel>
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="{Binding ServiceSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,0,18,0" />
+            <TextBlock Text="{Binding CliSummary}" Foreground="{DynamicResource TextSecondary}" Margin="0,0,18,0" />
+            <TextBlock Text="{Binding UpdateSettingsText}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" MaxWidth="520" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Button Content="Install service" Command="{Binding InstallServiceCommand}" Margin="0,0,8,0" />
+            <Button Content="Enable" Command="{Binding EnableServiceCommand}" Margin="0,0,8,0" />
+            <Button Content="Disable" Command="{Binding DisableServiceCommand}" Margin="0,0,8,0" />
+            <Button Content="Install CLI" Command="{Binding InstallCliCommand}" Margin="0,0,8,0" />
+            <Button Content="Updates" Command="{Binding CheckUpdatesCommand}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Diagnostics}">
+      <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+      <TextBlock Text="Diagnostics" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14" />
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="110" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="110" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Interface" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Column="1" Text="{Binding DiagnosticsInterface}" TextTrimming="CharacterEllipsis" Margin="0,0,16,8" />
+            <TextBlock Grid.Column="2" Text="Gateway" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Column="3" Text="{Binding DiagnosticsGateway}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="1" Text="IPv4" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DiagnosticsIpv4}" TextTrimming="CharacterEllipsis" Margin="0,0,16,8" />
+            <TextBlock Grid.Row="1" Grid.Column="2" Text="IPv6" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Row="1" Grid.Column="3" Text="{Binding DiagnosticsIpv6}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="2" Text="Mapping" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DiagnosticsMapping}" TextTrimming="CharacterEllipsis" Margin="0,0,16,8" />
+            <TextBlock Grid.Row="2" Grid.Column="2" Text="External" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Row="2" Grid.Column="3" Text="{Binding DiagnosticsExternal}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="3" Text="Remote roster" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding DiagnosticsPeers}" TextTrimming="CharacterEllipsis" Margin="0,0,16,8" />
+            <TextBlock Grid.Row="3" Grid.Column="2" Text="Roster FIPS" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,8" />
+            <TextBlock Grid.Row="3" Grid.Column="3" Text="{Binding DiagnosticsFips}" TextTrimming="CharacterEllipsis" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="4" Text="Other FIPS" Foreground="{DynamicResource TextSecondary}" Margin="0,0,8,0" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Grid.ColumnSpan="3" Text="{Binding DiagnosticsOtherFips}" TextTrimming="CharacterEllipsis" />
+          </Grid>
+
+          <ItemsControl ItemsSource="{Binding State.Health}" Margin="0,12,0,0">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="0,0,0,8">
+                  <TextBlock DockPanel.Dock="Left" Text="{Binding Severity}" Foreground="{DynamicResource Warn}" FontWeight="SemiBold" Width="82" />
+                  <StackPanel>
+                    <TextBlock Text="{Binding Summary}" />
+                    <TextBlock Text="{Binding Detail}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" />
+                  </StackPanel>
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+
+    <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Advanced}">
+      <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+      <TextBlock Text="Advanced" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14" />
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="This device" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="110" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Tunnel IP" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" Text="{Binding TunnelIp, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="1" Text="Endpoint" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding Endpoint, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="2" Text="Listen Port" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+            <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ListenPort, UpdateSourceTrigger=PropertyChanged}" />
+          </Grid>
+          <Button Content="Save" Command="{Binding SaveNodeCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" />
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="Relays" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <DockPanel LastChildFill="True" Margin="0,0,0,10">
+            <Button DockPanel.Dock="Right" Content="Add" Command="{Binding AddRelayCommand}" Margin="8,0,0,0" />
+            <TextBox Text="{Binding RelayInput, UpdateSourceTrigger=PropertyChanged}" />
+          </DockPanel>
+          <ItemsControl ItemsSource="{Binding State.Relays}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <DockPanel Margin="0,0,0,6" LastChildFill="True">
+                  <Ellipse DockPanel.Dock="Left" Width="9" Height="9" Margin="0,5,8,0">
+                    <Ellipse.Style>
+                      <Style TargetType="Ellipse">
+                        <Setter Property="Fill" Value="{DynamicResource StatusDotIdle}" />
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Connected}" Value="True">
+                            <Setter Property="Fill" Value="{DynamicResource StatusDotOk}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </Ellipse.Style>
+                  </Ellipse>
+                  <Button DockPanel.Dock="Right" Content="Delete" Tag="{Binding}" Click="RemoveRelay_Click" Margin="8,0,0,0" />
+                  <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Enabled, Mode=OneWay}" Tag="{Binding}" Click="RelayEnabled_Click" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding Url}" TextTrimming="CharacterEllipsis" />
+                </DockPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="Finding peers" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Connect to non-roster FIPS peers" IsChecked="{Binding State.ConnectToNonRosterFipsPeers, Mode=OneWay}" Click="ConnectToNonRosterFipsPeers_Click" />
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Find peers over Nostr relays" IsChecked="{Binding State.FipsNostrDiscoveryEnabled, Mode=OneWay}" Click="FipsNostrDiscoveryEnabled_Click" />
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Use bootstrap servers" IsChecked="{Binding State.FipsBootstrapEnabled, Mode=OneWay}" Click="FipsBootstrapEnabled_Click" />
+        </StackPanel>
+      </Border>
+
+      <Border Style="{StaticResource Card}">
+        <StackPanel>
+          <TextBlock Text="Public FIPS routing" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+          <TextBlock Foreground="{DynamicResource TextSecondary}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8">
+            <Run Text="FIPS gives .fips addresses end-to-end encryption and identity-based routing. Hosts can reach each other without static IPs, domain names, TLS certificates, or NAT port forwarding. " />
+            <Hyperlink NavigateUri="https://learn.fips.network/" RequestNavigate="OpenHyperlink_RequestNavigate">Learn FIPS</Hyperlink>
+          </TextBlock>
+          <CheckBox Style="{StaticResource SwitchCheckBox}" Content="Keep npub.fips outside the tunnel" IsChecked="{Binding State.FipsHostTunnelEnabled, Mode=OneWay}" Click="FipsHostTunnel_Click" />
+          <Grid Margin="0,8,0,0" IsEnabled="{Binding State.FipsHostTunnelEnabled}">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="210" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" />
+              <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <TextBlock Text="Your public FIPS address" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" Margin="0,0,0,8" />
+            <TextBox Grid.Column="1" Text="{Binding PublicFipsAddress, Mode=OneWay}" IsReadOnly="True" Margin="0,0,0,8" />
+            <TextBlock Grid.Row="1" Text="Public .fips inbound TCP ports" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" />
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding FipsHostInboundTcpPorts, UpdateSourceTrigger=PropertyChanged}" ToolTip="Comma-separated port numbers" />
+          </Grid>
+          <Button Content="Save" Command="{Binding SaveNodeCommand}" HorizontalAlignment="Left" Margin="0,12,0,0" IsEnabled="{Binding PublicFipsRoutingEnabled}" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </StackPanel>
+</UserControl>

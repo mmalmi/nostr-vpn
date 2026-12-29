@@ -1,35 +1,19 @@
 fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     page_title(page, "Settings", "emblem-system-symbolic");
-
-    let (service_settling, tray_error, update, tray_available) = {
+    let (update_available, tray_available) = {
         let model = app.borrow();
-        (
-            model.service_settling,
-            model.tray_error.clone(),
-            model.update.clone(),
-            model.tray_available,
-        )
+        (model.update.available, model.tray_available)
     };
 
-    let device = card();
-    section_header(&device, "This Device", "");
-    setting_entry(app, &device, "Name", "node_name");
-    setting_entry(app, &device, "Tunnel IP", "tunnel_ip");
-    setting_entry(app, &device, "Endpoint", "endpoint");
-    setting_entry(app, &device, "Listen Port", "listen_port");
-
-    let save = icon_text_button("Save", "");
-    save.add_css_class("suggested-action");
-    save.set_halign(gtk::Align::Start);
+    let general = card();
+    section_header(&general, "General", "");
+    let name = setting_entry(app, &general, "Device name", "node_name");
+    let save = gtk::Button::with_label("Save");
     {
         let app = app.clone();
         save.connect_clicked(move |_| save_device_settings(&app));
     }
-    device.append(&save);
-    page.append(&device);
-
-    let general = card();
-    section_header(&general, "General", "");
+    name.append(&save);
     switch_row(
         app,
         &general,
@@ -73,58 +57,269 @@ fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     }
     page.append(&general);
 
-    if state.paid_route_market.supported {
-        let wallet = card();
-        section_header(&wallet, "Wallet", "");
-        switch_row(
+    if let Some(network) = active_network(state) {
+        let networks = card();
+        section_header(&networks, "Network", "");
+        settings_link_row(
             app,
-            &wallet,
-            "Show fiat value",
-            state.wallet_fiat_enabled,
-            |enabled| NativeAppAction::UpdateSettings {
-                patch: SettingsPatch {
-                    wallet_fiat_enabled: Some(enabled),
-                    ..SettingsPatch::default()
-                },
-            },
+            &networks,
+            Page::NetworkSettings,
+            &display_network_name(network),
+            "DNS, access rules and shared networks",
+            if network.dns_blocked { "DNS problem" } else { "" },
+            network.dns_blocked,
         );
-        if state.wallet_fiat_enabled {
-            let source = gtk::Label::new(Some("Rates from Coinbase and Kraken"));
-            source.set_xalign(0.0);
-            source.add_css_class("dim-label");
-            wallet.append(&source);
-            const CURRENCIES: [&str; 7] = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF"];
-            let currency = gtk::DropDown::from_strings(&CURRENCIES);
-            currency.set_selected(
-                CURRENCIES
-                    .iter()
-                    .position(|value| *value == state.wallet_fiat_currency)
-                    .unwrap_or_default() as u32,
-            );
-            {
-                let app = app.clone();
-                currency.connect_selected_notify(move |dropdown| {
-                    let Some(value) = CURRENCIES.get(dropdown.selected() as usize) else {
-                        return;
-                    };
-                    dispatch(
-                        &app,
-                        NativeAppAction::UpdateSettings {
-                            patch: SettingsPatch {
-                                wallet_fiat_currency: Some((*value).to_string()),
-                                ..SettingsPatch::default()
-                            },
-                        },
-                    );
-                });
-            }
-            wallet.append(&currency);
-        }
-        page.append(&wallet);
+        append_saved_networks(app, &networks, state, network);
+        page.append(&networks);
     }
 
+    let links = card();
+    section_header(&links, "App", "");
+    let (service, service_attention) = if update_available {
+        ("Update available", true)
+    } else if service_update_recommended(state) {
+        ("Service update available", true)
+    } else if state.service_supported && !state.service_installed {
+        ("Service missing", true)
+    } else {
+        ("Up to date", false)
+    };
+    settings_link_row(
+        app,
+        &links,
+        Page::Updates,
+        "Updates and service",
+        "",
+        service,
+        service_attention,
+    );
+    let warnings = match state.health.len() {
+        0 => "No warnings".to_string(),
+        1 => "1 warning".to_string(),
+        count => format!("{count} warnings"),
+    };
+    settings_link_row(
+        app,
+        &links,
+        Page::Diagnostics,
+        "Diagnostics",
+        "",
+        &warnings,
+        !state.health.is_empty(),
+    );
+    settings_link_row(
+        app,
+        &links,
+        Page::Advanced,
+        "Advanced",
+        "Relays, finding peers and public address",
+        "",
+        false,
+    );
+    page.append(&links);
+}
+
+fn settings_link_row(
+    app: &AppRef,
+    parent: &gtk::Box,
+    target: Page,
+    title: &str,
+    detail: &str,
+    value: &str,
+    attention: bool,
+) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    text.set_hexpand(true);
+    text.set_valign(gtk::Align::Center);
+    let label = gtk::Label::new(Some(title));
+    label.set_xalign(0.0);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    text.append(&label);
+    if !detail.is_empty() {
+        text.append(&hint_label(detail, false));
+    }
+    row.append(&text);
+    if !value.is_empty() {
+        let value = gtk::Label::new(Some(value));
+        value.add_css_class(if attention { "warning" } else { "dim-label" });
+        row.append(&value);
+    }
+    row.append(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("nvpn-settings-link");
+    button.set_widget_name(&format!("nvpn-settings-{target:?}"));
+    button.set_child(Some(&row));
+    let app = app.clone();
+    button.connect_clicked(move |_| set_page(&app, target));
+    parent.append(&button);
+}
+
+fn settings_subpage_title(app: &AppRef, page: &gtk::Box, title: &str) {
+    let back = icon_text_button("Settings", "go-previous-symbolic");
+    back.set_widget_name("nvpn-settings-back");
+    back.add_css_class("flat");
+    back.add_css_class("nvpn-settings-link");
+    back.set_halign(gtk::Align::Start);
+    {
+        let app = app.clone();
+        back.connect_clicked(move |_| set_page(&app, Page::Settings));
+    }
+    page.append(&back);
+    page_title(page, title, "");
+}
+
+fn append_wallet_display(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
+    let wallet = card();
+    section_header(&wallet, "Display", "");
+    switch_row(
+        app,
+        &wallet,
+        "Show fiat value",
+        state.wallet_fiat_enabled,
+        |enabled| NativeAppAction::UpdateSettings {
+            patch: SettingsPatch {
+                wallet_fiat_enabled: Some(enabled),
+                ..SettingsPatch::default()
+            },
+        },
+    );
+    if state.wallet_fiat_enabled {
+        let source = gtk::Label::new(Some("Rates from Coinbase and Kraken"));
+        source.set_xalign(0.0);
+        source.add_css_class("dim-label");
+        wallet.append(&source);
+        const CURRENCIES: [&str; 7] = ["USD", "EUR", "GBP", "CAD", "AUD", "JPY", "CHF"];
+        let currency = gtk::DropDown::from_strings(&CURRENCIES);
+        currency.set_selected(
+            CURRENCIES
+                .iter()
+                .position(|value| *value == state.wallet_fiat_currency)
+                .unwrap_or_default() as u32,
+        );
+        {
+            let app = app.clone();
+            currency.connect_selected_notify(move |dropdown| {
+                let Some(value) = CURRENCIES.get(dropdown.selected() as usize) else {
+                    return;
+                };
+                dispatch(
+                    &app,
+                    NativeAppAction::UpdateSettings {
+                        patch: SettingsPatch {
+                            wallet_fiat_currency: Some((*value).to_string()),
+                            ..SettingsPatch::default()
+                        },
+                    },
+                );
+            });
+        }
+        wallet.append(&currency);
+    }
+    page.append(&wallet);
+}
+
+fn build_advanced_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
+    settings_subpage_title(app, page, "Advanced");
+
+    let device = card();
+    section_header(&device, "This device", "");
+    setting_entry(app, &device, "Tunnel IP", "tunnel_ip");
+    setting_entry(app, &device, "Endpoint", "endpoint");
+    setting_entry(app, &device, "Listen Port", "listen_port");
+    let save = icon_text_button("Save", "");
+    save.add_css_class("suggested-action");
+    save.set_halign(gtk::Align::Start);
+    {
+        let app = app.clone();
+        save.connect_clicked(move |_| save_device_settings(&app));
+    }
+    device.append(&save);
+    page.append(&device);
+
+    let relays = card();
+    section_header(&relays, "Relays", "");
+    let add_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    add_row.set_valign(gtk::Align::Center);
+    let relay_input = entry("wss://relay.example.com", &app.borrow().drafts.relay_input);
+    {
+        let app = app.clone();
+        relay_input.connect_changed(move |entry| {
+            app.borrow_mut().drafts.relay_input = entry.text().to_string();
+        });
+    }
+    {
+        let app = app.clone();
+        relay_input.connect_activate(move |_| add_relay_setting(&app));
+    }
+    add_row.append(&relay_input);
+    let add_relay = gtk::Button::from_icon_name("list-add-symbolic");
+    add_relay.set_tooltip_text(Some("Add relay"));
+    {
+        let app = app.clone();
+        add_relay.connect_clicked(move |_| add_relay_setting(&app));
+    }
+    add_row.append(&add_relay);
+    relays.append(&add_row);
+    for relay in &state.relays {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_valign(gtk::Align::Center);
+        let dot = gtk::Label::new(Some("●"));
+        dot.add_css_class(if relay.enabled && relay.status == "connected" {
+            "success"
+        } else {
+            "dim-label"
+        });
+        {
+            let dot = dot.downgrade();
+            let url = relay.url.clone();
+            app.borrow_mut().live_updates.push(Rc::new(move |state| {
+                if let Some(dot) = dot.upgrade() {
+                    let connected = state.relays.iter().any(|relay|
+                        relay.url == url && relay.enabled && relay.status == "connected");
+                    if connected {
+                        dot.remove_css_class("dim-label");
+                        dot.add_css_class("success");
+                    } else {
+                        dot.remove_css_class("success");
+                        dot.add_css_class("dim-label");
+                    }
+                }
+            }));
+        }
+        row.append(&dot);
+        let url = gtk::Label::new(Some(&relay.url));
+        url.set_xalign(0.0);
+        url.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        url.set_hexpand(true);
+        if !relay.enabled {
+            url.add_css_class("dim-label");
+        }
+        row.append(&url);
+        let relay_switch = gtk::Switch::builder().active(relay.enabled).build();
+        {
+            let app = app.clone();
+            let url = relay.url.clone();
+            relay_switch.connect_active_notify(move |relay_switch| {
+                set_relay_enabled(&app, &url, relay_switch.is_active());
+            });
+        }
+        row.append(&relay_switch);
+        let delete = gtk::Button::from_icon_name("edit-delete-symbolic");
+        delete.set_tooltip_text(Some("Delete relay"));
+        {
+            let app = app.clone();
+            let url = relay.url.clone();
+            delete.connect_clicked(move |_| delete_relay_setting(&app, &url));
+        }
+        row.append(&delete);
+        relays.append(&row);
+    }
+    page.append(&relays);
+
     let fips = card();
-    section_header(&fips, "FIPS", "");
+    section_header(&fips, "Finding peers", "");
     switch_row(
         app,
         &fips,
@@ -208,12 +403,11 @@ fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
         "Your public FIPS address",
         &public_fips_address,
     );
-    setting_entry_enabled(
+    setting_entry(
         app,
         &public_fips_details,
         "Public .fips inbound TCP ports",
         "fips_host_inbound_tcp_ports",
-        true,
     );
     let save = icon_text_button("Save", "");
     save.add_css_class("suggested-action");
@@ -226,86 +420,18 @@ fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
     public_fips_details.append(&save);
     public_fips.append(&public_fips_details);
     page.append(&public_fips);
+}
 
-    let relays = card();
-    section_header(&relays, "Relays", "");
-    let add_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    add_row.set_valign(gtk::Align::Center);
-    let relay_input = entry("wss://relay.example.com", &app.borrow().drafts.relay_input);
-    {
-        let app = app.clone();
-        relay_input.connect_changed(move |entry| {
-            app.borrow_mut().drafts.relay_input = entry.text().to_string();
-        });
-    }
-    {
-        let app = app.clone();
-        relay_input.connect_activate(move |_| add_relay_setting(&app));
-    }
-    add_row.append(&relay_input);
-    let add_relay = gtk::Button::from_icon_name("list-add-symbolic");
-    add_relay.set_tooltip_text(Some("Add relay"));
-    {
-        let app = app.clone();
-        add_relay.connect_clicked(move |_| add_relay_setting(&app));
-    }
-    add_row.append(&add_relay);
-    relays.append(&add_row);
-    for relay in &state.relays {
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        row.set_valign(gtk::Align::Center);
-        let dot = gtk::Label::new(Some("●"));
-        dot.add_css_class(if relay.enabled && relay.status == "connected" {
-            "success"
-        } else {
-            "dim-label"
-        });
-        {
-            let dot = dot.downgrade();
-            let url = relay.url.clone();
-            app.borrow_mut().live_updates.push(Rc::new(move |state| {
-                if let Some(dot) = dot.upgrade() {
-                    let connected = state.relays.iter().any(|relay|
-                        relay.url == url && relay.enabled && relay.status == "connected");
-                    if connected {
-                        dot.remove_css_class("dim-label");
-                        dot.add_css_class("success");
-                    } else {
-                        dot.remove_css_class("success");
-                        dot.add_css_class("dim-label");
-                    }
-                }
-            }));
-        }
-        row.append(&dot);
-        let url = gtk::Label::new(Some(&relay.url));
-        url.set_xalign(0.0);
-        url.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        url.set_hexpand(true);
-        if !relay.enabled {
-            url.add_css_class("dim-label");
-        }
-        row.append(&url);
-        let relay_switch = gtk::Switch::builder().active(relay.enabled).build();
-        {
-            let app = app.clone();
-            let url = relay.url.clone();
-            relay_switch.connect_active_notify(move |relay_switch| {
-                set_relay_enabled(&app, &url, relay_switch.is_active());
-            });
-        }
-        row.append(&relay_switch);
-        let delete = gtk::Button::from_icon_name("edit-delete-symbolic");
-        delete.set_tooltip_text(Some("Delete relay"));
-        {
-            let app = app.clone();
-            let url = relay.url.clone();
-            delete.connect_clicked(move |_| delete_relay_setting(&app, &url));
-        }
-        row.append(&delete);
-        relays.append(&row);
-    }
-    page.append(&relays);
+fn build_updates_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
+    settings_subpage_title(app, page, "Updates and service");
+    let (service_settling, tray_error, update) = {
+        let model = app.borrow();
+        (
+            model.service_settling,
+            model.tray_error.clone(),
+            model.update.clone(),
+        )
+    };
 
     let system = card();
     {
@@ -507,25 +633,11 @@ fn build_settings_page(app: &AppRef, page: &gtk::Box, state: &NativeAppState) {
         system.append(&service_row);
     }
     page.append(&system);
-
-    let advanced = gtk::Expander::new(Some("Advanced"));
-    advanced.set_expanded(app.borrow().diagnostics_expanded);
-    {
-        let app = app.clone();
-        advanced.connect_expanded_notify(move |advanced| {
-            app.borrow_mut().diagnostics_expanded = advanced.is_expanded();
-        });
-    }
-    let advanced_body = gtk::Box::new(gtk::Orientation::Vertical, 14);
-    advanced_body.set_margin_top(10);
-    build_diagnostics(app, &advanced_body, state);
-    advanced.set_child(Some(&advanced_body));
-    page.append(&advanced);
 }
 
-fn build_diagnostics(app: &AppRef, parent: &gtk::Box, state: &NativeAppState) {
+fn build_diagnostics_page(app: &AppRef, parent: &gtk::Box, state: &NativeAppState) {
+    settings_subpage_title(app, parent, "Diagnostics");
     let diagnostics = card();
-    section_header(&diagnostics, "Diagnostics", "dialog-information-symbolic");
 
     let metrics = gtk::FlowBox::new();
     metrics.set_selection_mode(gtk::SelectionMode::None);
@@ -576,17 +688,7 @@ fn build_diagnostics(app: &AppRef, parent: &gtk::Box, state: &NativeAppState) {
     parent.append(&diagnostics);
 }
 
-fn setting_entry(app: &AppRef, parent: &gtk::Box, title: &str, key: &'static str) {
-    setting_entry_enabled(app, parent, title, key, true);
-}
-
-fn setting_entry_enabled(
-    app: &AppRef,
-    parent: &gtk::Box,
-    title: &str,
-    key: &'static str,
-    enabled: bool,
-) {
+fn setting_entry(app: &AppRef, parent: &gtk::Box, title: &str, key: &'static str) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
     row.set_valign(gtk::Align::Center);
     let label = gtk::Label::new(Some(title));
@@ -611,7 +713,6 @@ fn setting_entry_enabled(
         title
     };
     let input = entry(placeholder, &current);
-    input.set_sensitive(enabled);
     {
         let app = app.clone();
         input.connect_changed(move |entry| {
@@ -633,6 +734,7 @@ fn setting_entry_enabled(
     }
     row.append(&input);
     parent.append(&row);
+    row
 }
 
 fn save_device_settings(app: &AppRef) {

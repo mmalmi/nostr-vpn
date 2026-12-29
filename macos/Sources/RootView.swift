@@ -11,16 +11,8 @@ enum AddNetworkMode {
 struct RootView: View {
     @ObservedObject var manager: AppManager
 
-    @State var nodeName = ""
-    @State var endpoint = ""
-    @State var tunnelIp = ""
-    @State var listenPort = ""
     @State var relayInput = ""
     @State var fipsHostInboundTcpPorts = ""
-    @State var nostrPubsubMode = "relay"
-    @State var nostrPubsubFanout = ""
-    @State var nostrPubsubMaxHops = ""
-    @State var nostrPubsubMaxEventBytes = ""
     @State var wireguardExitConfig = ""
     @State var exitDnsMode = "automatic"
     @State var exitDnsDohProvider = "cloudflare"
@@ -54,8 +46,8 @@ struct RootView: View {
     @State var paidRouteWithdrawInvoice = ""
     @State var paidExitAdvancedTermsExpanded = RootView.initialPaidExitAdvancedTermsExpanded()
     @State var paidExitListingAdvancedExpanded = false
-    @State var wireGuardUpstreamExpanded = RootView.initialWireGuardUpstreamExpanded()
-    @State var settingsScrollToWireGuard = RootView.initialWireGuardUpstreamExpanded()
+    @State var wireGuardUpstreamExpanded = false
+    @State var wireGuardSetupRequested = CommandLine.arguments.contains("--nvpn-screenshot-upstream")
     @State var expandedPaidRouteOffers: Set<String> = []
     @State var expandedPaidRouteSessions: Set<String> = []
     @State var paidRouteOfferCountryFilter = "all"
@@ -63,13 +55,11 @@ struct RootView: View {
     @AppStorage("paidRouteHistoryClearedBeforeUnix") var paidRouteHistoryClearedBeforeUnix = 0.0
     @State var networkNameInput = ""
     @State var selectedDevicePubkeyHex: String?
-    @State var savedNetworksExpanded = false
-    @State var networkOptionsShown = RootView.initialNetworkOptionsShown()
+    @State var settingsPage: SettingsPage? = RootView.initialSettingsPage()
     @State var deviceNetworkOptionsExpanded = false
     @State var pendingNetworkRemoval: NativeNetworkState?
     @State var pendingParticipantRemoval: PendingParticipantRemoval?
     @State var pendingJoinRequest: PendingJoinRequest?
-    @State var diagnosticsExpanded = false
     @State var showingQrScanner = false
     @State var scanningJoinRequest = false
     @State var scannedQrCode: String?
@@ -84,15 +74,7 @@ struct RootView: View {
     @State var manualJoinMeshId = ""
     @State var manualJoinDeviceId = ""
     @State var manualJoinDeviceName = ""
-    @State var lastSyncedNodeName = ""
-    @State var lastSyncedEndpoint = ""
-    @State var lastSyncedTunnelIp = ""
-    @State var lastSyncedListenPort: UInt32 = 0
     @State var lastSyncedFipsHostInboundTcpPorts = ""
-    @State var lastSyncedNostrPubsubMode = ""
-    @State var lastSyncedNostrPubsubFanout: UInt32 = 0
-    @State var lastSyncedNostrPubsubMaxHops: UInt8 = 0
-    @State var lastSyncedNostrPubsubMaxEventBytes: UInt32 = 0
     @State var lastSyncedWireguardExitConfig: String? = nil
     @State var lastSyncedExitDnsMode: String? = nil
     @State var lastSyncedExitDnsDohProvider: String? = nil
@@ -122,22 +104,18 @@ struct RootView: View {
             return .wallet
         }
         if arguments.contains("--nvpn-screenshot-paid-automatic")
-            || arguments.contains("--nvpn-screenshot-exit-nodes") {
+            || arguments.contains("--nvpn-screenshot-exit-nodes")
+            || arguments.contains("--nvpn-screenshot-upstream") {
             return .internet
         }
-        if arguments.contains("--nvpn-screenshot-settings")
-            || arguments.contains("--nvpn-screenshot-upstream") {
+        if arguments.contains("--nvpn-screenshot-settings") || initialSettingsPage() != nil {
             return .settings
         }
         return .devices
     }
 
-    static func initialNetworkOptionsShown() -> Bool {
-        CommandLine.arguments.contains("--nvpn-screenshot-network-options")
-    }
-
-    static func initialWireGuardUpstreamExpanded() -> Bool {
-        Set(CommandLine.arguments).contains("--nvpn-screenshot-upstream")
+    static func initialSettingsPage() -> SettingsPage? {
+        SettingsPage.allCases.first { CommandLine.arguments.contains("--nvpn-screenshot-settings-\($0)") }
     }
 
     static func initialPaidExitAdvancedTermsExpanded() -> Bool {
@@ -546,17 +524,28 @@ struct RootView: View {
 
     var headerIdentity: some View {
         HStack(spacing: 6) {
-            Picker("View network", selection: headerNetworkSelection) {
-                ForEach(state.networks, id: \.id) { network in
-                    Text(network.enabled && state.networks.count > 1
-                         ? "\(displayName(network)) (active)" : displayName(network))
-                        .tag(network.id)
+            Menu {
+                Picker("View network", selection: headerNetworkSelection) {
+                    ForEach(state.networks, id: \.id) { network in
+                        Text(network.enabled && state.networks.count > 1
+                             ? "\(displayName(network)) (active)" : displayName(network))
+                            .tag(network.id)
+                    }
                 }
+                .labelsHidden()
+                .pickerStyle(.inline)
+                if let shownNetwork {
+                    Divider()
+                    Button("\(displayName(shownNetwork)) settings…") {
+                        openNetworkSettings(shownNetwork)
+                    }
+                    .accessibilityIdentifier("network-settings-open")
+                }
+            } label: {
+                Text(shownNetwork.map(displayName) ?? "No network")
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
             .disabled(state.networks.isEmpty || manager.actionInFlight)
-            .help("View a saved network without switching to it")
+            .help("View a network or change its settings")
             .accessibilityIdentifier("network-picker")
             .frame(maxWidth: 180, alignment: .leading)
 
@@ -694,7 +683,7 @@ struct RootView: View {
         let selected = visibleSidebarItem == item
         return Button {
             selectedSidebarItem = item
-            networkOptionsShown = false
+            settingsPage = nil
         } label: {
             HStack(spacing: 8) {
                 Label {
@@ -733,11 +722,7 @@ struct RootView: View {
         switch visibleSidebarItem {
         case .devices:
             if let shownNetwork {
-                if networkOptionsShown {
-                    networkOptionsPane(shownNetwork)
-                } else {
-                    devicesPane(shownNetwork)
-                }
+                devicesPane(shownNetwork)
             } else {
                 setupPane
             }
@@ -749,14 +734,7 @@ struct RootView: View {
                     }
             }
         case .internet:
-            pageScroll {
-                pageTitle("Connection", "network")
-                if let activeNetwork {
-                    internetSection(activeNetwork)
-                } else {
-                    internetChoiceSettings
-                }
-            }
+            internetPane
         case .publicExits:
             pageScroll {
                 pageTitle("Providers", "globe")
@@ -783,6 +761,7 @@ struct RootView: View {
             pageScroll {
                 pageTitle("Wallet", "creditcard.fill")
                 paidRouteWalletSettings
+                walletDisplaySettings
                 paidExitUsageSummary
             }
         case .settings:

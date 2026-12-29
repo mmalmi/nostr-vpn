@@ -39,21 +39,15 @@ import org.nostrvpn.app.core.NetworkState
 import org.nostrvpn.app.core.ParticipantState
 
 // Network-wide DNS, access rules and shared networks. Most people never need
-// these, so they live one level below Devices and collapsed on a device.
-
-/** The pages below Devices, each naming the page its back arrow returns to. */
-internal enum class NetworkOptionsPage(val title: String, val parent: NetworkOptionsPage?) {
-    Overview("Network options", null),
-    DomainDns("DNS by domain", Overview),
-    AccessRules("Access rules", Overview),
-}
+// these, so they live one level below Settings and collapsed on a device.
 
 /** The Devices page mentions network DNS only while lookups are failing. */
 @Composable
-internal fun NetworkDnsWarning(network: NetworkState) {
+internal fun NetworkDnsWarning(network: NetworkState, onOpenSettings: () -> Unit) {
     AppCard {
         Text(
             network.dnsStatusText,
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings),
             color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -124,58 +118,29 @@ internal fun DeviceNetworkOptions(
     }
 }
 
-@Composable
-internal fun NetworkOptionsCard(onOpen: () -> Unit) {
-    AppCard {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpen)
-                .mobileUiSelector(id = "network-options-open", description = "Network options"),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Network options", style = MaterialTheme.typography.titleMedium)
-                Hint("DNS, access rules and shared networks")
-            }
-            Text("›", color = Muted, style = MaterialTheme.typography.titleLarge)
-        }
-    }
-}
-
-internal fun LazyListScope.networkOptionsPage(
-    page: NetworkOptionsPage,
+internal fun LazyListScope.networkSettingsPage(
     state: AppState,
     network: NetworkState,
     dispatch: (JSONObject) -> Unit,
-    dispatchSucceeded: (JSONObject) -> Boolean,
-    onNavigate: (NetworkOptionsPage?) -> Unit,
+    onNavigate: (SettingsPage) -> Unit,
+    onDelete: () -> Unit,
 ) {
-    item {
-        Column {
-            TextButton(onClick = { onNavigate(page.parent) }) {
-                Text("‹ ${page.parent?.title ?: "Devices"}")
-            }
-            Text(page.title, style = MaterialTheme.typography.headlineSmall)
-            if (page == NetworkOptionsPage.Overview && !network.localIsAdmin) {
-                Hint("Only admins can change DNS and access rules")
-            }
-        }
+    if (!network.localIsAdmin) {
+        item { Hint("Only admins can change DNS and access rules") }
     }
-    when (page) {
-        NetworkOptionsPage.Overview -> {
-            item { SharedNetworksCard(state, dispatch) }
-            if (network.localIsAdmin || network.dnsNodeNpubs.isNotEmpty() ||
-                network.dnsOverride || network.splitDnsRules.isNotEmpty()
-            ) {
-                item { NetworkDnsCard(state, network, dispatch) { onNavigate(NetworkOptionsPage.DomainDns) } }
-            }
-            if (network.localIsAdmin || network.policyEnabled) {
-                item { AccessRulesCard(network) { onNavigate(NetworkOptionsPage.AccessRules) } }
-            }
+    item { SharedNetworksCard(state, dispatch) }
+    if (network.localIsAdmin || network.dnsNodeNpubs.isNotEmpty() ||
+        network.dnsOverride || network.splitDnsRules.isNotEmpty()
+    ) {
+        item { NetworkDnsCard(state, network, dispatch) { onNavigate(SettingsPage.DomainDns) } }
+    }
+    if (network.localIsAdmin || network.policyEnabled) {
+        item { AccessRulesCard(network) { onNavigate(SettingsPage.AccessRules) } }
+    }
+    item {
+        OutlinedButton(onClick = onDelete, modifier = Modifier.fillMaxWidth()) {
+            Text("Delete network", color = MaterialTheme.colorScheme.error)
         }
-        NetworkOptionsPage.DomainDns -> item { DomainDnsCard(network, dispatch, dispatchSucceeded) }
-        NetworkOptionsPage.AccessRules -> item { AccessRulesEditor(network, dispatch) }
     }
 }
 
@@ -265,7 +230,7 @@ private fun NetworkDnsCard(
 }
 
 @Composable
-private fun DomainDnsCard(
+internal fun DomainDnsCard(
     network: NetworkState,
     dispatch: (JSONObject) -> Unit,
     dispatchSucceeded: (JSONObject) -> Boolean,
@@ -337,7 +302,7 @@ private fun AccessRulesCard(network: NetworkState, onEdit: () -> Unit) {
 }
 
 @Composable
-private fun AccessRulesEditor(network: NetworkState, dispatch: (JSONObject) -> Unit) {
+internal fun AccessRulesEditor(network: NetworkState, dispatch: (JSONObject) -> Unit) {
     var draft by remember(network.id, network.policyToml) { mutableStateOf(network.policyToml) }
     var confirmingRemoval by remember { mutableStateOf(false) }
 
@@ -385,7 +350,7 @@ private fun AccessRulesEditor(network: NetworkState, dispatch: (JSONObject) -> U
 }
 
 @Composable
-private fun Hint(text: String, error: Boolean = false) {
+internal fun Hint(text: String, error: Boolean = false) {
     Text(
         text,
         color = if (error) MaterialTheme.colorScheme.error else Muted,
@@ -394,7 +359,7 @@ private fun Hint(text: String, error: Boolean = false) {
 }
 
 @Composable
-private fun SwitchRow(
+internal fun SwitchRow(
     text: String,
     checked: Boolean,
     enabled: Boolean = true,

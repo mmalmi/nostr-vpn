@@ -5,8 +5,6 @@ struct DiagnosticsCard: View {
 
     var body: some View {
         AppCard {
-            Text("Diagnostics")
-                .font(.headline)
             Metric("Runtime", state.runtimeStatusDetail.isEmpty ? state.platform : state.runtimeStatusDetail)
                 .accessibilityIdentifier("diagnostics-runtime")
                 .accessibilityValue(state.runtimeStatusDetail)

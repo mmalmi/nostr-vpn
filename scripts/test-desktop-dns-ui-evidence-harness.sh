@@ -5,8 +5,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 required_source=(
-  'macos/Sources/RootViewSettings.swift:.accessibilityIdentifier("exit-dns-mode")'
-  'macos/Sources/RootViewSettings.swift:.accessibilityIdentifier("exit-dns-save")'
+  'macos/Sources/RootViewInternet.swift:.accessibilityIdentifier("exit-dns-mode")'
+  'macos/Sources/RootViewInternet.swift:.accessibilityIdentifier("exit-dns-save")'
   'linux/src/main/saved_networks.rs:nvpn-exit-dns-mode'
   'linux/src/main/saved_networks.rs:nvpn-exit-dns-save'
   'windows/NostrVpn.Windows/MainWindow.xaml:AutomationProperties.AutomationId="ExitDnsMode"'

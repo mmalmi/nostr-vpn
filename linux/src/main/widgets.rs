@@ -152,10 +152,10 @@ fn confirm_remove_network(app: &AppRef, network_id: String, network_name: String
                     network_id: network_id.clone(),
                 },
             );
-            // Network options would otherwise carry on with another network.
+            // The network's settings would otherwise carry on with another network.
             let shown = active_network(&app.borrow().state).is_some_and(|network| network.id == network_id);
-            if shown && app.borrow().page == Page::NetworkOptions {
-                set_page(&app, Page::Devices);
+            if shown && app.borrow().page == Page::NetworkSettings {
+                set_page(&app, Page::Settings);
             }
         });
     }

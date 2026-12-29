@@ -25,6 +25,8 @@
   } from './lib/types';
 
   type Tab = 'devices' | 'exit' | 'settings';
+  /** The pages below Settings. */
+  type SettingsPage = 'network' | 'diagnostics' | 'advanced';
   type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'active';
 
   const tabs: { id: Tab; label: string }[] = [
@@ -49,7 +51,7 @@
   let joinerInput = '';
   let pendingJoinRequest = '';
   let settingsDirty = false;
-  let networkOptionsOpen = false;
+  let settingsPage: SettingsPage | null = null;
   let participantNpub = '';
   let participantAlias = '';
   let manualAdminNpub = '';
@@ -58,7 +60,6 @@
   let addNetworkOpen = false;
   let addNetworkMode: 'choice' | 'create' | 'join' = 'choice';
   let addDeviceOpen = false;
-  let diagnosticsOpen = false;
   let shownNetworkId = '';
   let selectedParticipantKey = '';
   let deviceSearch = '';
@@ -76,10 +77,6 @@
     tunnelIp: '',
     listenPort: '',
     relays: '',
-    nostrPubsubMode: 'relay',
-    nostrPubsubFanout: 4,
-    nostrPubsubMaxHops: 2,
-    nostrPubsubMaxEventBytes: 65536,
     advertisedRoutes: '',
     fipsHostTunnelEnabled: false,
     connectToNonRosterFipsPeers: true,
@@ -216,10 +213,6 @@
       tunnelIp: next.tunnelIp,
       listenPort: String(next.listenPort || ''),
       relays: relays.map((relay) => relay.url).join('\n'),
-      nostrPubsubMode: next.nostrPubsubMode || 'relay',
-      nostrPubsubFanout: next.nostrPubsubFanout || 4,
-      nostrPubsubMaxHops: next.nostrPubsubMaxHops || 2,
-      nostrPubsubMaxEventBytes: next.nostrPubsubMaxEventBytes || 65536,
       advertisedRoutes: next.advertisedRoutes.join(', '),
       fipsHostTunnelEnabled: next.fipsHostTunnelEnabled,
       connectToNonRosterFipsPeers: next.connectToNonRosterFipsPeers,
@@ -743,9 +736,22 @@
     const wasShown = network.id === shownNetwork?.id;
     const ok = await run('/api/remove_network', { networkId: network.id }, 'Removing network');
     if (ok && wasShown) {
-      // Network options would otherwise carry on with another network.
-      networkOptionsOpen = false;
+      // The network's settings would otherwise carry on with another network.
+      settingsPage = null;
     }
+  }
+
+  // A page opened from the end of a long one starts at its top.
+  $: showTop(tab, settingsPage);
+
+  function showTop(_tab: Tab, _page: SettingsPage | null) {
+    window.scrollTo(0, 0);
+  }
+
+  function openNetworkSettings(network: NetworkView) {
+    shownNetworkId = network.id;
+    tab = 'settings';
+    settingsPage = 'network';
   }
 
   async function saveSettings() {
@@ -763,19 +769,6 @@
         return;
       }
       patch.listenPort = port;
-    }
-    for (const [key, label] of [
-      ['nostrPubsubFanout', 'fanout'],
-      ['nostrPubsubMaxHops', 'hops'],
-      ['nostrPubsubMaxEventBytes', 'event bytes'],
-    ]) {
-      if (!(key in patch)) continue;
-      const number = Number(patch[key]);
-      if (!Number.isInteger(number) || number <= 0) {
-        error = `Pubsub ${label} must be a positive whole number`;
-        return;
-      }
-      patch[key] = number;
     }
     if ('relays' in patch) {
       patch.relays = submittedDraft.relays.split(/[\s,]+/).filter(Boolean);
@@ -915,6 +908,19 @@
             <path d="M8 3.5v9M3.5 8h9" />
           </svg>
         </button>
+        {#if shownNetwork}
+          <button
+            type="button"
+            class="header-icon-button"
+            aria-label={`${shownNetwork.name} settings`}
+            title={`${shownNetwork.name} settings`}
+            on:click={() => shownNetwork && openNetworkSettings(shownNetwork)}
+          >
+            <svg class="filled" aria-hidden="true" viewBox="0 0 24 24" focusable="false">
+              <path d="M19.14 12.94a7.07 7.07 0 0 0 .06-.94c0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.03 7.03 0 0 0-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84a.47.47 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.74 8.87a.47.47 0 0 0 .12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.47.47 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z" />
+            </svg>
+          </button>
+        {/if}
       </div>
 
       <div class="header-vpn">
@@ -944,7 +950,7 @@
             aria-current={tab === item.id ? 'page' : undefined}
             on:click={() => {
               tab = item.id;
-              networkOptionsOpen = false;
+              settingsPage = null;
             }}
           >
             <span>{item.label}</span>
@@ -1152,20 +1158,7 @@
         </Modal>
       {/if}
 
-      {#if tab === 'devices' && networkOptionsOpen && shownNetwork}
-        <NetworkControls
-          network={shownNetwork}
-          savedNetworks={state.networks.filter((item) => !item.enabled && item.id !== shownNetwork?.id)}
-          acceptRoutes={state.acceptRoutes ?? true}
-          busy={Boolean(busyAction)}
-          {participantName}
-          {run}
-          onActivate={activateNetwork}
-          onRemove={removeNetwork}
-          onCopied={handleCopied}
-          onBack={() => (networkOptionsOpen = false)}
-        />
-      {:else if tab === 'devices'}
+      {#if tab === 'devices'}
         <FileTransfers connected={state.vpnActive} transfers={state.fileTransfers ?? []} onChanged={() => refresh(false)} />
         <section
           class="devices-layout"
@@ -1177,24 +1170,18 @@
                 <h2>Devices</h2>
                 <p>{shownNetwork ? `${shownNetwork.onlineCount}/${shownNetwork.expectedCount} online` : 'No network'}</p>
                 {#if shownNetwork?.enabled && shownNetwork.dnsBlocked}
-                  <p class="blocked">{shownNetwork.dnsStatusText}</p>
+                  <button
+                    type="button"
+                    class="text-button blocked"
+                    title="Open network settings"
+                    on:click={() => shownNetwork && openNetworkSettings(shownNetwork)}
+                  >
+                    {shownNetwork.dnsStatusText}
+                  </button>
                 {/if}
               </div>
               {#if shownNetwork}
                 <div class="header-actions">
-                  <button
-                    type="button"
-                    class="header-icon-button"
-                    aria-label="Network options"
-                    title="Network options"
-                    on:click={() => (networkOptionsOpen = true)}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 16 16" focusable="false">
-                      <path d="M2 5h5M11 5h3M2 11h3M9 11h5" />
-                      <circle cx="9" cy="5" r="2" />
-                      <circle cx="7" cy="11" r="2" />
-                    </svg>
-                  </button>
                   {#if !shownNetwork.enabled}
                     <button type="button" class="small-button primary" on:click={() => activateNetwork(shownNetwork)}>
                       Activate
@@ -1635,22 +1622,110 @@
             </form>
           </div>
         </section>
-      {:else if tab === 'settings'}
-        <section class="page-grid settings-grid">
+      {:else if tab === 'settings' && settingsPage === 'network' && shownNetwork}
+        <NetworkControls
+          network={shownNetwork}
+          acceptRoutes={state.acceptRoutes ?? true}
+          busy={Boolean(busyAction)}
+          {participantName}
+          {run}
+          onActivate={activateNetwork}
+          onRemove={removeNetwork}
+          onCopied={handleCopied}
+          onBack={() => (settingsPage = null)}
+        />
+      {:else if tab === 'settings' && settingsPage === 'diagnostics'}
+        <section class="subpage">
+          <header class="subpage-header">
+            <button type="button" class="small-button" aria-label="Back to Settings" on:click={() => (settingsPage = null)}>
+              Back
+            </button>
+            <h2>Diagnostics</h2>
+          </header>
+          <div class="panel">
+          <div class="detail-list">
+            <div>
+              <span>Remote roster</span>
+              <strong>{state.connectedPeerCount}/{state.expectedPeerCount}</strong>
+            </div>
+            <div>
+              <span>Roster FIPS</span>
+              <strong>{state.fipsConnectedPeerCount}/{state.fipsRosterPeerCount} direct</strong>
+            </div>
+            <div>
+              <span>Other FIPS</span>
+              <strong>{state.nonFipsRosterPeerCount}</strong>
+            </div>
+          </div>
+          {#if state.health.length === 0}
+            <div class="empty-state">No health issues</div>
+          {:else}
+            <div class="stack">
+              {#each state.health as issue (issue.code)}
+                <div class="issue-row">
+                  <span class="status-dot {issueTone(issue)}"></span>
+                  <div>
+                    <strong>{issue.summary}</strong>
+                    <span>{issue.detail}</span>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
+          </div>
+
+          <div class="panel">
+            <div class="section-heading">
+              <div>
+                <h3>System</h3>
+                <p>{state.appVersion}</p>
+              </div>
+            </div>
+            <div class="detail-list">
+              <div>
+                <span>Config</span>
+                <strong>{state.configPath}</strong>
+              </div>
+              <div>
+                <span>Daemon</span>
+                <strong>{state.daemonBinaryVersion || '-'}</strong>
+              </div>
+              <div>
+                <span>Interface</span>
+                <strong>{state.network.defaultInterface ?? '-'}</strong>
+              </div>
+              <div>
+                <span>Gateway</span>
+                <strong>{state.network.gatewayIpv4 ?? state.network.gatewayIpv6 ?? '-'}</strong>
+              </div>
+              <div>
+                <span>Port map</span>
+                <strong>{state.portMapping.activeProtocol ?? '-'}</strong>
+              </div>
+              <div>
+                <span>External</span>
+                <strong>{state.portMapping.externalEndpoint ?? '-'}</strong>
+              </div>
+            </div>
+          </div>
+        </section>
+      {:else if tab === 'settings' && settingsPage === 'advanced'}
+        <section class="subpage">
+          <header class="subpage-header">
+            <button type="button" class="small-button" aria-label="Back to Settings" on:click={() => (settingsPage = null)}>
+              Back
+            </button>
+            <h2>Advanced</h2>
+          </header>
           <form class="settings-form" on:submit|preventDefault={saveSettings}>
             <div class="panel wide">
               <div class="section-heading">
                 <div>
-                  <h3>This Device</h3>
-                  <p>{state.selfMagicDnsName || state.nodeId}</p>
+                  <h3>This device</h3>
                 </div>
               </div>
 
               <div class="form-grid">
-                <label>
-                  <span>Name</span>
-                  <input bind:value={settingsDraft.nodeName} on:input={() => (settingsDirty = true)} />
-                </label>
                 <label>
                   <span>Tunnel IP</span>
                   <input bind:value={settingsDraft.tunnelIp} on:input={() => (settingsDirty = true)} />
@@ -1673,77 +1748,31 @@
             <div class="panel wide">
               <div class="section-heading">
                 <div>
-                  <h3>General</h3>
-                  <p>App behavior and relays</p>
+                  <h3>Relays</h3>
                 </div>
               </div>
 
-              <label class="switch-row">
-                <span>Start VPN automatically</span>
-                <input
-                  type="checkbox"
-                  bind:checked={settingsDraft.autoconnect}
-                  on:change={() => (settingsDirty = true)}
-                />
-              </label>
-
-              <div class="relay-list">
-                {#each state.relays ?? [] as relay}
-                  <div class="relay-row">
-                    <span class="status-dot {relay.status === 'connected' ? 'ok' : 'muted'}"></span>
-                    <span>{relay.url}</span>
-                  </div>
-                {/each}
-              </div>
+              {#if state.relays?.length}
+                <div class="relay-list">
+                  {#each state.relays ?? [] as relay}
+                    <div class="relay-row">
+                      <span class="status-dot {relay.status === 'connected' ? 'ok' : 'muted'}"></span>
+                      <span>{relay.url}</span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
 
               <label>
-                <span>Relays</span>
+                <span>Relay addresses</span>
                 <textarea bind:value={settingsDraft.relays} on:input={() => (settingsDirty = true)} rows="4"></textarea>
               </label>
-
-              <div class="settings-grid">
-                <label>
-                  <span>Pubsub mode</span>
-                  <select bind:value={settingsDraft.nostrPubsubMode} on:change={() => (settingsDirty = true)}>
-                    <option value="off">Off</option>
-                    <option value="client">Client</option>
-                    <option value="relay">Relay</option>
-                  </select>
-                </label>
-                <label>
-                  <span>Pubsub fanout</span>
-                  <input
-                    type="number"
-                    min="1"
-                    bind:value={settingsDraft.nostrPubsubFanout}
-                    on:input={() => (settingsDirty = true)}
-                  />
-                </label>
-                <label>
-                  <span>Pubsub hops</span>
-                  <input
-                    type="number"
-                    min="1"
-                    bind:value={settingsDraft.nostrPubsubMaxHops}
-                    on:input={() => (settingsDirty = true)}
-                  />
-                </label>
-                <label>
-                  <span>Pubsub event bytes</span>
-                  <input
-                    type="number"
-                    min="1"
-                    bind:value={settingsDraft.nostrPubsubMaxEventBytes}
-                    on:input={() => (settingsDirty = true)}
-                  />
-                </label>
-              </div>
             </div>
 
             <div class="panel wide">
               <div class="section-heading">
                 <div>
-                  <h3>FIPS</h3>
+                  <h3>Finding peers</h3>
                 </div>
               </div>
 
@@ -1848,6 +1877,47 @@
                   />
                 </label>
               </div>
+            </div>
+
+            <div class="settings-actions">
+              <!-- Handle activation directly in panels that disallow native form submission. -->
+              <button
+                type="submit"
+                class="secondary-button"
+                disabled={Boolean(busyAction) || !settingsDirty}
+                on:click|preventDefault={saveSettings}
+              >
+                Save settings
+              </button>
+            </div>
+          </form>
+        </section>
+      {:else if tab === 'settings'}
+        <section class="page-grid settings-grid">
+          <form class="settings-form" on:submit|preventDefault={saveSettings}>
+            <div class="panel wide">
+              <div class="section-heading">
+                <div>
+                  <h3>General</h3>
+                  <p>{state.selfMagicDnsName || state.nodeId}</p>
+                </div>
+              </div>
+
+              <div class="form-grid">
+                <label>
+                  <span>Device name</span>
+                  <input bind:value={settingsDraft.nodeName} on:input={() => (settingsDirty = true)} />
+                </label>
+              </div>
+
+              <label class="switch-row">
+                <span>Start VPN automatically</span>
+                <input
+                  type="checkbox"
+                  bind:checked={settingsDraft.autoconnect}
+                  on:change={() => (settingsDirty = true)}
+                />
+              </label>
 
               <div class="settings-actions">
                 <!-- Handle activation directly in panels that disallow native form submission. -->
@@ -1863,95 +1933,52 @@
             </div>
           </form>
 
+          {#if state.networks.length > 0}
+            <div class="panel">
+              <div class="section-heading">
+                <h3>{state.networks.length === 1 ? 'Network' : 'Networks'}</h3>
+              </div>
+              <div class="settings-links">
+                {#each state.networks as network (network.id)}
+                  <button type="button" class="settings-link" on:click={() => openNetworkSettings(network)}>
+                    <span class="settings-link-text">
+                      <strong>{network.name}</strong>
+                      <span>DNS, access rules and shared networks</span>
+                    </span>
+                    {#if !network.enabled}
+                      <span class="settings-link-value">Inactive</span>
+                    {:else if network.dnsBlocked}
+                      <span class="settings-link-value attention">DNS problem</span>
+                    {/if}
+                    <svg class="link-chevron" aria-hidden="true" viewBox="0 0 16 16" focusable="false"><path d="M6 4l4 4-4 4" /></svg>
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/if}
+
           <div class="panel">
             <div class="section-heading">
-              <div>
-                <h3>System</h3>
-                <p>{state.appVersion}</p>
-              </div>
+              <h3>App</h3>
             </div>
-            <div class="detail-list">
-              <div>
-                <span>Config</span>
-                <strong>{state.configPath}</strong>
-              </div>
-              <div>
-                <span>Daemon</span>
-                <strong>{state.daemonBinaryVersion || '-'}</strong>
-              </div>
-              <div>
-                <span>Interface</span>
-                <strong>{state.network.defaultInterface ?? '-'}</strong>
-              </div>
-              <div>
-                <span>Gateway</span>
-                <strong>{state.network.gatewayIpv4 ?? state.network.gatewayIpv6 ?? '-'}</strong>
-              </div>
-              <div>
-                <span>Port map</span>
-                <strong>{state.portMapping.activeProtocol ?? '-'}</strong>
-              </div>
-              <div>
-                <span>External</span>
-                <strong>{state.portMapping.externalEndpoint ?? '-'}</strong>
-              </div>
+            <div class="settings-links">
+              <button type="button" class="settings-link" on:click={() => (settingsPage = 'diagnostics')}>
+                <span class="settings-link-text">
+                  <strong>Diagnostics</strong>
+                </span>
+                <span class="settings-link-value" class:attention={state.health.length > 0}>
+                  {state.health.length === 0 ? 'No warnings' : state.health.length === 1 ? '1 warning' : `${state.health.length} warnings`}
+                </span>
+                <svg class="link-chevron" aria-hidden="true" viewBox="0 0 16 16" focusable="false"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
+              <button type="button" class="settings-link" on:click={() => (settingsPage = 'advanced')}>
+                <span class="settings-link-text">
+                  <strong>Advanced</strong>
+                  <span>Relays, finding peers and public address</span>
+                </span>
+                <svg class="link-chevron" aria-hidden="true" viewBox="0 0 16 16" focusable="false"><path d="M6 4l4 4-4 4" /></svg>
+              </button>
             </div>
-          </div>
-
-          <div class="panel diagnostics-panel">
-            <button
-              type="button"
-              class="section-toggle"
-              aria-expanded={diagnosticsOpen}
-              on:click={() => (diagnosticsOpen = !diagnosticsOpen)}
-            >
-              <div>
-                <h3>Diagnostics</h3>
-                <p>{state.health.length > 0 ? `${state.health.length} issues` : 'Healthy'}</p>
-              </div>
-              <svg
-                class:open={diagnosticsOpen}
-                class="chevron-icon"
-                aria-hidden="true"
-                viewBox="0 0 16 16"
-                focusable="false"
-              >
-                <path d="M4 6l4 4 4-4" />
-              </svg>
-            </button>
-            {#if diagnosticsOpen}
-              <div class="diagnostics-body">
-                <div class="detail-list">
-                  <div>
-                    <span>Remote roster</span>
-                    <strong>{state.connectedPeerCount}/{state.expectedPeerCount}</strong>
-                  </div>
-                  <div>
-                    <span>Roster FIPS</span>
-                    <strong>{state.fipsConnectedPeerCount}/{state.fipsRosterPeerCount} direct</strong>
-                  </div>
-                  <div>
-                    <span>Other FIPS</span>
-                    <strong>{state.nonFipsRosterPeerCount}</strong>
-                  </div>
-                </div>
-                {#if state.health.length === 0}
-                  <div class="empty-state">No health issues</div>
-                {:else}
-                  <div class="stack">
-                    {#each state.health as issue (issue.code)}
-                      <div class="issue-row">
-                        <span class="status-dot {issueTone(issue)}"></span>
-                        <div>
-                          <strong>{issue.summary}</strong>
-                          <span>{issue.detail}</span>
-                        </div>
-                      </div>
-                    {/each}
-                  </div>
-                {/if}
-              </div>
-            {/if}
           </div>
         </section>
       {/if}
