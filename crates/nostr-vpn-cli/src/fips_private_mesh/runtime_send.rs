@@ -33,14 +33,29 @@ impl FipsPrivateMeshRuntime {
         if let Some(scope) = scope {
             endpoint_builder = endpoint_builder.discovery_scope(scope);
         }
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "openbsd",
+            target_os = "windows"
+        ))]
         let (endpoint, direct_endpoint_rx) = endpoint_builder
             .bind_with_direct_receiver()
             .await
             .context("failed to bind embedded FIPS endpoint")?;
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+        #[cfg(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "openbsd",
+            target_os = "windows"
+        ))]
         let endpoint = Arc::new(endpoint);
-        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "macos",
+            target_os = "openbsd",
+            target_os = "windows"
+        )))]
         let endpoint = Arc::new(endpoint_builder
             .bind()
             .await
@@ -52,18 +67,23 @@ impl FipsPrivateMeshRuntime {
             paid_route_admissions,
         );
         mesh.set_local_host_ips(local_host_interface_ips());
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
         let local_tunnel_ips = local_tunnel_ips.into_iter().collect();
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "openbsd")))]
         let _ = local_tunnel_ips;
         let peer_activity = peer_activity_map(&mesh.peer_pubkeys(), None);
 
         Ok(Self {
             endpoint,
             pubsub_endpoint_config,
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "macos",
+                target_os = "openbsd",
+                target_os = "windows"
+            ))]
             direct_endpoint_rx,
-            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
             local_tunnel_ips,
             mesh: ArcSwap::from_pointee(mesh),
             mesh_generation: AtomicU64::new(0),
@@ -165,7 +185,7 @@ impl FipsPrivateMeshRuntime {
         self.blocking_send_endpoint_send_runs(runs.drain(..))
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     fn blocking_send_tun_pipeline_packet_turn<I>(
         &self,
         packets: I,
@@ -181,7 +201,7 @@ impl FipsPrivateMeshRuntime {
         self.blocking_send_endpoint_send_runs(runs.drain(..))
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
     fn build_tun_pipeline_send_runs<I>(
         &self,
         packets: I,
@@ -320,7 +340,12 @@ impl FipsPrivateMeshRuntime {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "openbsd",
+        target_os = "windows"
+    ))]
     fn blocking_send_endpoint_send_runs<I>(&self, runs: I) -> Result<usize>
     where
         I: IntoIterator<Item = FipsEndpointIdentitySendRun>,
@@ -347,7 +372,7 @@ impl FipsPrivateMeshRuntime {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 struct RoutedTunPipelinePacket<'a> {
     participant_pubkey: &'a str,
     participant_pubkey_bytes: Option<ParticipantPubkeyBytes>,
@@ -355,7 +380,7 @@ struct RoutedTunPipelinePacket<'a> {
     bytes: FipsEndpointData,
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "openbsd"))]
 fn cached_tun_destination_route<'a>(
     mesh: &'a FipsMeshRuntime,
     cached: &mut Option<(IpAddr, RoutedFipsPeer<'a>)>,
