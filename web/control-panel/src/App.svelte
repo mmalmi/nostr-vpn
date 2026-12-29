@@ -28,7 +28,13 @@
   /** The pages below Settings. */
   type SettingsPage = 'network' | 'diagnostics' | 'advanced';
   /** What an entry in the browser's history shows. */
-  type View = { tab: Tab; settingsPage: SettingsPage | null; networkId: string };
+  type View = {
+    tab: Tab;
+    settingsPage: SettingsPage | null;
+    /** The device shown in place of the list, which happens on narrow screens only. */
+    device: string | null;
+    networkId: string;
+  };
   type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'active';
 
   const tabs: { id: Tab; label: string }[] = [
@@ -40,10 +46,13 @@
 
   // A reload stays where it was.
   const reloaded = window.history.state as View | null;
+  // The width at which app.css shows either the devices or one of them.
+  const narrowScreen = window.matchMedia('(max-width: 1040px)');
 
   let state: UiState | null = null;
   let tab: Tab = reloaded?.tab ?? 'devices';
-  let devicePane: 'list' | 'detail' = 'list';
+  let devicePane: 'list' | 'detail' = reloaded?.device ? 'detail' : 'list';
+  let narrow = narrowScreen.matches;
   let loading = true;
   let refreshing = false;
   let busyAction = '';
@@ -67,7 +76,7 @@
   let addNetworkMode: 'choice' | 'create' | 'join' = 'choice';
   let addDeviceOpen = false;
   let shownNetworkId = reloaded?.networkId ?? '';
-  let selectedParticipantKey = '';
+  let selectedParticipantKey = reloaded?.device ?? '';
   let deviceSearch = '';
   let exitSearch = '';
   let aliasDrafts: Record<string, string> = {};
@@ -145,7 +154,12 @@
     })
     .sort((a, b) => Number(isSelf(b)) - Number(isSelf(a)));
   $: selectedParticipant = selectedParticipantFrom(visibleParticipants, selectedParticipantKey);
-  $: if (devicePane === 'detail' && !selectedParticipant) {
+  // Without the device that was opened, its page would carry on with another one.
+  $: if (
+    state &&
+    devicePane === 'detail' &&
+    (!selectedParticipant || participantKey(selectedParticipant) !== selectedParticipantKey)
+  ) {
     devicePane = 'list';
   }
   $: allExitCandidates = participants.filter((participant) => participant.offersExitNode && !isSelf(participant));
@@ -176,7 +190,11 @@
     const refreshTimer = window.setInterval(() => {
       void refresh(false);
     }, 2500);
-    return () => window.clearInterval(refreshTimer);
+    narrowScreen.onchange = () => (narrow = narrowScreen.matches);
+    return () => {
+      window.clearInterval(refreshTimer);
+      narrowScreen.onchange = null;
+    };
   });
 
   function applyState(next: UiState) {
@@ -720,7 +738,7 @@
       shownNetworkId = createdNetwork?.id ?? preferredNetworkId(next, '');
       newNetworkName = '';
       closeAddNetwork();
-      tab = 'devices';
+      showTab('devices');
     }
   }
 
@@ -747,17 +765,29 @@
     }
   }
 
-  $: rememberView({ tab, settingsPage, networkId: shownNetworkId });
+  /** Shows a tab itself, with none of its pages open. */
+  function showTab(next: Tab) {
+    tab = next;
+    settingsPage = null;
+    devicePane = 'list';
+  }
 
-  /** Gives a page below Settings its own history entry, so the browser's Back closes it. */
+  $: openDevice = narrow && tab === 'devices' && devicePane === 'detail' ? selectedParticipantKey : null;
+  $: view = { tab, settingsPage, device: openDevice, networkId: shownNetworkId } satisfies View;
+  $: rememberView(view);
+
+  /** Gives a page below a tab its own history entry, so the browser's Back closes it. */
   function rememberView(view: View) {
     if (leavingPage) {
       return;
     }
-    const onPageEntry = Boolean((window.history.state as View | null)?.settingsPage);
-    if (view.settingsPage && !onPageEntry) {
+    const entry = window.history.state as View | null;
+    const onPageEntry = Boolean(entry?.settingsPage || entry?.device);
+    const isPage = Boolean(view.settingsPage || view.device);
+    if (isPage && (!onPageEntry || (entry?.device && view.settingsPage))) {
+      // Settings opened from a device lead back to that device.
       window.history.pushState(view, '');
-    } else if (!view.settingsPage && onPageEntry) {
+    } else if (!isPage && onPageEntry) {
       // Closed from the panel itself. Its entry goes too, or Back would seem to do nothing.
       leavingPage = true;
       window.history.back();
@@ -769,20 +799,26 @@
   function handleHistory(event: PopStateEvent) {
     if (leavingPage) {
       leavingPage = false;
-      rememberView({ tab, settingsPage, networkId: shownNetworkId });
+      rememberView(view);
       return;
     }
-    const view = event.state as View | null;
-    if (view) {
-      ({ tab, settingsPage } = view);
-      shownNetworkId = view.networkId;
+    const entry = event.state as View | null;
+    if (!entry) {
+      return;
+    }
+    ({ tab, settingsPage } = entry);
+    devicePane = entry.device ? 'detail' : 'list';
+    selectedParticipantKey = entry.device ?? selectedParticipantKey;
+    if (entry.device || entry.settingsPage) {
+      // A page belongs to its network. A tab shows whichever one is picked.
+      shownNetworkId = entry.networkId;
     }
   }
 
   // A page opened from the end of a long one starts at its top.
-  $: showTop(tab, settingsPage);
+  $: showTop(tab, settingsPage, openDevice);
 
-  function showTop(_tab: Tab, _page: SettingsPage | null) {
+  function showTop(_tab: Tab, _page: SettingsPage | null, _device: string | null) {
     window.scrollTo(0, 0);
   }
 
@@ -988,10 +1024,7 @@
             type="button"
             class:active={tab === item.id}
             aria-current={tab === item.id ? 'page' : undefined}
-            on:click={() => {
-              tab = item.id;
-              settingsPage = null;
-            }}
+            on:click={() => showTab(item.id)}
           >
             <span>{item.label}</span>
           </button>

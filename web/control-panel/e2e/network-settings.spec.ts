@@ -25,7 +25,10 @@ async function open(page: Page, network: Partial<NetworkView> = {}) {
     ...network,
   });
   const home = ui.networks[0];
-  ui.networks.push({ ...home, id: 'cabin', name: 'Cabin', enabled: false, networkId: 'aabbccdd', participants: [] });
+  ui.networks.push({
+    ...home, id: 'cabin', name: 'Cabin', enabled: false, networkId: 'aabbccdd',
+    participants: [device('npub1stove', 'stove')],
+  });
   const requests: { path: string; body: Record<string, unknown> }[] = [];
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname.replace('/api/', '');
@@ -44,6 +47,9 @@ async function open(page: Page, network: Partial<NetworkView> = {}) {
     if (path === 'rename_network') home.name = String(body.name);
     if (path === 'set_network_enabled') ui.networks.forEach((item) => (item.enabled = item.id === body.networkId));
     if (path === 'remove_network') ui.networks = ui.networks.filter((item) => item.id !== body.networkId);
+    if (path === 'remove_participant') {
+      home.participants = home.participants.filter((item) => item.npub !== body.npub);
+    }
     if (path === 'set_network_approved_route') home.participants[0].approvedRoutes = [body.cidr];
     await route.fulfill({ json: ui });
   });
@@ -204,6 +210,64 @@ test('the browser goes back and forward between Settings and its pages', async (
   await expect(page.getByRole('button', { name: 'No DNS server is online' })).toBeVisible();
 
   // Closed pages leave nothing behind: one more Back leaves the panel.
+  await page.goBack();
+  expect(page.url()).toBe('about:blank');
+});
+
+test('on a narrow screen the browser goes back from a device to the list', async ({ page }) => {
+  await page.goto('about:blank');
+  await page.setViewportSize({ width: 390, height: 700 });
+  const names = Array.from({ length: 30 }, (_, index) => `device${index + 1}`);
+  await open(page, { participants: names.map((name) => device(`npub1${name}`, name)) });
+  const row = page.locator('.device-list-row', { hasText: 'device25' });
+  const opened = page.locator('.detail-header').getByRole('heading', { name: 'device25' });
+  const removed = page.locator('.device-list-row', { hasText: 'device24' });
+
+  // The device starts at its top, and going back keeps the place in the list.
+  await row.click();
+  await expect(opened).toBeInViewport();
+  await page.goBack();
+  await expect(row).toBeInViewport();
+  await page.goForward();
+  await expect(opened).toBeVisible();
+  await page.reload();
+  await expect(opened).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Devices' }).click();
+  await expect(row).toBeVisible();
+
+  // Settings opened from a device lead back to it, or all the way out from the panel.
+  await row.click();
+  await page.getByRole('button', { name: 'Home settings' }).click();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Home');
+  await page.goBack();
+  await expect(opened).toBeVisible();
+  await page.getByRole('button', { name: 'Home settings' }).click();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'General' })).toBeVisible();
+  await page.getByRole('button', { name: 'Devices', exact: true }).click();
+  await expect(row).toBeVisible();
+
+  // Another network has other devices, so its list is shown.
+  await row.click();
+  await page.getByRole('combobox', { name: 'Network' }).selectOption({ label: 'Cabin' });
+  await expect(page.locator('.device-list-row', { hasText: 'stove' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Network' }).selectOption({ label: 'Home' });
+
+  // A removed device closes instead of turning into another one.
+  page.on('dialog', (dialog) => dialog.accept());
+  await removed.click();
+  await page.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(row).toBeVisible();
+  await expect(removed).toHaveCount(0);
+
+  // With room for both, a device opens beside the list and is no step of its own.
+  await row.click();
+  await expect(opened).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 700 });
+  await expect(row).toBeVisible();
+  await expect(opened).toBeVisible();
+  await page.locator('.device-list-row', { hasText: 'device23' }).click();
+  await expect(page.locator('.detail-header').getByRole('heading', { name: 'device23' })).toBeVisible();
   await page.goBack();
   expect(page.url()).toBe('about:blank');
 });

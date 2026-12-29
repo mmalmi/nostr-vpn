@@ -52,7 +52,8 @@ they belong to; add to Settings itself only what most people will change.
 
 Each of these pages starts with "‹ Settings". Cmd+[ on macOS, Alt+Left on Linux
 and Windows, Back in the browser and the phones' own back gestures do the same.
-The browser's Back returns to Devices when the page was opened from there.
+The browser's Back returns to Devices when the page was opened from there. On a
+narrow screen it also goes from a device back to the list.
 
 DNS servers, DNS by domain, access rules and the shared-network switch live on
 the network's own page, which the network menu also opens as "<name> settings".
