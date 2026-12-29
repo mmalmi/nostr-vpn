@@ -200,6 +200,23 @@ fn run_update_e2e(install: bool) -> Result<serde_json::Value, String> {
     }))
 }
 
+/// Alt+Left leaves a page below Settings, like the button at its top.
+fn install_back_shortcut(window: &impl IsA<gtk::Widget>, app: &AppRef) {
+    let app = app.clone();
+    let shortcuts = gtk::ShortcutController::new();
+    shortcuts.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("<Alt>Left"),
+        Some(gtk::CallbackAction::new(move |_, _| {
+            if !app.borrow().page.below_settings() {
+                return glib::Propagation::Proceed;
+            }
+            set_page(&app, Page::Settings);
+            glib::Propagation::Stop
+        })),
+    ));
+    window.add_controller(shortcuts);
+}
+
 fn build_ui(app: &adw::Application, runtime: &AppRuntime, present: bool) {
     if let Some(window) = app
         .active_window()
@@ -296,6 +313,7 @@ fn build_ui(app: &adw::Application, runtime: &AppRuntime, present: bool) {
     )));
     *runtime.model.borrow_mut() = Some(model.clone());
     install_file_notification_actions(app, &model);
+    install_back_shortcut(&window, &model);
     if model.borrow().tray_available {
         update_tray_application_hold(true, window.application());
     }

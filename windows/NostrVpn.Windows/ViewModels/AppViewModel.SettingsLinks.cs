@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Windows.Input;
 
 namespace NostrVpn.Windows.ViewModels;
 
@@ -14,12 +15,18 @@ public sealed partial class AppViewModel
 {
     private List<SettingsLink>? _settingsNetworkLinks;
     private List<SettingsLink>? _settingsAppLinks;
+    private ICommand? _backToSettingsCommand;
 
     public List<SettingsLink> SettingsNetworkLinks => _settingsNetworkLinks ?? [];
 
     public List<SettingsLink> SettingsAppLinks => _settingsAppLinks ?? [];
 
     public string SettingsNetworksTitle => SettingsNetworkLinks.Count == 1 ? "Network" : "Networks";
+
+    /// Alt+Left leaves a page below Settings, like the button at its top.
+    public ICommand BackToSettingsCommand => _backToSettingsCommand ??= new RelayCommand(
+        _ => Page = AppPage.Settings,
+        _ => Page is AppPage.NetworkSettings or AppPage.Updates or AppPage.Diagnostics or AppPage.Advanced);
 
     public void OpenSettingsLink(SettingsLink? link)
     {

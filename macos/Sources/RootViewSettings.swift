@@ -50,6 +50,7 @@ extension RootView {
                     Label("Settings", systemImage: "chevron.left")
                 }
                 .buttonStyle(.link)
+                .keyboardShortcut("[", modifiers: .command)
                 .accessibilityIdentifier("settings-back")
                 pageTitle(title, systemImage)
                 if !subtitle.isEmpty {

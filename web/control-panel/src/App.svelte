@@ -27,6 +27,8 @@
   type Tab = 'devices' | 'exit' | 'settings';
   /** The pages below Settings. */
   type SettingsPage = 'network' | 'diagnostics' | 'advanced';
+  /** What an entry in the browser's history shows. */
+  type View = { tab: Tab; settingsPage: SettingsPage | null; networkId: string };
   type Tone = 'ok' | 'warn' | 'bad' | 'muted' | 'active';
 
   const tabs: { id: Tab; label: string }[] = [
@@ -36,8 +38,11 @@
   ];
   const SEARCH_VISIBILITY_THRESHOLD = 7;
 
+  // A reload stays where it was.
+  const reloaded = window.history.state as View | null;
+
   let state: UiState | null = null;
-  let tab: Tab = 'devices';
+  let tab: Tab = reloaded?.tab ?? 'devices';
   let devicePane: 'list' | 'detail' = 'list';
   let loading = true;
   let refreshing = false;
@@ -51,7 +56,8 @@
   let joinerInput = '';
   let pendingJoinRequest = '';
   let settingsDirty = false;
-  let settingsPage: SettingsPage | null = null;
+  let settingsPage: SettingsPage | null = reloaded?.settingsPage ?? null;
+  let leavingPage = false;
   let participantNpub = '';
   let participantAlias = '';
   let manualAdminNpub = '';
@@ -60,7 +66,7 @@
   let addNetworkOpen = false;
   let addNetworkMode: 'choice' | 'create' | 'join' = 'choice';
   let addDeviceOpen = false;
-  let shownNetworkId = '';
+  let shownNetworkId = reloaded?.networkId ?? '';
   let selectedParticipantKey = '';
   let deviceSearch = '';
   let exitSearch = '';
@@ -741,6 +747,38 @@
     }
   }
 
+  $: rememberView({ tab, settingsPage, networkId: shownNetworkId });
+
+  /** Gives a page below Settings its own history entry, so the browser's Back closes it. */
+  function rememberView(view: View) {
+    if (leavingPage) {
+      return;
+    }
+    const onPageEntry = Boolean((window.history.state as View | null)?.settingsPage);
+    if (view.settingsPage && !onPageEntry) {
+      window.history.pushState(view, '');
+    } else if (!view.settingsPage && onPageEntry) {
+      // Closed from the panel itself. Its entry goes too, or Back would seem to do nothing.
+      leavingPage = true;
+      window.history.back();
+    } else {
+      window.history.replaceState(view, '');
+    }
+  }
+
+  function handleHistory(event: PopStateEvent) {
+    if (leavingPage) {
+      leavingPage = false;
+      rememberView({ tab, settingsPage, networkId: shownNetworkId });
+      return;
+    }
+    const view = event.state as View | null;
+    if (view) {
+      ({ tab, settingsPage } = view);
+      shownNetworkId = view.networkId;
+    }
+  }
+
   // A page opened from the end of a long one starts at its top.
   $: showTop(tab, settingsPage);
 
@@ -870,6 +908,8 @@
   }
 
 </script>
+
+<svelte:window on:popstate={handleHistory} />
 
 <svelte:head>
   <title>Nostr VPN</title>
@@ -1638,7 +1678,7 @@
         <section class="subpage">
           <header class="subpage-header">
             <button type="button" class="small-button" aria-label="Back to Settings" on:click={() => (settingsPage = null)}>
-              Back
+              ‹ Settings
             </button>
             <h2>Diagnostics</h2>
           </header>
@@ -1713,7 +1753,7 @@
         <section class="subpage">
           <header class="subpage-header">
             <button type="button" class="small-button" aria-label="Back to Settings" on:click={() => (settingsPage = null)}>
-              Back
+              ‹ Settings
             </button>
             <h2>Advanced</h2>
           </header>

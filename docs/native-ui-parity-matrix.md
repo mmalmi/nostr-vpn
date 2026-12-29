@@ -50,6 +50,10 @@ shows its status, so a problem is visible without opening it. Relays, finding
 peers, addresses and ports live under Advanced. Put new options on the page
 they belong to; add to Settings itself only what most people will change.
 
+Each of these pages starts with "‹ Settings". Cmd+[ on macOS, Alt+Left on Linux
+and Windows, Back in the browser and the phones' own back gestures do the same.
+The browser's Back returns to Devices when the page was opened from there.
+
 DNS servers, DNS by domain, access rules and the shared-network switch live on
 the network's own page, which the network menu also opens as "<name> settings".
 On desktop and the web panel that page also holds the network's name and ID.

@@ -9,7 +9,7 @@
     </Style>
   </UserControl.Resources>
   <StackPanel>
-    <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.AutomationId="NetworkSettingsBack" />
+    <Button Content="&#x2039; Settings" AutomationProperties.Name="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" AutomationProperties.AutomationId="NetworkSettingsBack" />
     <TextBlock Text="{Binding ActiveNetworkName}" FontSize="22" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,0,0,14" />
     <TextBlock Text="Only admins can change DNS and access rules" Style="{StaticResource Hint}" Margin="0,-10,0,14" Visibility="{Binding ActiveNetwork.LocalIsAdmin, Converter={StaticResource InverseBoolToVisibility}}" />
 

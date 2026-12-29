@@ -72,7 +72,7 @@
     </StackPanel>
 
     <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Updates}">
-      <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+      <Button Content="&#x2039; Settings" AutomationProperties.Name="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
       <TextBlock Text="Updates and service" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14" />
       <Border Style="{StaticResource Card}">
         <StackPanel>
@@ -101,7 +101,7 @@
     </StackPanel>
 
     <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Diagnostics}">
-      <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+      <Button Content="&#x2039; Settings" AutomationProperties.Name="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
       <TextBlock Text="Diagnostics" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14" />
       <Border Style="{StaticResource Card}">
         <StackPanel>
@@ -157,7 +157,7 @@
     </StackPanel>
 
     <StackPanel Visibility="{Binding Page, Converter={StaticResource PageVisibility}, ConverterParameter=Advanced}">
-      <Button Content="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
+      <Button Content="&#x2039; Settings" AutomationProperties.Name="Back to Settings" Command="{Binding ShowSettingsCommand}" HorizontalAlignment="Left" Margin="0,0,0,12" />
       <TextBlock Text="Advanced" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,14" />
       <Border Style="{StaticResource Card}">
         <StackPanel>

@@ -152,7 +152,7 @@
 
 <section class="subpage">
   <header class="subpage-header">
-    <button type="button" class="small-button" aria-label="Back to Settings" on:click={onBack}>Back</button>
+    <button type="button" class="small-button" aria-label="Back to Settings" on:click={onBack}>‹ Settings</button>
     <div>
       <h2>{network.name}</h2>
       {#if !isAdmin}

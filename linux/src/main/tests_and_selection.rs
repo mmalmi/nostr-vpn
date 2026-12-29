@@ -344,6 +344,27 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
+        // Alt+Left leads from a page below Settings back to it, and no further.
+        assert_eq!(app.borrow().page, Page::Diagnostics);
+        install_back_shortcut(&window, &app);
+        for _ in 0..2 {
+            let mut key = std::process::Command::new("xdotool")
+                .args(["search", "--onlyvisible", "--pid", &std::process::id().to_string(),
+                    "windowfocus", "key", "alt+Left"])
+                .spawn().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while key.try_wait().unwrap().is_none() || app.borrow().page != Page::Settings {
+                assert!(Instant::now() < deadline, "Alt+Left did not lead back to Settings");
+                context.iteration(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let deadline = Instant::now() + Duration::from_millis(100);
+            while Instant::now() < deadline {
+                context.iteration(false);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(app.borrow().page, Page::Settings);
+        }
         window.close();
     }
 

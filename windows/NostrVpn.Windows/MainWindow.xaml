@@ -11,6 +11,9 @@
         Icon="Assets/nostr-vpn.ico"
         Foreground="{DynamicResource TextPrimary}"
         Background="{DynamicResource WindowBg}">
+  <Window.InputBindings>
+    <KeyBinding Modifiers="Alt" Key="Left" Command="{Binding BackToSettingsCommand}" />
+  </Window.InputBindings>
   <Grid>
     <Grid.ColumnDefinitions>
       <ColumnDefinition Width="220" />

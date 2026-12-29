@@ -86,6 +86,10 @@ internal static class Program
             model.OpenSettingsLink(link);
             Require(model.Page == link.Page, $"{link.Title} opens its own page");
             Render(new SettingsPages { DataContext = model }, shots, $"settings-{link.Page}");
+            Require(model.BackToSettingsCommand.CanExecute(null), $"Alt+Left works on {link.Title}");
+            model.BackToSettingsCommand.Execute(null);
+            Require(model.Page == AppPage.Settings && !model.BackToSettingsCommand.CanExecute(null),
+                "Alt+Left leads back to Settings and no further");
         }
 
         Refresh(model, network => network.DnsBlocked = true, state =>

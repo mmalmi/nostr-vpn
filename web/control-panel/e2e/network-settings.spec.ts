@@ -170,3 +170,40 @@ test('a device asking to share a network is shown up front', async ({ page }) =>
   await page.getByText('IP and shared networks').click();
   await expect(page.getByRole('button', { name: 'Remove 192.168.10.0/24' })).toBeVisible();
 });
+
+test('the browser goes back and forward between Settings and its pages', async ({ page }) => {
+  await page.goto('about:blank');
+  await open(page, { dnsBlocked: true, dnsStatusText: 'No DNS server is online' });
+  const general = page.getByRole('heading', { name: 'General' });
+  const diagnostics = page.getByRole('heading', { name: 'Diagnostics' });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: /^Diagnostics/ }).click();
+  await expect(diagnostics).toBeVisible();
+  await page.goBack();
+  await expect(general).toBeVisible();
+  await page.goForward();
+  await expect(diagnostics).toBeVisible();
+  await page.reload();
+  await expect(diagnostics).toBeVisible();
+
+  // Going from one page straight to another still leads back to Settings.
+  await page.getByRole('button', { name: 'Home settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Home' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to Settings' }).click();
+  await expect(general).toBeVisible();
+  await page.getByRole('button', { name: /^Cabin/ }).click();
+  await page.reload();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Cabin');
+
+  // A page opened from Devices leads back there.
+  await page.getByRole('combobox', { name: 'Network' }).selectOption({ label: 'Home' });
+  await page.getByRole('button', { name: 'Devices' }).click();
+  await page.getByRole('button', { name: 'No DNS server is online' }).click();
+  await expect(page.getByRole('heading', { name: 'Network DNS' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('button', { name: 'No DNS server is online' })).toBeVisible();
+
+  // Closed pages leave nothing behind: one more Back leaves the panel.
+  await page.goBack();
+  expect(page.url()).toBe('about:blank');
+});
