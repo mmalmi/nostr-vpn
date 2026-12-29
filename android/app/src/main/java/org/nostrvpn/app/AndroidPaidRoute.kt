@@ -268,7 +268,10 @@ internal fun PaidRouteMarketCard(
                     Button(
                         enabled = mintUrl.trim().isNotEmpty(),
                         onClick = {
-                            dispatch(NativeActions.addPaidRouteWalletMint(mintUrl.trim(), null))
+                            val raw = mintUrl.trim()
+                            val normalized = if ("://" in raw) raw else "https://$raw"
+                            dispatch(NativeActions.addPaidRouteWalletMint(normalized, null))
+                            mintUrl = ""
                         },
                     ) {
                         Text("Add")
