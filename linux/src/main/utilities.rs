@@ -156,7 +156,7 @@ fn copy_text(value: &str) {
     }
 }
 
-fn configure_launch_on_startup(enabled: bool) -> Result<(), String> {
+fn configure_launch_on_startup(enabled: bool, config_path: &std::path::Path) -> Result<(), String> {
     let path = autostart_desktop_path().ok_or_else(|| "Autostart path unavailable".to_string())?;
     if enabled {
         let executable = std::env::current_exe()
@@ -166,7 +166,7 @@ fn configure_launch_on_startup(enabled: bool) -> Result<(), String> {
             .ok_or_else(|| "Autostart path unavailable".to_string())?;
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("Could not create autostart directory: {error}"))?;
-        std::fs::write(&path, autostart_desktop_entry(&executable))
+        std::fs::write(&path, autostart_desktop_entry(&executable, config_path))
             .map_err(|error| format!("Could not write autostart entry: {error}"))?;
     } else if path.exists() {
         std::fs::remove_file(&path)
@@ -182,10 +182,11 @@ fn autostart_desktop_path() -> Option<PathBuf> {
         .map(|config| config.join("autostart").join(format!("{}.desktop", crate::APP_ID)))
 }
 
-fn autostart_desktop_entry(executable: &std::path::Path) -> String {
+fn autostart_desktop_entry(executable: &std::path::Path, config_path: &std::path::Path) -> String {
     format!(
-        "[Desktop Entry]\nType=Application\nName=Nostr VPN\nExec={} --hidden\nIcon=nostr-vpn\nTerminal=false\nCategories=Network;Security;\nX-GNOME-Autostart-enabled=true\n",
-        desktop_exec_escape(&executable.to_string_lossy())
+        "[Desktop Entry]\nType=Application\nName=Nostr VPN\nExec={} --config {} --hidden\nIcon=nostr-vpn\nTerminal=false\nCategories=Network;Security;\nX-GNOME-Autostart-enabled=true\n",
+        desktop_exec_escape(&executable.to_string_lossy()),
+        desktop_exec_escape(&config_path.to_string_lossy()),
     )
 }
 
